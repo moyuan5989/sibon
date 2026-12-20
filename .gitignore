@@ -8,3 +8,7 @@ build/
 dist/
 *.egg-info/
 *.so
+
+# experiment data that is downloaded or regenerated
+experiments/.cache/
+experiments/e3/corpus/

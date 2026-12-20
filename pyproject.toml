@@ -20,8 +20,9 @@ typeCheckingMode = "strict"
 pythonVersion = "3.15"
 venvPath = "."
 venv = ".venv"
-extraPaths = ["src"]
-include = ["src", "examples", "tests"]
+extraPaths = ["src", "experiments", "experiments/e2"]
+include = ["src", "examples", "tests", "experiments"]
+exclude = ["experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
 defineConstant = { SPEC = true }
 
 [tool.pytest.ini_options]
