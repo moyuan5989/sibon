@@ -1,0 +1,208 @@
+"""Syntax-level L0: one rejection test per rule, plus programs that must be accepted.
+
+Each case is a whole module body; the edition line is added by the helper.
+"""
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from adder.tool.rules import RULES
+from adder.tool.source import SourceFile
+from adder.tool.surface.subset import check_source
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def codes(body: str, edition: str = "2027") -> list[str]:
+    text = f"# adder: {edition}\n" + textwrap.dedent(body).lstrip("\n")
+    return [d.code for d in check_source(SourceFile("t.py", text))]
+
+
+REJECT: list[tuple[str, str, str]] = [
+    ("X001", "def f(:\n    pass\n", "syntax error"),
+    ("S101", "x = 1\nprint_me = [1, 2]\n", "module-level mutable state"),
+    ("S101", "if True:\n    pass\n", "top-level statement"),
+    ("S102", "import os\n", "stdlib module"),
+    ("S102", "from asyncio import gather\n", "asyncio"),
+    ("S102", "from adder.magic import x\n", "unknown adder module"),
+    ("S103", "from typing import *\n", "star import"),
+    ("S103", "def f() -> None:\n    from typing import Protocol\n", "import in a function"),
+    ("S104", "from typing import Any\n", "Any"),
+    ("S104", "from adder import requires as req\n", "alias of adder vocabulary"),
+    ("S104", "from adder import nothing_here\n", "not exported"),
+    ("S104", "import adder\n", "plain import of adder"),
+    ("S105", "def f(x: int) -> int:\n    return hash(x)\n", "hash"),
+    ("S105", "def f(x: int) -> bool:\n    return type(x) == int\n", "type()"),
+    ("S105", "def f(o: int) -> int:\n    return getattr(o, 'real')\n", "getattr"),
+    ("S106", "def f(x: int) -> int:\n    return x.__abs__()\n", "dunder attribute"),
+    ("S107", "def f(x: int) -> None:\n    print(x)\n", "print"),
+    ("S107", "def f(p: str) -> None:\n    open(p)\n", "open"),
+    ("S108", "from adder import SPEC\ndef f(x: int) -> int:\n    if not SPEC:\n        pass\n    return x\n", "not SPEC"),
+    ("S108", "from adder import SPEC, requires\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n"
+             "    else:\n        pass\n    return x\n", "else"),
+    ("S109", "def f(list: int) -> int:\n    return list\n", "parameter shadows builtin"),
+    ("S110", "def f() -> None:\n    global g\n", "global"),
+    ("S110", "def f(x: int) -> None:\n    del x\n", "del"),
+    ("S111", "def f(a: int, b: int) -> bool:\n    return a is b\n", "is"),
+    ("S112", "def f() -> int:\n    g = lambda x: x\n    return g(1)\n", "stored lambda"),
+    ("S113", "def f(acc: list[int] = []) -> int:\n    return len(acc)\n", "mutable default"),
+    ("S114", "def f(n: int) -> list[list[int]]:\n    return [[0] * n] * 2\n", "shared rows"),
+    ("S115", "def f(xs: list[int]) -> int:\n    e = enumerate(xs)\n    return 0\n", "stored enumerate"),
+    ("S115", "def f(d: dict[str, int]) -> int:\n    v = d.values()\n    return 0\n", "stored view"),
+    ("S116", "def f(xs: list[int]) -> int:\n    g = (x for x in xs)\n    return 0\n", "stored genexp"),
+    ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except Exception:\n        return 0\n", "broad"),
+    ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except:\n        return 0\n", "bare"),
+    ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except RecursionError:\n        return 0\n", "abort"),
+    ("S118", "def f() -> int:\n    raise StopIteration\n", "StopIteration"),
+    ("S118", "def f() -> int:\n    raise RuntimeError('x')\n", "RuntimeError"),
+    ("S119", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except* ValueError:\n        return 0\n", "except*"),
+    ("S120", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    finally:\n        return 2\n", "return in finally"),
+    ("S120", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    finally:\n        raise ValueError\n", "raise in finally"),
+    ("S121", "def f() -> None:\n    raise\n", "bare raise"),
+    ("S122", "def f(x: int) -> str:\n    return '%d' % x\n", "percent"),
+    ("S122", "def f(x: int) -> str:\n    return '{}'.format(x)\n", "format"),
+    ("S122", "def f(x: int) -> str:\n    return f'{x!r}'\n", "conversion"),
+    ("S122", "def f(x: int) -> str:\n    return f'{x:>5}'\n", "format spec"),
+    ("S122", "def f(x: int) -> str:\n    return repr(x)\n", "repr"),
+    ("S123", "from adder import requires\ndef f(x: int) -> int:\n    requires(x > 0)\n    return x\n", "clause outside block"),
+    ("S123", "from adder import SPEC, invariant\ndef f(x: int) -> int:\n    if SPEC:\n        invariant(x > 0)\n"
+             "    return x\n", "invariant in contract"),
+    ("S123", "from adder import old\ndef f(x: int) -> int:\n    return old(x)\n", "old outside spec"),
+    ("S124", "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(x >= 0)\n"
+             "    y = x\n    if SPEC:\n        y = 0\n    return y\n", "proof block assigns executable variable"),
+    ("S124", "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(x >= 0)\n"
+             "    if SPEC:\n        return 0\n    return x\n", "return in proof block"),
+    ("S125", "from adder import SPEC, ensures\ndef helper(x: int) -> int:\n    return x\n"
+             "def f(x: int) -> int:\n    if SPEC:\n        ensures(x >= 0)\n    if SPEC:\n        helper = 1\n"
+             "    return x\n", "ghost shadows global (A9)"),
+    ("S126", "def f(xs: list[int]) -> int:\n    for x in xs:\n        pass\n    return x\n", "loop variable after loop"),
+    ("S126", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except ZeroDivisionError as e:\n"
+             "        pass\n    e = 1\n    return e\n", "except name reused"),
+    ("S127", "from enum import Enum\nclass Color(Enum):\n    RED = 1\n    BLUE = 2\nRED = Color.RED\n"
+             "def f(c: Color) -> int:\n    match c:\n        case RED:\n            return 1\n", "capture pattern"),
+    ("S128", "def f(x: bytearray) -> int:\n    return 0\n", "bytearray"),
+    ("S129", "class Plain:\n    x: int\n", "plain class"),
+    ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass P:\n    x: int\n", "missing slots"),
+    ("S129", "from dataclasses import dataclass\n@dataclass(slots=True)\nclass P:\n    count = 0\n", "class attribute"),
+    ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass E(Exception):\n    code: int\n",
+             "frozen exception"),
+    ("S130", "async def a() -> int:\n    return 1\nasync def f() -> int:\n    x = await a() + await a()\n"
+             "    return x\n", "await in expression"),
+    ("S130", "async def a() -> int:\n    return 1\nasync def f() -> list[int]:\n    return [await a() for _ in range(2)]\n",
+             "await in comprehension"),
+    ("S131", "async def a(xs: list[int]) -> int:\n    return 1\nasync def f(xs: list[int]) -> int:\n    c = a(xs)\n"
+             "    return await c\n", "stored coroutine"),
+    ("S132", "import asyncio\nasync def a() -> int:\n    return 1\nasync def f() -> None:\n"
+             "    await asyncio.gather(a(), a())\n", "asyncio.gather"),
+    ("S133", "from adder.aio import gather\nasync def a() -> int:\n    return 1\nasync def f() -> None:\n"
+             "    await gather(a())\n", "gather arity"),
+    ("S133", "from adder.aio import gather_all\nasync def a(x: int) -> int:\n    return x\n"
+             "async def f(xs: tuple[int, ...]) -> None:\n    await gather_all((a(x) for x in xs), limit=0)\n", "limit 0"),
+    ("S134", "from collections.abc import Callable\nfrom adder.aio import gather_all\n"
+             "async def a(k: Callable[[str], bool]) -> int:\n    return 1\n"
+             "async def f(ls: tuple[str, ...]) -> list[int]:\n"
+             "    return await gather_all((a(lambda c: c == l) for l in ls))\n", "AH2"),
+    ("S138", "import functools\n@functools.cache\ndef f(x: int) -> int:\n    return x\n", "decorator"),
+    ("S139", "from adder import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    xs = []\n", "Mut rebinding"),
+    ("C201", "def f(x: int | None) -> bool:\n    return x == None\n", "== None"),
+    ("C202", "def f(a: list[int], b: list[int]) -> int:\n    return sum(x for x, y in zip(a, b))\n", "zip"),
+    ("C203", "def f(xs: list[int]) -> int:\n    for x in xs:\n        pass\n    else:\n        return 1\n    return 0\n",
+             "for else"),
+    ("C204", "def f() -> int:\n    a = b = 1\n    return a + b\n", "chained assignment"),
+    ("C205", "def f(xs: list[int]) -> None:\n    xs[0:1] = [2]\n", "slice assignment"),
+    ("C206", "def f(a: int, b: int, c: int) -> bool:\n    return a < b > c\n", "mixed chain"),
+    ("C207", "def f(xs: list[int]) -> int:\n    if (n := len(xs)) > 0:\n        return n\n    return 0\n", "walrus"),
+    ("D301", "def f() -> int:\n    yield 1\n", "yield"),
+    ("D302", "def f() -> int:\n    def g() -> int:\n        return 1\n    return g()\n", "nested def"),
+    ("D303", "def f(xs: list[int]) -> list[int]:\n    return list(map(abs, xs))\n", "map"),
+    ("D304", "class A(Exception):\n    pass\nclass B(A):\n    pass\n", "inheritance"),
+    ("D305", "def f(xs: list[int]) -> list[int]:\n    return xs[::2]\n", "step"),
+    ("D306", "async def f(xs: list[int]) -> None:\n    async for x in xs:\n        pass\n", "async for"),
+    ("D307", "def f(a: int, b: int) -> int:\n    return a / b\n", "true division"),
+    ("D307", "def f() -> int:\n    x = 1.5\n    return 0\n", "float literal"),
+    ("D308", "def f(*xs: int) -> int:\n    return 0\n", "varargs"),
+]
+
+
+@pytest.mark.parametrize(("code", "body", "label"), REJECT, ids=[f"{c}-{label}" for c, _, label in REJECT])
+def test_reject(code: str, body: str, label: str) -> None:
+    assert code in codes(body), f"{label}: expected {code}"
+
+
+def test_every_syntax_rule_has_a_rejection_test() -> None:
+    tested = {c for c, _, _ in REJECT} | {"X002"}
+    untested = sorted(c for c, r in RULES.items() if r.stage == "syntax" and c not in tested)
+    assert untested == []
+
+
+def test_unknown_edition() -> None:
+    assert codes("def f() -> int:\n    return 1\n", edition="2030") == ["X002"]
+
+
+ACCEPT: list[tuple[str, str]] = [
+    ("contract and loop blocks",
+     "from adder import SPEC, decreases, ensures, invariant, requires\n"
+     "def f(xs: tuple[int, ...]) -> int:\n    \"\"\"Doc.\"\"\"\n    if SPEC:\n        requires(len(xs) > 0)\n"
+     "        ensures(lambda r: r >= 0)\n    i = 0\n    while i < len(xs):\n        if SPEC:\n"
+     "            invariant(0 <= i <= len(xs))\n            decreases(len(xs) - i)\n        i += 1\n    return i\n"),
+    ("proof block with a fresh ghost variable",
+     "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == x)\n"
+     "    y = x\n    if SPEC:\n        ghost_y = y + 1\n        assert ghost_y > y\n    return y\n"),
+    ("two loops may reuse a loop variable",
+     "def f(xs: list[int]) -> int:\n    n = 0\n    for x in xs:\n        n += x\n    for x in xs:\n        n += x\n"
+     "    return n\n"),
+    ("comprehension variable does not leak",
+     "def f(xs: list[int]) -> bool:\n    for x in xs:\n        pass\n    return all(x > 0 for x in xs)\n"),
+    ("EAFP with a specific exception",
+     "def f(d: dict[str, int], k: str) -> int:\n    try:\n        v = d[k]\n    except KeyError:\n        return 0\n    return v\n"),
+    ("break inside a loop inside finally",
+     "def f(xs: list[int]) -> int:\n    try:\n        n = 1\n    finally:\n        for x in xs:\n            break\n"
+     "    return n\n"),
+    ("is None",
+     "def f(x: int | None) -> bool:\n    return x is None or x is not None\n"),
+    ("chains in one direction",
+     "def f(a: int, b: int, c: int) -> bool:\n    return 0 <= a < b <= c\n"),
+    ("structured async",
+     "from adder.aio import gather, gather_all\nasync def a(x: int) -> int:\n    return x\n"
+     "async def f(xs: tuple[int, ...]) -> int:\n    n, m = await gather(a(1), a(2))\n"
+     "    ys = await gather_all((a(x) for x in xs), limit=4)\n    return n + m + sum(ys)\n"),
+    ("Protocol stub raises NotImplementedError",
+     "from typing import Protocol\nfrom adder import Capability\nclass Http(Capability, Protocol):\n"
+     "    def get(self, url: str) -> str:\n        raise NotImplementedError\n"),
+    ("enum and match",
+     "from enum import Enum\nclass Color(Enum):\n    RED = 1\n    BLUE = 2\n"
+     "def f(c: Color) -> int:\n    match c:\n        case Color.RED:\n            return 1\n        case Color.BLUE:\n"
+     "            return 2\n"),
+    ("views used directly",
+     "def f(d: dict[str, int]) -> int:\n    n = 0\n    for k, v in d.items():\n        n += v\n"
+     "    return n + sum(d.values()) + len(list(enumerate(d.keys())))\n"),
+    ("trusted body is not checked",
+     "from adder import trusted\n@trusted\ndef parse(text: str) -> int:\n    import json\n    print(text)\n"
+     "    return int(json.loads(text))\n"),
+    ("lambda as keyword argument",
+     "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=lambda s: len(s))\n"),
+    ("str.join of a generator",
+     "def f(xs: list[str]) -> str:\n    return ','.join(x for x in xs)\n"),
+    ("module constants",
+     "LIMIT = 10\nNAMES = frozenset({'a', 'b'})\nPAIR: tuple[int, int] = (1, -2)\n"),
+]
+
+
+@pytest.mark.parametrize(("label", "body"), ACCEPT, ids=[label for label, _ in ACCEPT])
+def test_accept(label: str, body: str) -> None:
+    assert codes(body) == []
+
+
+def test_examples_are_accepted() -> None:
+    for path in sorted((ROOT / "examples").glob("*.py")):
+        src = SourceFile(str(path), path.read_text(encoding="utf-8"))
+        assert [d.render() for d in check_source(src)] == [], path.name
+
+
+def test_span_columns_are_characters() -> None:
+    text = "# adder: 2027\ndef f(x: int) -> str:\n    s = 'é'; return f'{x!r}'\n"
+    (diag,) = check_source(SourceFile("t.py", text))
+    assert (diag.code, diag.span.line, diag.span.col) == ("S122", 3, 23)

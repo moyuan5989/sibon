@@ -1,0 +1,141 @@
+"""The registry of L0 rules. Codes are stable: tools and agents may key on them.
+
+Category letters follow design section 2 (P7): S soundness, C clarity, D deferred. X is for files
+the checker cannot read as Adder at all. `design` points at the section of docs/DESIGN.md that the
+rule comes from; `stage` is the first checker stage that enforces it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+type Category = Literal["S", "C", "D", "X"]
+type Stage = Literal["syntax", "typed", "borrow"]
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    code: str
+    category: Category
+    design: str
+    title: str
+    rewrite: str
+    autofix: bool = False
+    stage: Stage = "syntax"
+
+
+_ALL: tuple[Rule, ...] = (
+    # --- files ---------------------------------------------------------------------------------
+    Rule("X001", "X", "4.1", "the file does not parse as Python", "fix the syntax error"),
+    Rule("X002", "X", "4.1", "unknown edition", "use `# adder: 2027` as the first line"),
+    # --- module structure and imports (4.1) -----------------------------------------------------
+    Rule("S101", "S", "4.1", "module top level runs code",
+         "keep only imports, type aliases, classes, functions and immutable constants at top level"),
+    Rule("S102", "S", "4.1", "import of a module outside the whitelist",
+         "import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; "
+         "reach the outside world through a capability parameter"),
+    Rule("S103", "S", "4.1", "`import *`, or an import that is not at module top level",
+         "import names explicitly, at the top of the module"),
+    Rule("S104", "S", "4.1, 4.2", "imported name is not available",
+         "use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag"),
+    Rule("S105", "S", "4.1, 4.3 O9", "dynamic feature",
+         "eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; "
+         "use isinstance, match or explicit fields"),
+    Rule("S106", "S", "4.1", "double-underscore name", "rename it; names starting with `__` cannot appear"),
+    Rule("S107", "S", "4.7", "ambient authority",
+         "use trace(...) for debugging output, or take a capability parameter", autofix=True),
+    Rule("S108", "S", "4.1, 5.1", "`SPEC` used outside `if SPEC:`",
+         "import SPEC from adder under its own name and use it only as `if SPEC:` without `else`"),
+    Rule("S109", "S", "4.2", "a builtin name is shadowed", "choose another name"),
+    Rule("S110", "S", "4.4", "`global`, `nonlocal` or `del`",
+         "pass state as a Mut parameter; let a name go out of scope instead of deleting it"),
+    Rule("S111", "S", "4.3 O9", "`is` compares identity", "use `==`; `is` is only for `None`", autofix=True),
+    Rule("S112", "S", "4.3 O10a", "lambda outside an argument position",
+         "write the lambda directly as a call argument, or use a named top-level function"),
+    Rule("S113", "S", "4.3 O10", "mutable default argument",
+         "use an immutable default such as `()`, or create the value inside the function", autofix=True),
+    Rule("S114", "S", "4.3 O8", "`[x] * n` with a mutable element shares one object n times",
+         "`[x for _ in range(n)]`", autofix=True),
+    Rule("S115", "S", "4.3 O12", "iterator or view object stored",
+         "use enumerate, zip, reversed, .items(), .keys() and .values() directly in a for, a comprehension or a consuming call"),
+    Rule("S116", "S", "4.4", "generator expression outside an allowed consumer",
+         "pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; "
+         "or use a list comprehension"),
+    Rule("S117", "S", "4.5", "handler catches a broad or abort-class exception",
+         "name the specific exception classes; MemoryError, RecursionError, KeyboardInterrupt, SystemExit and "
+         "cancellation cannot be caught"),
+    Rule("S118", "S", "4.5", "builtin exception that user code may not raise",
+         "define your own exception class, or return `T | None`; only ValueError, KeyError, IndexError, "
+         "ZeroDivisionError and OverflowError may be raised"),
+    Rule("S119", "S", "4.5", "`except*`", "catch the specific exception with `except`"),
+    Rule("S120", "S", "4.5", "`finally` changes control flow",
+         "move the return, break, continue, raise or await after the try statement"),
+    Rule("S121", "S", "4.5", "bare `raise` outside an except block", "raise a specific exception"),
+    Rule("S122", "S", "4.4", "string formatting that reads attributes or depends on the version",
+         "use an f-string with plain `{name}` fields of type str or int"),
+    Rule("S123", "S", "5.1", "specification clause in the wrong place",
+         "contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the "
+         "function; invariant and decreases in the block that starts a loop; assume, prove and reveal in proof blocks"),
+    Rule("S124", "S", "5.5", "ghost code affects execution",
+         "proof blocks may not return, break, continue, raise, await or assign executable variables"),
+    Rule("S125", "S", "5.5", "ghost variable name is not fresh",
+         "give the ghost variable a name not used by executable code, globals or builtins"),
+    Rule("S126", "S", "4.2", "name bound by for, except, with or case is used outside its block",
+         "use a fresh name for each such binding and do not use it after the block"),
+    Rule("S127", "S", "4.4", "`case NAME:` captures instead of comparing",
+         "write the qualified constant, such as `case Color.RED:`", autofix=True),
+    Rule("S128", "S", "4.2", "type not in the 2027 edition",
+         "use int, bool, str, bytes, tuple, frozenset, frozendict, frozen dataclasses, Enum, list, dict, set"),
+    Rule("S129", "S", "4.8, 4.3 O10", "class form not in the subset",
+         "use @dataclass(slots=True) or @dataclass(frozen=True, slots=True), Enum, Exception, Protocol or "
+         "(Capability, Protocol); no class attributes", autofix=True),
+    Rule("S130", "S", "4.9", "`await` in expression position",
+         "`await` may only be a statement, the whole return value, or the whole right side of a plain "
+         "assignment; split the statement", autofix=True),
+    Rule("S131", "S", "4.9", "coroutine object stored or dropped",
+         "await the call directly, or write it directly in gather(...) or gather_all(...)"),
+    Rule("S132", "S", "4.9", "asyncio API",
+         "use adder.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep",
+         autofix=True),
+    Rule("S133", "S", "4.9", "malformed gather or gather_all",
+         "gather takes 2 to 6 calls; gather_all takes one generator expression of calls and limit >= 1"),
+    Rule("S134", "S", "4.9", "lambda in a gather_all generator captures the generator's variable",
+         "pass the value as an ordinary argument instead of capturing it"),
+    Rule("S138", "S", "4.8", "decorator not in the subset",
+         "use only dataclass, mutating, invariant, ghost, lemma, opaque, transparent and trusted"),
+    Rule("S139", "S", "4.3 O3", "`Mut` parameter or `@mutating` self is rebound",
+         "the caller would not see the new object; use `xs.clear()` then `xs.extend(...)`", autofix=True),
+    # --- clarity (4.4) ----------------------------------------------------------------------------
+    Rule("C201", "C", "4.10", "`== None`", "`is None`", autofix=True),
+    Rule("C202", "C", "4.4", "`zip` without `strict=True`", "`zip(a, b, strict=True)`", autofix=True),
+    Rule("C203", "C", "4.4", "`for`/`while` with `else`", "use a flag variable or a helper function"),
+    Rule("C204", "C", "4.4", "chained assignment `a = b = x`", "assign each name separately"),
+    Rule("C205", "C", "4.4", "slice assignment", "build a new list, or use explicit index writes"),
+    Rule("C206", "C", "4.4", "comparison chain in mixed directions",
+         "chain only < and <=, or only > and >=; split the rest with `and`"),
+    Rule("C207", "C", "4.4", "assignment expression `:=`", "assign in a separate statement"),
+    # --- deferred ---------------------------------------------------------------------------------
+    Rule("D301", "D", "4.4", "generators and `yield`", "build and return a list or tuple"),
+    Rule("D302", "D", "4.3 O10a", "nested function or class definition", "define it at module top level"),
+    Rule("D303", "D", "4.4", "map, filter, iter, next", "use a comprehension or a for loop"),
+    Rule("D304", "D", "4.8", "inheritance or `super()`", "use a closed union `type T = A | B` or a Protocol"),
+    Rule("D305", "D", "4.4", "slice with a step", "use a comprehension over indices"),
+    Rule("D306", "D", "4.9", "`async for`, async comprehensions and async generators",
+         "use gather_all, or await calls one at a time"),
+    Rule("D307", "D", "4.2", "floating point", "use integers (for money, integer cents) and `//`"),
+    Rule("D308", "D", "4.4", "`*args`, `**kwargs` and star unpacking", "pass a tuple or a dataclass"),
+)
+
+RULES: dict[str, Rule] = {rule.code: rule for rule in _ALL}
+assert len(RULES) == len(_ALL), "duplicate rule code"
+
+
+def rules_markdown() -> str:
+    """The rule table as it appears in the skill file. Generated, so it cannot drift from the code."""
+    out = ["| code | class | rule | write instead | autofix | design |", "|---|---|---|---|---|---|"]
+    for rule in _ALL:
+        fix = "yes" if rule.autofix else ""
+        rewrite = rule.rewrite.replace("|", "\\|")
+        title = rule.title.replace("|", "\\|")
+        out.append(f"| {rule.code} | {rule.category} | {title} | {rewrite} | {fix} | {rule.design} |")
+    return "\n".join(out)

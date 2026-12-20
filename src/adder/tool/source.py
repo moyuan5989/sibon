@@ -1,0 +1,94 @@
+"""Source files, positions and spans.
+
+`ast` reports columns as UTF-8 byte offsets. Everything the checker shows or edits uses
+character offsets, so the conversion happens here and nowhere else.
+"""
+from __future__ import annotations
+
+import ast
+import re
+from dataclasses import dataclass
+from functools import cached_property
+
+EDITION_RE = re.compile(r"#\s*adder:\s*(\S+)\s*$")
+KNOWN_EDITIONS = frozenset({"2027"})
+
+
+@dataclass(frozen=True, slots=True)
+class Span:
+    """A region of a file. Lines are 1-based, columns are 1-based character columns."""
+
+    file: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+
+
+@dataclass
+class SourceFile:
+    path: str
+    text: str
+
+    @cached_property
+    def lines(self) -> list[str]:
+        return self.text.splitlines(keepends=True)
+
+    @cached_property
+    def line_starts(self) -> list[int]:
+        starts = [0]
+        for line in self.lines:
+            starts.append(starts[-1] + len(line))
+        return starts
+
+    @property
+    def edition(self) -> str | None:
+        """The edition named on the first line, or None for an ordinary Python file."""
+        if not self.lines:
+            return None
+        match = EDITION_RE.match(self.lines[0].strip())
+        return match.group(1) if match else None
+
+    def char_col(self, line: int, byte_col: int) -> int:
+        """0-based character column of a 0-based byte column on a 1-based line."""
+        if line - 1 >= len(self.lines):
+            return byte_col
+        raw = self.lines[line - 1].encode("utf-8")
+        return len(raw[:byte_col].decode("utf-8", errors="replace"))
+
+    def offset(self, line: int, byte_col: int) -> int:
+        """Character offset into `text` of an `ast` position."""
+        if line - 1 >= len(self.lines):
+            return len(self.text)
+        return self.line_starts[line - 1] + self.char_col(line, byte_col)
+
+    def node_range(self, node: ast.AST) -> tuple[int, int]:
+        """Character offsets [start, end) of a node that has positions."""
+        lineno: int = getattr(node, "lineno")
+        col: int = getattr(node, "col_offset")
+        end_lineno: int | None = getattr(node, "end_lineno", None)
+        end_col: int | None = getattr(node, "end_col_offset", None)
+        start = self.offset(lineno, col)
+        end = self.offset(end_lineno, end_col) if end_lineno is not None and end_col is not None else start
+        return start, end
+
+    def segment(self, node: ast.AST) -> str:
+        start, end = self.node_range(node)
+        return self.text[start:end]
+
+    def span(self, node: ast.AST) -> Span:
+        lineno: int = getattr(node, "lineno", 1)
+        col: int = getattr(node, "col_offset", 0)
+        end_lineno: int = getattr(node, "end_lineno", None) or lineno
+        end_col: int = getattr(node, "end_col_offset", None) or col
+        return Span(
+            self.path,
+            lineno,
+            self.char_col(lineno, col) + 1,
+            end_lineno,
+            self.char_col(end_lineno, end_col) + 1,
+        )
+
+    def indent_of(self, line: int) -> str:
+        text = self.lines[line - 1]
+        return text[: len(text) - len(text.lstrip())]
