@@ -1,0 +1,14 @@
+[project]
+name = "adder-lang"
+version = "0.0.0"
+description = "Design sketch of Adder: a verification-first language whose syntax is a strict subset of Python"
+requires-python = ">=3.15"
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.15"
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src"]
+include = ["src", "examples"]
+defineConstant = { SPEC = true }

@@ -1,0 +1,222 @@
+"""Adder surface vocabulary (design sketch, edition 2027-draft).
+
+Apart from ``trace`` and ``clone``, everything in this module is inert at run time. Specification code lives only inside
+``if SPEC:`` blocks; ``SPEC`` is always False under CPython, so those blocks never execute and
+cost one global load and one branch. Static tools (the Adder checker, pyright, mypy) are
+configured to treat ``SPEC`` as True and therefore analyse the blocks fully.
+
+Calling a specification function at run time is a bug in the caller (spec code outside an
+``if SPEC:`` block), so each one fails loudly instead of silently returning a value.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from typing import Annotated, Any, NoReturn, Protocol, overload
+
+__all__ = [
+    "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
+    "prove", "reveal", "nonlinear", "compute", "bitvector",
+    "old", "implies", "forall", "exists", "done", "trace", "clone",
+    "mutating", "ghost", "lemma", "trusted", "opaque", "transparent",
+]
+
+SPEC: bool = False
+
+
+class _MutMarker:
+    """Marks a parameter as an exclusive, mutable borrow for the duration of the call."""
+
+
+class _OwnMarker:
+    """Marks a parameter as taking ownership: the argument is moved and dead in the caller."""
+
+
+type Mut[T] = Annotated[T, _MutMarker]
+type Own[T] = Annotated[T, _OwnMarker]
+
+
+def _spec_only(name: str) -> NoReturn:
+    raise AssertionError(f"adder.{name} is specification code and must appear inside `if SPEC:`")
+
+
+# --- contract clauses (first statements of a function body, inside `if SPEC:`) -----------------
+
+def requires(condition: bool, /) -> None:
+    """Precondition. Callers must prove it; the body may assume it."""
+    _spec_only("requires")
+
+
+def ensures(post: bool | Callable[[Any], bool], /) -> None:
+    """Postcondition on normal return. Pass ``lambda r: ...`` to name the result."""
+    _spec_only("ensures")
+
+
+def raises(
+    exception: type[BaseException],
+    when: bool | None = None,
+    /,
+    *,
+    then: bool | Callable[[Any], bool] = True,
+) -> None:
+    """Declares an exception that may escape.
+
+    With `when`: the exception escapes only if `when` held on entry, and if `when` held on
+    entry the function does not return normally. Without `when`: it may escape at any time.
+    `then` is the postcondition on that exit (state of ``Mut`` parameters; ``lambda e: ...``
+    names the exception object).
+    """
+    _spec_only("raises")
+
+
+def decreases(*measure: int) -> None:
+    """Termination measure (lexicographic), for a recursive function or a loop."""
+    _spec_only("decreases")
+
+
+def diverges() -> None:
+    """The function may run forever (a server loop). It is then checked for partial correctness
+    only, cannot be used in specifications, and every caller must declare ``diverges()`` too."""
+    _spec_only("diverges")
+
+
+# --- proof statements ----------------------------------------------------------------------------
+
+@overload
+def invariant(condition: bool, /) -> None: ...
+@overload
+def invariant[F: Callable[[Any], bool]](method: F, /) -> F: ...
+def invariant(arg: Any, /) -> Any:
+    """Loop invariant (first statements of a loop body), or ``@invariant`` on a class method."""
+    if callable(arg):
+        return arg
+    _spec_only("invariant")
+
+
+def assume(condition: bool, /) -> None:
+    """Unproved assumption. Always recorded in the trust ledger."""
+    _spec_only("assume")
+
+
+class _Strategy:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+nonlinear = _Strategy("nonlinear")   # nonlinear integer arithmetic, in an isolated query
+compute = _Strategy("compute")       # evaluate closed terms with the reference interpreter
+bitvector = _Strategy("bitvector")   # bounded integers as bit-vectors, in an isolated query
+
+
+def prove(condition: bool, /, *, by: _Strategy) -> None:
+    """Like ``assert`` in a proof block, but discharged by a named strategy in its own query."""
+    _spec_only("prove")
+
+
+def reveal(function: Callable[..., Any], /) -> None:
+    """Make the body of an ``@opaque`` function visible for the rest of this proof block."""
+    _spec_only("reveal")
+
+
+# --- specification expressions -------------------------------------------------------------------
+
+def old[T](value: T, /) -> T:
+    """Value of an expression over ``Mut``/``Own`` parameters on entry to the function."""
+    _spec_only("old")
+
+
+def implies(antecedent: bool, consequent: bool, /) -> bool:
+    """Logical implication; `consequent` only needs to be well defined when `antecedent` holds."""
+    _spec_only("implies")
+
+
+def forall[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:
+    """Unbounded universal quantifier. Not executable; prefer ``all(... for ...)`` when bounded."""
+    _spec_only("forall")
+
+
+def exists[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:
+    """Unbounded existential quantifier. Not executable; prefer ``any(... for ...)`` when bounded."""
+    _spec_only("exists")
+
+
+def done[T](iterable: Iterable[T], /) -> tuple[T, ...]:
+    """Inside a ``for`` loop: the elements of `iterable` consumed by earlier iterations."""
+    _spec_only("done")
+
+
+# --- debugging -----------------------------------------------------------------------------------
+
+def trace(*values: object) -> None:
+    """Debug output to stderr. Not part of a program's meaning: the checker treats it as a no-op.
+
+    It must therefore never raise an ordinary exception, whatever it is given. Formatting can
+    fail (``str(10**4300)`` exceeds CPython's integer digit limit; stderr can be closed), so
+    every such failure is swallowed here.
+    """
+    import sys
+    try:
+        print(*values, file=sys.stderr)
+    except Exception:
+        try:
+            print("<adder.trace: value could not be printed>", file=sys.stderr)
+        except Exception:
+            pass
+
+
+# --- copying -------------------------------------------------------------------------------------
+
+def clone[T](value: T, /) -> T:
+    """An independent copy of a mutable value. In the value semantics this is the identity
+    function; at run time it is a deep copy, so the result shares no mutable state with `value`.
+
+    Not available on a type that contains a capability: a capability stands for an external
+    resource, and copying the object does not copy the resource."""
+    import copy
+    return copy.deepcopy(value)
+
+
+# --- capabilities --------------------------------------------------------------------------------
+
+class Capability(Protocol):
+    """Marker base for capability protocols: ``class Http(Capability, Protocol)``.
+
+    Every method of a capability is an effect: its result is not a function of its arguments, so
+    it is never callable in specifications. A plain method is a stateless effect; its contract
+    may mention only its arguments and result, and it can be called through a shared borrow, so
+    concurrent children may hold the capability together; its implementation must tolerate
+    overlapping calls. A ``@mutating`` method may also depend on and change the capability's
+    state, and needs ``Mut``. An implementation keeps the receiver mode of the method it implements.
+    """
+
+
+# --- declaration markers (identity at run time) --------------------------------------------------
+
+def mutating[F: Callable[..., Any]](method: F, /) -> F:
+    """The method may change ``self`` (Swift's ``mutating func``). Others borrow ``self`` read-only."""
+    return method
+
+
+def ghost[F: Callable[..., Any]](function: F, /) -> F:
+    """Specification-only function: may use non-executable constructs, callable only from spec code."""
+    return function
+
+
+def lemma[F: Callable[..., None]](function: F, /) -> F:
+    """A ghost function whose contract is a theorem and whose body is its proof."""
+    return function
+
+
+def trusted[F: Callable[..., Any]](function: F, /) -> F:
+    """The contract is assumed, the body is not checked. Always recorded in the trust ledger."""
+    return function
+
+
+def opaque[F: Callable[..., Any]](function: F, /) -> F:
+    """Callers see only the contract, never the body, even for a loop-free pure function."""
+    return function
+
+
+def transparent[F: Callable[..., Any]](function: F, /) -> F:
+    """Other modules may unfold the body of this loop-free pure function. Without it, callers
+    outside the defining module see only the contract unless they ``reveal`` the function."""
+    return function
