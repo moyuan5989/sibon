@@ -11,4 +11,4 @@ jobs:
       - run: .venv/bin/pyright
       - run: .venv/bin/mypy --strict --always-true SPEC --python-version 3.15 src examples tests
       - run: .venv/bin/python -m pytest
-      - run: .venv/bin/adder check examples
+      - run: .venv/bin/adder check examples conformance/accept
