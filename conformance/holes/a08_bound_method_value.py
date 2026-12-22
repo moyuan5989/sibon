@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A8
 # cause: non-name-reference
 # stage: types
-# expect: reject
+# expect: S417
 # fix: DESIGN 4.3, a bound method of a mutable value may only be called on the spot
 # run: stale_count()
 # cpython: 2

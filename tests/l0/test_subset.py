@@ -23,6 +23,8 @@ def codes(body: str, edition: str = "2027") -> list[str]:
 
 REJECT: list[tuple[str, str, str]] = [
     ("X001", "def f(:\n    pass\n", "syntax error"),
+    ("X001", "def f() -> int:\n    break\n    return 1\n", "break outside a loop"),
+    ("X001", "def f(a: int, a: int) -> int:\n    return a\n", "duplicate parameter"),
     ("S101", "x = 1\nprint_me = [1, 2]\n", "module-level mutable state"),
     ("S101", "if True:\n    pass\n", "top-level statement"),
     ("S102", "import os\n", "stdlib module"),
@@ -30,6 +32,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S102", "from adder.magic import x\n", "unknown adder module"),
     ("S103", "from typing import *\n", "star import"),
     ("S103", "def f() -> None:\n    from typing import Protocol\n", "import in a function"),
+    ("S103", "lazy from collections.abc import Sequence\n", "lazy import"),
     ("S104", "from typing import Any\n", "Any"),
     ("S104", "from adder import requires as req\n", "alias of adder vocabulary"),
     ("S104", "from adder import nothing_here\n", "not exported"),
@@ -49,6 +52,9 @@ REJECT: list[tuple[str, str, str]] = [
     ("S111", "def f(a: int, b: int) -> bool:\n    return a is b\n", "is"),
     ("S112", "def f() -> int:\n    g = lambda x: x\n    return g(1)\n", "stored lambda"),
     ("S113", "def f(acc: list[int] = []) -> int:\n    return len(acc)\n", "mutable default"),
+    ("S113", "def f(t: tuple[list[int], int] = ([], 0)) -> int:\n    return t[1]\n", "mutable default inside a tuple"),
+    ("S113", "def f(xs: list[int] = sorted((2, 1))) -> int:\n    return len(xs)\n", "default computed by a call"),
+    ("S139", "from adder import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    a, xs = 1, [2]\n", "Mut parameter in a tuple target"),
     ("S114", "def f(n: int) -> list[list[int]]:\n    return [[0] * n] * 2\n", "shared rows"),
     ("S115", "def f(xs: list[int]) -> int:\n    e = enumerate(xs)\n    return 0\n", "stored enumerate"),
     ("S115", "def f(d: dict[str, int]) -> int:\n    v = d.values()\n    return 0\n", "stored view"),
@@ -131,6 +137,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("D307", "def f(a: int, b: int) -> int:\n    return a / b\n", "true division"),
     ("D307", "def f() -> int:\n    x = 1.5\n    return 0\n", "float literal"),
     ("D308", "def f(*xs: int) -> int:\n    return 0\n", "varargs"),
+    ("D308", "def f(ds: list[dict[str, int]]) -> dict[str, int]:\n    return {**d for d in ds}\n", "dict unpacking"),
 ]
 
 

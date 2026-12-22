@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A4
 # cause: termination
 # stage: types
-# expect: reject
+# expect: S418
 # fix: DESIGN 4.6, a function may not be passed as a value inside its own call-graph component
 # run: bogus(0)
 # cpython: raises RecursionError

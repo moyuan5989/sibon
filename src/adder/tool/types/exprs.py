@@ -1,0 +1,1387 @@
+"""Expression rules: inference, checking against an expected type, narrowing and calls (spec 3.2 to 3.4)."""
+from __future__ import annotations
+
+import ast
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+from adder.tool.diag import Edit, Fix
+from adder.tool.source import SourceFile
+from adder.tool.surface.names import BUILTIN_NAMES
+from adder.tool.types import table
+from adder.tool.types.flow import Path, State, join
+from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter
+from adder.tool.types.ty import (
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Never, Record, SeqView, TupleFix,
+    TupleOf, Ty, Union, Unknown, element, fits_argument, has_equality, is_ordered, is_subtype, is_value, members,
+    runtime_class, same, show, union, without,
+)
+
+_ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
+_DISPLAYS = (ast.List, ast.Tuple, ast.Dict, ast.ListComp, ast.DictComp)
+_ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow)
+_LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict"})
+
+
+def is_none(expr: ast.expr) -> bool:
+    return isinstance(expr, ast.Constant) and expr.value is None
+
+
+def int_literal(expr: ast.expr) -> int | None:
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
+        inner = int_literal(expr.operand)
+        return None if inner is None else -inner
+    return expr.value if isinstance(expr, ast.Constant) and type(expr.value) is int else None
+
+
+class Expressions:
+    """Types of expressions in the current function and flow state."""
+
+    def __init__(self, src: SourceFile, module: Module, reporter: Reporter) -> None:
+        self.src = src
+        self.module = module
+        self.reporter = reporter
+        self.expr_types: dict[ast.expr, Ty] = {}
+        self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
+        self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
+        self.enter_function("<module>", ())
+
+    def enter_function(self, name: str, params: Sequence[ParamInfo], local_names: frozenset[str] = frozenset()) -> None:
+        self.function_name = name
+        self.modes = {p.name: p.mode for p in params}
+        self.declared: dict[str, Ty] = {p.name: p.ty for p in params}
+        self.local_names = local_names | frozenset(self.declared)
+        self.state = State(frozenset(self.declared))
+        self.entry_state = self.state
+        self.scopes: list[dict[str, Ty]] = []
+        self.iterated: list[ast.expr] = []                          # what the enclosing `for` loops iterate over
+        self.ghost = False
+        self.old_allowed = False
+        self.in_old = False
+        self.in_postcondition = False
+        self.in_finally = False
+
+    def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
+        self.reporter.report(code, node, message, fix)
+
+    def text(self, node: ast.expr) -> str:
+        return self.src.segment(node)
+
+    def wrap(self, node: ast.expr, before: str, after: str, description: str, atom: bool = False) -> Fix:
+        """A fix that surrounds an expression. With `atom`, a compound expression gets parentheses first."""
+        start, end = self.src.node_range(node)
+        if atom and not isinstance(node, _ATOMS):
+            before, after = before + "(", ")" + after
+        edits = [Edit(start, start, before)] if before else []
+        return Fix(description, (*edits, Edit(end, end, after)))
+
+    # --- scopes and states --------------------------------------------------------------------------
+
+    @contextmanager
+    def under(self, state: State | None) -> Generator[None]:
+        """Check an operand in the state established by an earlier one."""
+        saved = self.state
+        if state is not None:
+            self.state = state
+        try:
+            yield
+        finally:
+            self.state = saved
+
+    @contextmanager
+    def scope(self, names: dict[str, Ty]) -> Generator[None]:
+        """Names bound by a lambda or a comprehension."""
+        with self.under(self.state.forget(names)):
+            self.scopes.append(names)
+            try:
+                yield
+            finally:
+                self.scopes.pop()
+
+    @contextmanager
+    def comprehension(self, generators: Sequence[ast.comprehension]) -> Generator[None]:
+        if not generators:
+            yield
+            return
+        first, *rest = generators
+        names = self.bind_target(first.target, self.iterable(first.iter))
+        with self.scope(names):
+            for test in first.ifs:
+                holds, _ = self.condition(test)
+                self.state = holds or self.state
+            with self.comprehension(rest):
+                yield
+
+    def bind_target(self, target: ast.expr, ty: Ty) -> dict[str, Ty]:
+        """The names a target binds when it receives a value of type `ty`."""
+        match target:
+            case ast.Name(id="_"):
+                return {}
+            case ast.Name(id=name):
+                return {name: ty}
+            case ast.Tuple(elts=elts):
+                parts = self.split(target, ty, len(elts))
+                bound: dict[str, Ty] = {}
+                for elt, part in zip(elts, parts, strict=True):
+                    for name, part_ty in self.bind_target(elt, part).items():
+                        if name in bound:
+                            self.report("S403", elt, f"`{name}` is bound twice by one target")
+                        bound[name] = part_ty
+                return bound
+            case _:
+                self.report("S410", target, "only names and tuples of names can be bound here")
+                return {}
+
+    def split(self, node: ast.expr, ty: Ty, count: int) -> tuple[Ty, ...]:
+        """The component types when `ty` is unpacked into `count` targets."""
+        if isinstance(ty, TupleFix) and len(ty.items) == count:
+            return ty.items
+        if isinstance(ty, TupleFix):
+            self.report("S410", node, f"`{show(ty)}` has {len(ty.items)} components, not {count}")
+        elif not isinstance(ty, Unknown):
+            self.report("S410", node, f"cannot unpack `{show(ty)}` into {count} names: only a tuple with a fixed "
+                                      f"number of components can be unpacked; use indices")
+        return (UNKNOWN,) * count
+
+    def path(self, expr: ast.expr) -> Path | None:
+        """The narrowing path an expression denotes: a local name followed by record fields."""
+        if isinstance(expr, ast.Name):
+            return (expr.id,) if self.is_variable(expr.id) else None
+        if isinstance(expr, ast.Attribute):
+            base = self.path(expr.value)
+            return None if base is None else (*base, expr.attr)
+        return None
+
+    def is_variable(self, name: str) -> bool:
+        return name in self.local_names or any(name in scope for scope in self.scopes)
+
+    def is_builtin(self, name: str) -> bool:
+        """Whether a name in call position is an operation of section 7."""
+        if self.is_variable(name) or name in self.module.functions or name in self.module.records:
+            return False
+        return self.module.vocabulary.get(name, name if name in BUILTIN_NAMES else "") in table.FUNCTIONS
+
+    # --- inference ----------------------------------------------------------------------------------
+
+    def infer(self, expr: ast.expr) -> Ty:
+        ty = self._infer(expr)
+        self.expr_types[expr] = ty
+        return ty
+
+    def _infer(self, expr: ast.expr) -> Ty:
+        match expr:
+            case ast.Constant():
+                return self._constant(expr)
+            case ast.Name():
+                return self._name(expr)
+            case ast.Attribute():
+                return self._attribute(expr)
+            case ast.Subscript():
+                return self._subscript(expr)
+            case ast.Call():
+                return self.call(expr)
+            case ast.BinOp():
+                return self._binary(expr)
+            case ast.UnaryOp(op=ast.Not()) | ast.BoolOp() | ast.Compare():
+                self.condition(expr, is_test=False)
+                return BOOL
+            case ast.UnaryOp():
+                return self._sign(expr)
+            case ast.IfExp():
+                holds, fails = self.condition(expr.test)
+                with self.under(holds):
+                    left = self.infer(expr.body)
+                with self.under(fails):
+                    right = self.infer(expr.orelse)
+                return self.common(expr, (left, right))
+            case ast.JoinedStr():
+                return self._fstring(expr)
+            case ast.Tuple(elts=elts):
+                return TupleFix(tuple(self.storable(e, self.infer(e)) for e in elts)) if elts else self._empty(expr)
+            case ast.List(elts=elts):
+                if not elts:
+                    return self._empty(expr)
+                return ListOf(self.common(expr, [self.storable(e, self.infer(e)) for e in elts]))
+            case ast.Dict():
+                return self._dict(expr)
+            case ast.ListComp():
+                with self.comprehension(expr.generators):
+                    return ListOf(self.storable(expr.elt, self.infer(expr.elt)))
+            case ast.DictComp(value=ast.expr() as value):
+                with self.comprehension(expr.generators):
+                    key = self.key(expr.key, self.infer(expr.key))
+                    return DictOf(key, self.storable(value, self.infer(value)))
+            case ast.Set() | ast.SetComp():
+                self.report("U001", expr, "sets")
+            case ast.Lambda():
+                self.report("S417", expr, "a lambda can only be passed to a `Callable` parameter or as `key=`")
+            case ast.GeneratorExp():
+                self.report("S410", expr, "a generator expression is not a value; use a list or tuple")
+            case _:
+                self.report("U001", expr, f"`{type(expr).__name__}` expressions")
+        return UNKNOWN
+
+    def _constant(self, expr: ast.Constant) -> Ty:
+        match expr.value:
+            case bool():
+                return BOOL
+            case int():
+                return INT
+            case str():
+                return STR
+            case None:
+                return NONE
+            case bytes():
+                self.report("U001", expr, "`bytes`")
+            case _:
+                self.report("S410", expr, f"`{self.text(expr)}` is not a value of the subset")
+        return UNKNOWN
+
+    def _empty(self, expr: ast.expr, fix: Fix | None = None) -> Ty:
+        text = self.text(expr)
+        example = {"[]": "list[int]", "{}": "dict[str, int]"}.get(text, "tuple[int, ...]")
+        self.report("C408", expr, f"the element type of `{text}` is not known here; annotate the variable, such as "
+                                  f"`xs: {example} = {text}`", fix)
+        return UNKNOWN
+
+    def common(self, node: ast.AST, types: Sequence[Ty]) -> Ty:
+        """One type for values that may take several forms: equal types, or an optional."""
+        merged = union(types)
+        parts = members(merged)
+        widest = next((t for t in types if all(is_subtype(u, t) for u in types)), None)
+        if widest is not None:
+            return widest
+        if len(parts) == 2 and NONE in parts:
+            return merged
+        self.report("S410", node, f"the parts have different types: {', '.join(f'`{show(t)}`' for t in parts)}")
+        return UNKNOWN
+
+    def storable(self, node: ast.expr, ty: Ty) -> Ty:
+        """Reject values that may not be put into a variable or a container."""
+        if isinstance(ty, (SeqView, MapView)):
+            copy = "tuple" if isinstance(ty, SeqView) else "dict"
+            self.report("S406", node, f"a `{show(ty)}` is read-only and borrowed; it cannot be stored. Copy it with "
+                                      f"`{copy}(...)`")
+            return UNKNOWN
+        if isinstance(ty, Fn):
+            self.report("S417", node, "a function value cannot be stored; call it, or pass it on as an argument")
+            return UNKNOWN
+        if isinstance(ty, Exc):
+            self.report("S422", node, "an exception object cannot be stored; read its fields")
+            return UNKNOWN
+        return ty
+
+    def key(self, node: ast.expr, ty: Ty) -> Ty:
+        if is_value(self.storable(node, ty)):
+            return ty
+        self.report("S407", node, f"a dictionary key cannot have the mutable type `{show(ty)}`")
+        return UNKNOWN
+
+    def _name(self, expr: ast.Name) -> Ty:
+        name = expr.id
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return self.state.narrowed.get((name,), scope[name])
+        if name in self.local_names:
+            return self._local(expr)
+        module = self.module
+        if name in module.constants:
+            return module.constants[name]
+        if name in module.unsupported:
+            return UNKNOWN
+        if name in module.functions or self.is_builtin(name):
+            self.report("S417", expr, f"the function `{name}` can only be called, or passed to a `Callable` parameter")
+        elif name in module.records or name in module.exceptions or name in _LITERAL_CLASSES:
+            self.report("S417", expr, f"the class `{name}` is not a value")
+        elif name in UNSUPPORTED_TYPES:
+            self.report("U001", expr, f"`{name}`")
+        elif name == "_":
+            self.report("S401", expr, "`_` can only be assigned; give the value a name to use it")
+        elif name in BUILTIN_NAMES or name in module.vocabulary:
+            self.report("S414", expr, f"`{name}` is not an operation of the subset")
+        else:
+            self.report("S401", expr, f"`{name}` is not defined")
+        return UNKNOWN
+
+    def _local(self, expr: ast.Name) -> Ty:
+        name = expr.id
+        if self.in_old and name not in self.modes:
+            self.report("S424", expr, f"`old(...)` is evaluated on entry, where the local variable `{name}` does not "
+                                      f"exist")
+            return UNKNOWN
+        if name not in self.state.assigned:
+            self.report("S402", expr, f"`{name}` may have no value here")
+            return UNKNOWN
+        if self.in_postcondition and not self.in_old and self.modes.get(name) == "own":
+            self.report("S424", expr, f"`{name}` was handed over to the function, so it has no value on exit; write "
+                                      f"`old({name})`")
+        return self.state.narrowed.get((name,), self.declared.get(name, UNKNOWN))
+
+    def _attribute(self, expr: ast.Attribute) -> Ty:
+        base = self.infer(expr.value)
+        if isinstance(base, Unknown):
+            return UNKNOWN
+        if isinstance(base, Exc):
+            fields = self.module.exceptions[base.name].fields or ()
+            found = next((f.ty for f in fields if f.name == expr.attr), None)
+            if found is None:
+                self.report("S414", expr, f"`{base.name}` has no field `{expr.attr}`; messages and `args` are not "
+                                          f"observable")
+            return found or UNKNOWN
+        if isinstance(base, Record):
+            info = self.module.records[base.name]
+            ty = info.field_type(expr.attr)
+            if ty is not None:
+                path = self.path(expr)
+                return ty if path is None else self.state.narrowed.get(path, ty)
+            if expr.attr in info.methods:
+                self.report("S417", expr, f"the method `{expr.attr}` can only be called or passed to a `Callable` "
+                                          f"parameter")
+                return UNKNOWN
+        elif expr.attr in table.methods(base):
+            self.report("S417", expr, f"the method `{expr.attr}` can only be called or passed to a `Callable` parameter")
+            return UNKNOWN
+        self._no_member(expr, base)
+        return UNKNOWN
+
+    def _no_member(self, expr: ast.Attribute, base: Ty) -> None:
+        if isinstance(base, Union):
+            advice = "test `is not None` first" if NONE in base.members else "narrow it with `isinstance` or `match`"
+            self.report("S410", expr, f"`{self.text(expr.value)}` is `{show(base)}`; {advice}")
+        else:
+            self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}` in the subset")
+
+    def _subscript(self, expr: ast.Subscript) -> Ty:
+        base = self.infer(expr.value)
+        if isinstance(expr.slice, ast.Slice):
+            for bound in (expr.slice.lower, expr.slice.upper):
+                if bound is not None:
+                    self.check(bound, INT)
+            if isinstance(base, (DictOf, MapView, TupleFix)) or not (isinstance(base, SeqView) or base == STR
+                                                                     or isinstance(base, (ListOf, TupleOf, Unknown))):
+                self.report("S419", expr, f"`{show(base)}` cannot be sliced")
+                return UNKNOWN
+            self.require_copyable(expr, base)
+            return base
+        match base:
+            case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+                self.check(expr.slice, INT)
+                return elem
+            case DictOf(key, value) | MapView(key, value):
+                self.check(expr.slice, key)
+                return value
+            case TupleFix(items):
+                index = int_literal(expr.slice)
+                if index is None and element(base) is not None:
+                    self.check(expr.slice, INT)
+                    return items[0]
+                if index is None or not -len(items) <= index < len(items):
+                    self.report("S410", expr.slice, f"the index into `{show(base)}` must be an integer literal in range")
+                    return UNKNOWN
+                return items[index]
+            case Unknown():
+                self.infer(expr.slice)
+                return UNKNOWN
+            case _:
+                self.infer(expr.slice)
+                if base == STR:
+                    self.check(expr.slice, INT)
+                    return STR
+                advice = "; test `is not None` first" if NONE in members(base) else ""
+                self.report("S419", expr, f"`{show(base)}` cannot be indexed{advice}")
+                return UNKNOWN
+
+    def require_copyable(self, node: ast.AST, ty: Ty) -> None:
+        if not table.copy_is_safe(ty):
+            self.report("S425", node, f"this copies references to the mutable elements of `{show(ty)}`, so two "
+                                      f"containers would share them; use `clone(...)`, or build new elements")
+
+    def _dict(self, expr: ast.Dict) -> Ty:
+        if not expr.keys:
+            return self._empty(expr)
+        keys = [self.key(k, self.infer(k)) for k in expr.keys if k is not None]
+        values = [self.storable(v, self.infer(v)) for v in expr.values]
+        return DictOf(self.common(expr, keys), self.common(expr, values))
+
+    def _fstring(self, expr: ast.JoinedStr) -> Ty:
+        for part in expr.values:
+            if isinstance(part, ast.FormattedValue):
+                ty = self.infer(part.value)
+                if not same(ty, STR) and not same(ty, INT):
+                    advice = "use `str(...)`" if ty == BOOL else "build the text from its parts"
+                    self.report("S410", part.value, f"an f-string field must be `str` or `int`, not `{show(ty)}`; "
+                                                    f"{advice}")
+        return STR
+
+    # --- operators ----------------------------------------------------------------------------------
+
+    def _sign(self, expr: ast.UnaryOp) -> Ty:
+        ty = self.infer(expr.operand)
+        if isinstance(expr.op, ast.Invert) or not same(ty, INT):
+            symbol = "-" if isinstance(expr.op, ast.USub) else "+" if isinstance(expr.op, ast.UAdd) else "~"
+            self.report("S419", expr, f"unary `{symbol}` is not defined on `{show(ty)}`",
+                        self._as_int(expr.operand) if ty == BOOL else None)
+            return UNKNOWN
+        return INT
+
+    def _as_int(self, expr: ast.expr) -> Fix:
+        return self.wrap(expr, "int(", ")", "convert the bool with int()")
+
+    def _binary(self, expr: ast.BinOp) -> Ty:
+        left, right = expr.left, expr.right
+        if isinstance(expr.op, ast.Add):
+            # `xs + [x]`: the display takes its type from the other operand.
+            if isinstance(right, _DISPLAYS) and not isinstance(left, _DISPLAYS):
+                ty = self.infer(left)
+                if isinstance(ty, (ListOf, TupleOf)):
+                    self.check(right, ty)
+                    self.require_copyable(expr, ty)
+                    return ty
+                return self.operator(expr, expr.op, ty, self.infer(right), left, right)
+            if isinstance(left, _DISPLAYS) and not isinstance(right, _DISPLAYS):
+                ty = self.infer(right)
+                if isinstance(ty, (ListOf, TupleOf)):
+                    self.check(left, ty)
+                    self.require_copyable(expr, ty)
+                    return ty
+                return self.operator(expr, expr.op, self.infer(left), ty, left, right)
+        return self.operator(expr, expr.op, self.infer(left), self.infer(right), left, right)
+
+    def operator(self, node: ast.AST, op: ast.operator, left: Ty, right: Ty, left_expr: ast.expr,
+                 right_expr: ast.expr) -> Ty:
+        """The result of `left op right` (spec 7.1)."""
+        if isinstance(left, Unknown) or isinstance(right, Unknown):
+            return UNKNOWN
+        if left == right == INT and isinstance(op, _ARITHMETIC):
+            return INT
+        if isinstance(op, ast.Add):
+            if left == right == STR:
+                return STR
+            for ty in (left, right):
+                if isinstance(ty, (ListOf, TupleOf)) and is_subtype(left, ty) and is_subtype(right, ty):
+                    self.require_copyable(node, ty)
+                    return ty
+        if isinstance(op, ast.Mult):
+            for ty, count in ((left, right), (right, left)):
+                if count == INT and (ty == STR or isinstance(ty, (ListOf, TupleOf))):
+                    self.require_copyable(node, ty)
+                    return ty
+        if isinstance(op, ast.BitOr) and isinstance(left, DictOf) and same(left, right):
+            self.require_copyable(node, left)
+            return left
+        fix = None
+        for ty, expr in ((left, left_expr), (right, right_expr)):
+            if ty == BOOL and isinstance(op, _ARITHMETIC):
+                fix = self._as_int(expr)
+        advice = "; `bool` is not a number, convert it with `int(...)`" if fix is not None else ""
+        optional = next((e for t, e in ((left, left_expr), (right, right_expr)) if NONE in members(t)), None)
+        if optional is not None:
+            advice = f"; test `{self.text(optional)} is not None` first"
+        self.report("S419", node, f"`{_symbol(op)}` is not defined on `{show(left)}` and `{show(right)}`{advice}", fix)
+        return UNKNOWN
+
+    # --- conditions and narrowing -------------------------------------------------------------------
+
+    def condition(self, expr: ast.expr, is_test: bool = True) -> tuple[State | None, State | None]:
+        """Check a condition. Returns the states in which it is true and false; None if it never is.
+
+        `is_test` says that only the truth of the expression matters, so a truthiness test can be
+        rewritten in place.
+        """
+        match expr:
+            case ast.UnaryOp(op=ast.Not()):
+                holds, fails = self.condition(expr.operand)
+                self.expr_types[expr] = BOOL
+                return fails, holds
+            case ast.BoolOp():
+                self.expr_types[expr] = BOOL
+                return self._connective(expr, is_test)
+            case ast.Compare():
+                self.expr_types[expr] = BOOL
+                return self._compare(expr)
+            case ast.Call(func=ast.Name(id="isinstance")) if self.is_builtin("isinstance"):
+                self.expr_types[expr] = BOOL
+                return self._isinstance(expr)
+            case ast.Constant(value=bool() as value):
+                self.expr_types[expr] = BOOL
+                return (self.state, None) if value else (None, self.state)
+            case _:
+                ty = self.infer(expr)
+                if not same(ty, BOOL):
+                    self._not_bool(expr, ty, is_test)
+                return self.state, self.state
+
+    def _connective(self, expr: ast.BoolOp, is_test: bool) -> tuple[State | None, State | None]:
+        conjunction = isinstance(expr.op, ast.And)
+        exits: list[State | None] = []
+        with self.under(self.state):
+            current: State | None = self.state
+            for value in expr.values:
+                self.state = current or self.state
+                holds, fails = self.condition(value, is_test)
+                stay, leave = (holds, fails) if conjunction else (fails, holds)
+                if current is not None:
+                    exits.append(leave)
+                    current = stay
+        left = join(exits)
+        return (current, left) if conjunction else (left, current)
+
+    def _not_bool(self, expr: ast.expr, ty: Ty, is_test: bool) -> None:
+        fix: Fix | None = None
+        optional = NONE in members(ty)
+        if optional:
+            advice = "write `is not None`"
+            rest = without(ty, (NONE,))
+            if is_test and all(isinstance(m, Record) for m in members(rest)):
+                fix = self.wrap(expr, "", " is not None", "test for None", atom=True)
+            elif rest in (INT, STR) or isinstance(rest, (ListOf, DictOf, TupleOf)):
+                advice += f", and test the `{show(rest)}` separately if an empty or zero value matters"
+        elif ty == STR or isinstance(ty, (ListOf, DictOf, TupleOf, SeqView, MapView)):
+            advice = "write `len(...) > 0`"
+            if is_test:
+                fix = self.wrap(expr, "len(", ") > 0", "test the length")
+        elif ty == INT:
+            advice = "write `!= 0`"
+            if is_test:
+                fix = self.wrap(expr, "", " != 0", "compare with zero", atom=True)
+        else:
+            advice = "write the comparison"
+        self.report("C413", expr, f"a condition must be `bool`, not `{show(ty)}`; {advice}", fix)
+
+    def _compare(self, expr: ast.Compare) -> tuple[State | None, State | None]:
+        operands = [expr.left, *expr.comparators]
+        if len(expr.ops) == 1 and isinstance(expr.ops[0], (ast.Is, ast.IsNot)):
+            subject = operands[1] if is_none(operands[0]) else operands[0]
+            ty = self.infer(subject)
+            absent, present = self._narrow(subject, ty, [m for m in members(ty) if m == NONE])
+            return (absent, present) if isinstance(expr.ops[0], ast.Is) else (present, absent)
+        types: dict[ast.expr, Ty] = {}
+        for op, left, right in zip(expr.ops, operands, operands[1:]):
+            match op:
+                case ast.Is() | ast.IsNot():
+                    self.infer(right)
+                case ast.Eq() | ast.NotEq():
+                    self._equality(expr, left, right)
+                case ast.In() | ast.NotIn():
+                    self._membership(expr, left, right)
+                case _:
+                    self._ordering(expr, types, left, right)
+        return self.state, self.state
+
+    def _equality(self, node: ast.expr, left: ast.expr, right: ast.expr) -> None:
+        # A display takes its type from the other side: `xs == []`.
+        for one, other in ((left, right), (right, left)):
+            if isinstance(other, _DISPLAYS) and not isinstance(one, _DISPLAYS):
+                ty = self.infer(one)
+                if any(isinstance(m, (ListOf, DictOf, TupleOf, TupleFix)) for m in members(ty)):
+                    self.check(other, ty)
+                    return
+                self._comparable(node, ty, self.infer(other))
+                return
+        self._comparable(node, self.infer(left), self.infer(right))
+
+    def _comparable(self, node: ast.expr, left: Ty, right: Ty) -> None:
+        if not has_equality(left) or not has_equality(right):
+            advice = "; compare copies, such as `tuple(a) == tuple(b)`" \
+                if isinstance(left, SeqView) or isinstance(right, SeqView) else ""
+            bad = left if not has_equality(left) else right
+            self.report("S411", node, f"`==` is not defined on `{show(bad)}`{advice}")
+        elif not is_subtype(left, right) and not is_subtype(right, left):
+            self.report("S411", node, f"`{show(left)}` and `{show(right)}` are different types and never comparable")
+
+    def _membership(self, node: ast.expr, item: ast.expr, container: ast.expr) -> None:
+        left = self.infer(item)
+        hashed = False
+        if isinstance(container, (ast.Tuple, ast.List)) and container.elts:
+            elem = union(self.infer(e) for e in container.elts)
+        elif isinstance(container, ast.Call) and self._is_iterator_call(container):
+            elem = self.iterable(container)
+            hashed = isinstance(container.func, ast.Attribute) and container.func.attr == "keys"
+        else:
+            ty = self.infer(container)
+            hashed = isinstance(ty, (DictOf, MapView))
+            found = element(ty)
+            if found is None and isinstance(ty, TupleFix):
+                found = union(ty.items)
+            if found is None:
+                self.report("S419", node, f"`in` is not defined on `{show(ty)}`")
+                return
+            elem = found
+        if not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
+            self.report("S411", node, f"`{show(left)}` can never be an element of a container of `{show(elem)}`")
+        elif hashed and not is_value(left):
+            self.report("S411", node, f"a `{show(left)}` may be mutable, and looking up a mutable value as a key fails")
+
+    def _ordering(self, node: ast.expr, types: dict[ast.expr, Ty], left: ast.expr, right: ast.expr) -> None:
+        for operand in (left, right):
+            if operand not in types:
+                types[operand] = self.infer(operand)
+        a, b = types[left], types[right]
+        if not same(a, b) or not is_ordered(a):
+            advice = "; test `is not None` first" if NONE in (*members(a), *members(b)) else ""
+            self.report("S412", node, f"`<` and `>` are not defined on `{show(a)}` and `{show(b)}`; both sides must be "
+                                      f"`int`, `str` or the same fixed tuple of them{advice}")
+
+    def _narrow(self, subject: ast.expr, ty: Ty, chosen: Sequence[Ty]) -> tuple[State | None, State | None]:
+        """The states in which `subject` is, and is not, one of `chosen`."""
+        path = self.path(subject)
+        if path is None or isinstance(ty, Unknown):
+            return self.state, self.state
+        kept, dropped = union(chosen), without(ty, chosen)
+        return (None if kept == NEVER else self.state.narrow(path, kept),
+                None if dropped == NEVER else self.state.narrow(path, dropped))
+
+    def class_name(self, expr: ast.expr) -> str | None:
+        """The run-time class named in `isinstance` or a class pattern."""
+        if isinstance(expr, ast.Name) and not self.is_variable(expr.id):
+            if expr.id in self.module.records or expr.id in _LITERAL_CLASSES:
+                return expr.id
+        return None
+
+    def _isinstance(self, expr: ast.Call) -> tuple[State | None, State | None]:
+        if len(expr.args) != 2 or expr.keywords:
+            self.report("S415", expr, "`isinstance` takes a value and a class")
+            return self.state, self.state
+        subject, classes = expr.args
+        ty = self.infer(subject)
+        chosen: list[Ty] = []
+        for cls in classes.elts if isinstance(classes, ast.Tuple) else [classes]:
+            name = self.class_name(cls)
+            found = [m for m in members(ty) if name is not None and runtime_class(m) == name]
+            if isinstance(ty, Unknown) or (isinstance(cls, ast.Name) and cls.id in self.module.unsupported):
+                continue
+            if not found:
+                self.report("S410", cls, f"`{self.text(cls)}` is not a member of `{show(ty)}`, the type of "
+                                         f"`{self.text(subject)}`")
+            chosen += found
+        return self._narrow(subject, ty, chosen)
+
+    # --- checking against an expected type ------------------------------------------------------------
+
+    def check(self, expr: ast.expr, want: Ty) -> None:
+        """`expr` must have type `want`. Displays and conditionals take their type from `want`."""
+        if self._check_shape(expr, want):
+            self.expr_types[expr] = want
+        else:
+            self.require(expr, self.infer(expr), want)
+
+    def _check_shape(self, expr: ast.expr, want: Ty) -> bool:
+        match expr:
+            case ast.IfExp():
+                holds, fails = self.condition(expr.test)
+                with self.under(holds):
+                    self.check(expr.body, want)
+                with self.under(fails):
+                    self.check(expr.orelse, want)
+                return True
+            case ast.List(elts=elts):
+                for m in members(want):
+                    if isinstance(m, ListOf):
+                        for elt in elts:
+                            self.check(elt, m.elem)
+                        return True
+            case ast.Tuple(elts=elts):
+                for m in members(want):
+                    if isinstance(m, TupleOf):
+                        for elt in elts:
+                            self.check(elt, m.elem)
+                        return True
+                    if isinstance(m, TupleFix) and len(m.items) == len(elts):
+                        for elt, item in zip(elts, m.items, strict=True):
+                            self.check(elt, item)
+                        return True
+            case ast.Dict():
+                for m in members(want):
+                    if isinstance(m, DictOf):
+                        for key, value in zip(expr.keys, expr.values, strict=True):
+                            if key is not None:
+                                self.check(key, m.key)
+                            self.check(value, m.value)
+                        return True
+            case ast.ListComp():
+                for m in members(want):
+                    if isinstance(m, ListOf):
+                        with self.comprehension(expr.generators):
+                            self.check(expr.elt, m.elem)
+                        return True
+            case ast.DictComp(value=ast.expr() as value):
+                for m in members(want):
+                    if isinstance(m, DictOf):
+                        with self.comprehension(expr.generators):
+                            self.check(expr.key, m.key)
+                            self.check(value, m.value)
+                        return True
+            case ast.BinOp(op=ast.Add() | ast.Mult()):
+                return self._check_concatenation(expr, want)
+            case ast.Call(func=ast.Name(id=name)) if name in ("list", "tuple", "dict") and self.is_builtin(name):
+                return self._check_conversion(expr, name, want)
+            case _:
+                pass
+        return False
+
+    def _check_concatenation(self, expr: ast.BinOp, want: Ty) -> bool:
+        """`[None] * n` and `[] + xs`, where a display cannot be inferred alone."""
+        target = next((m for m in members(want) if isinstance(m, (ListOf, TupleOf))), None)
+        displays = [e for e in (expr.left, expr.right) if isinstance(e, _DISPLAYS)]
+        if target is None or not displays:
+            return False
+        for operand in (expr.left, expr.right):
+            if isinstance(expr.op, ast.Mult) and operand not in displays:
+                self.check(operand, INT)
+            else:
+                self.check(operand, target)
+        self.require_copyable(expr, target)
+        return True
+
+    def _check_conversion(self, expr: ast.Call, name: str, want: Ty) -> bool:
+        kind = {"list": ListOf, "tuple": TupleOf, "dict": DictOf}[name]
+        target = next((m for m in members(want) if isinstance(m, kind)), None)
+        if target is None or expr.keywords or len(expr.args) > 1:
+            return False
+        if expr.args:
+            if isinstance(target, DictOf):
+                if not isinstance(expr.args[0], ast.GeneratorExp):
+                    return False
+                self.elements(expr.args[0], TupleFix((target.key, target.value)))
+            else:
+                assert isinstance(target, (ListOf, TupleOf))
+                self.elements(expr.args[0], target.elem)
+                if not isinstance(expr.args[0], ast.GeneratorExp):
+                    self.require_copyable(expr, target)
+        return True
+
+    def require(self, expr: ast.expr, got: Ty, want: Ty) -> None:
+        if is_subtype(got, want):
+            return
+        advice, fix = "", None
+        if got == BOOL and INT in members(want):
+            advice, fix = "; convert it with `int(...)`", self._as_int(expr)
+        elif NONE in members(got) and is_subtype(without(got, (NONE,)), want):
+            advice = "; it may be None here, test `is not None` first"
+        elif isinstance(got, TupleOf) and isinstance(want, ListOf) or isinstance(got, ListOf) and isinstance(want, TupleOf):
+            advice = f"; convert it with `{runtime_class(want)}(...)`"
+        elif isinstance(got, (SeqView, MapView)):
+            advice = "; a read-only parameter must be copied before it is returned or stored"
+        self.report("S410", expr, f"expected `{show(want)}`, got `{show(got)}`{advice}", fix)
+
+    # --- iterables ----------------------------------------------------------------------------------
+
+    def _is_iterator_call(self, expr: ast.Call) -> bool:
+        if isinstance(expr.func, ast.Name):
+            return expr.func.id in table.ITERATOR_FUNCTIONS and self.is_builtin(expr.func.id)
+        return isinstance(expr.func, ast.Attribute) and expr.func.attr in table.ITERATOR_METHODS and not expr.args \
+            and not (isinstance(expr.func.value, ast.Name) and isinstance(self.peek(expr.func.value), Record))
+
+    def peek(self, expr: ast.Name) -> Ty:
+        for scope in reversed(self.scopes):
+            if expr.id in scope:
+                return scope[expr.id]
+        return self.declared.get(expr.id, UNKNOWN)
+
+    def iterable(self, expr: ast.expr) -> Ty:
+        """The element type of an iterable form (spec 3.5)."""
+        if isinstance(expr, ast.Call) and self._is_iterator_call(expr):
+            return self._iterator(expr)
+        ty = self.infer(expr)
+        elem = element(ty)
+        if elem is None:
+            advice = "; test `is not None` first" if NONE in members(ty) else ""
+            self.report("S410", expr, f"`{show(ty)}` cannot be iterated{advice}")
+            return UNKNOWN
+        return elem
+
+    def _iterator(self, expr: ast.Call) -> Ty:
+        if isinstance(expr.func, ast.Attribute):
+            base = self.infer(expr.func.value)
+            method = table.methods(base).get(expr.func.attr)
+            if method is None:
+                if not isinstance(base, Unknown):
+                    self._no_member(expr.func, base)
+                return UNKNOWN
+            assert isinstance(method.result, TupleOf)
+            return method.result.elem
+        assert isinstance(expr.func, ast.Name)
+        name, args = expr.func.id, expr.args
+        if name == "range":
+            if self.arguments(expr, 1, 3):
+                for arg in args:
+                    self.check(arg, INT)
+                if len(args) == 3 and int_literal(args[2]) == 0:
+                    self.report("S410", args[2], "the step of `range` cannot be 0")
+            return INT
+        if name == "enumerate":
+            start = next((kw.value for kw in expr.keywords if kw.arg == "start"), None)
+            if not self.arguments(expr, 1, 2, ("start",)):
+                return UNKNOWN
+            for value in (*args[1:], *((start,) if start is not None else ())):
+                self.check(value, INT)
+            return TupleFix((INT, self.iterable(args[0])))
+        if name == "zip":
+            if len(args) < 2:
+                self.report("S415", expr, "`zip` takes at least two iterables")
+            return TupleFix(tuple(self.iterable(a) for a in args)) if args else UNKNOWN
+        if not self.arguments(expr, 1, 1):
+            return UNKNOWN
+        source = args[0]
+        if isinstance(source, ast.Call) and self._is_iterator_call(source):
+            if isinstance(source.func, ast.Name) and source.func.id != "range":
+                self.report("S410", source, f"`{source.func.id}(...)` cannot be reversed; reverse a list")
+            return self.iterable(source)
+        if self.infer(source) == STR:
+            self.report("S410", source, "`reversed` on `str` is not in the subset; use a loop over indices")
+        return self.iterable(source)
+
+    def elements(self, expr: ast.expr, want: Ty | None = None) -> Ty:
+        """The element type of an argument that is consumed at once: an iterable form or a generator expression."""
+        if isinstance(expr, ast.GeneratorExp):
+            with self.comprehension(expr.generators):
+                if want is not None:
+                    self.check(expr.elt, want)
+                    return want
+                return self.infer(expr.elt)
+        if want is not None and isinstance(expr, (ast.List, ast.Tuple)):
+            for elt in expr.elts:
+                self.check(elt, want)
+            return want
+        elem = self.iterable(expr)
+        if want is not None and not is_subtype(elem, want):
+            self.report("S410", expr, f"expected elements of type `{show(want)}`, got `{show(elem)}`")
+            return want
+        return elem
+
+    # --- calls --------------------------------------------------------------------------------------
+
+    def arguments(self, expr: ast.Call, low: int, high: int, keywords: tuple[str, ...] = ()) -> bool:
+        """Check the shape of a call to a builtin operation."""
+        unknown = [kw.arg for kw in expr.keywords if kw.arg not in keywords]
+        name = self.text(expr.func)
+        if unknown:
+            self.report("S415", expr, f"`{name}` has no keyword argument `{unknown[0]}` in the subset")
+            return False
+        given = len(expr.args)
+        if low <= given <= high:
+            return True
+        count = str(low) if low == high else f"{low} to {high}"
+        self.report("S415", expr, f"`{name}` takes {count} positional argument{'s' if count != '1' else ''}, not {given}")
+        return False
+
+    def call(self, expr: ast.Call, statement: bool = False) -> Ty:
+        """The result of a call. `statement` marks the positions in which a procedure may be called."""
+        func = expr.func
+        if isinstance(func, ast.Attribute):
+            return self._method_call(expr, func, statement)
+        if not isinstance(func, ast.Name):
+            self.report("S417", expr, "only named functions and methods can be called")
+            self._infer_arguments(expr)
+            return UNKNOWN
+        name = func.id
+        if self.is_variable(name):
+            ty = self.infer(func)
+            if isinstance(ty, Fn):
+                return self._call_function_value(expr, ty)
+            if not isinstance(ty, Unknown):
+                self.report("S417", expr, f"`{name}` is a `{show(ty)}`, not a function")
+        elif name in self.module.functions:
+            return self.call_function(expr, self.module.functions[name], statement)
+        elif name in self.module.records:
+            info = self.module.records[name]
+            self.bind_arguments(expr, name, info.fields)
+            return Record(name)
+        elif name in self.module.exceptions:
+            self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
+        elif self.is_builtin(name):
+            handler: Any = getattr(self, f"_call_{self.module.vocabulary.get(name, name)}")
+            result: Ty = handler(expr)
+            return result
+        elif self.module.vocabulary.get(name) in ("old", "done", "implies"):
+            return self._specification_call(expr, name)
+        elif self.module.vocabulary.get(name) in ("forall", "exists"):
+            self.report("U001", expr, f"`{name}`")
+        elif name not in self.module.unsupported:
+            self.infer(func)
+        self._infer_arguments(expr)
+        return UNKNOWN
+
+    def _infer_arguments(self, expr: ast.Call) -> None:
+        for arg in (*expr.args, *(kw.value for kw in expr.keywords)):
+            if not isinstance(arg, (ast.Lambda, ast.GeneratorExp)):
+                self.infer(arg)
+
+    def _call_function_value(self, expr: ast.Call, fn: Fn) -> Ty:
+        if expr.keywords or len(expr.args) != len(fn.params):
+            self.report("S415", expr, f"`{self.text(expr.func)}` takes {len(fn.params)} positional arguments")
+            self._infer_arguments(expr)
+            return fn.result
+        for arg, ty in zip(expr.args, fn.params, strict=True):
+            self.check(arg, ty)
+        return fn.result
+
+    def call_function(self, expr: ast.Call, fn: Function, statement: bool, receiver: ast.expr | None = None) -> Ty:
+        self.calls.setdefault(self.function_name, set()).add(fn.name)
+        if not fn.supported:
+            self._infer_arguments(expr)
+            return UNKNOWN
+        if fn.procedure:
+            self.procedure_position(expr, fn.name, statement)
+        if fn.lemma and not self.ghost:
+            self.report("S424", expr, f"the lemma `{fn.name}` can only be used in a proof block")
+        if fn.raises and self.in_finally:
+            self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "
+                                      f"one in flight")
+        params = fn.params if receiver is None else fn.params[1:]
+        self.bind_arguments(expr, fn.name, params)
+        return fn.result
+
+    def procedure_position(self, expr: ast.Call, name: str, statement: bool) -> None:
+        if self.ghost:
+            self.report("S424", expr, f"`{name}` changes its argument; specifications and proofs cannot")
+        elif not statement:
+            self.report("S416", expr, f"`{name}` changes its argument, so the call must be a statement of its own, a "
+                                      f"whole return value, or the whole right side of an assignment to a name")
+
+    def bind_arguments(self, expr: ast.Call, name: str, params: Sequence[ParamInfo]) -> None:
+        """Match arguments with parameters and check each one (S415)."""
+        positional = [p for p in params if not p.keyword_only]
+        if len(expr.args) > len(positional):
+            self.report("S415", expr, f"`{name}` takes at most {len(positional)} positional arguments, not "
+                                      f"{len(expr.args)}")
+        bound: dict[str, ast.expr] = {}
+        for param, arg in zip(positional, expr.args):
+            bound[param.name] = arg
+        by_name = {p.name: p for p in params if not p.positional_only}
+        for kw in expr.keywords:
+            if kw.arg is None:
+                continue
+            if kw.arg not in by_name:
+                self.report("S415", kw.value, f"`{name}` has no parameter `{kw.arg}`")
+                self.infer(kw.value)
+            elif kw.arg in bound:
+                self.report("S415", kw.value, f"`{name}` gets two values for `{kw.arg}`")
+            else:
+                bound[kw.arg] = kw.value
+        missing = [p.name for p in params if p.name not in bound and not p.has_default]
+        if missing:
+            self.report("S415", expr, f"`{name}` needs a value for {', '.join(f'`{m}`' for m in missing)}")
+        types = {p.name: p for p in params}
+        for param_name, arg in bound.items():
+            self._argument(arg, types[param_name])
+
+    def _argument(self, arg: ast.expr, param: ParamInfo) -> None:
+        want = param.ty
+        if param.mode == "mut":
+            self._mutable_argument(arg, want)
+        elif isinstance(want, Fn):
+            self.function_value(arg, want.params, want.result)
+        elif isinstance(want, (SeqView, MapView)):
+            if isinstance(arg, (ast.List, ast.Tuple, ast.ListComp)) and isinstance(want, SeqView):
+                self.check(arg, ListOf(want.elem) if not isinstance(arg, ast.Tuple) else TupleOf(want.elem))
+            elif isinstance(arg, (ast.Dict, ast.DictComp)) and isinstance(want, MapView):
+                self.check(arg, DictOf(want.key, want.value))
+            else:
+                got = self.infer(arg)
+                if not fits_argument(got, want):
+                    self.report("S410", arg, f"expected `{show(want)}`, got `{show(got)}`")
+        else:
+            self.check(arg, want)
+
+    def _mutable_argument(self, arg: ast.expr, want: Ty) -> None:
+        if not self.is_place(arg):
+            self.report("S415", arg, f"a `Mut[{show(want)}]` parameter changes its argument, so the argument must be a "
+                                     f"variable or an element of one")
+            self.check(arg, want)
+            return
+        got = self.infer(arg)
+        if not same(got, want):
+            self.report("S410", arg, f"expected exactly `{show(want)}` for a `Mut` parameter, got `{show(got)}`")
+
+    def is_place(self, expr: ast.expr) -> bool:
+        """A variable, or a path of fields and indices from one."""
+        while isinstance(expr, (ast.Attribute, ast.Subscript)):
+            if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
+                return False
+            expr = expr.value
+        return isinstance(expr, ast.Name) and self.is_variable(expr.id)
+
+    def function_value(self, expr: ast.expr, params: Sequence[Ty], want: Ty | None) -> Ty:
+        """Check a function given as an argument (S417). Returns its result type."""
+        match expr:
+            case ast.Lambda(args=args, body=body):
+                names = [a.arg for a in args.posonlyargs + args.args]
+                if len(names) != len(params) or args.kwonlyargs or args.defaults:
+                    self.report("S415", expr, f"this function is called with {len(params)} positional arguments")
+                    return want or UNKNOWN
+                with self.scope(dict(zip(names, params, strict=True))):
+                    if want is None:
+                        return self.infer(body)
+                    self.check(body, want)
+                    return want
+            case ast.Name(id=name) if name in self.module.functions and not self.is_variable(name):
+                fn = self.module.functions[name]
+                self.calls.setdefault(self.function_name, set()).add(name)
+                self.mentions.append((self.function_name, name, expr))
+                return self._named_function_value(expr, fn, fn.params, params, want)
+            case ast.Name(id=name) if self.is_variable(name):
+                ty = self.infer(expr)
+                if isinstance(ty, Fn):
+                    return self._function_types(expr, ty.params, ty.result, params, want)
+            case ast.Name(id=name) if name in table.UNARY and self.is_builtin(name) and len(params) == 1:
+                return self._unary_function_value(expr, name, params[0], want)
+            case ast.Attribute():
+                return self._bound_method_value(expr, params, want)
+            case _:
+                self.infer(expr)
+        self.report("S417", expr, "expected a function: a lambda, a top-level function, or a method that changes nothing")
+        return want or UNKNOWN
+
+    def _named_function_value(self, expr: ast.expr, fn: Function, own: Sequence[ParamInfo], params: Sequence[Ty],
+                              want: Ty | None) -> Ty:
+        if not fn.supported:
+            return UNKNOWN
+        if any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma:
+            reason = "is a lemma" if fn.lemma else "declares an exception" if fn.raises \
+                else "has a precondition" if fn.partial else "changes or takes over its argument"
+            self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
+            return fn.result
+        return self._function_types(expr, [p.ty for p in own], fn.result, params, want)
+
+    def _function_types(self, expr: ast.expr, own: Sequence[Ty], result: Ty, params: Sequence[Ty],
+                        want: Ty | None) -> Ty:
+        fits = len(own) == len(params) and all(fits_argument(p, q) for p, q in zip(params, own, strict=True))
+        if not fits or (want is not None and not is_subtype(result, want)):
+            expected = Fn(tuple(params), want if want is not None else result)
+            self.report("S410", expr, f"expected `{show(expected)}`, got `{show(Fn(tuple(own), result))}`")
+        return result
+
+    def _unary_function_value(self, expr: ast.expr, name: str, param: Ty, want: Ty | None) -> Ty:
+        sized = param == STR or isinstance(param, (ListOf, DictOf, TupleOf, TupleFix))
+        ok = {"len": sized, "abs": param == INT, "int": param in (INT, BOOL), "str": param in (BOOL, STR)}[name]
+        result = STR if name == "str" else INT
+        if (name, param) in (("int", STR), ("str", INT)):
+            self.report("S417", expr, f"`{name}` can fail on `{show(param)}`, so it cannot be passed as a function "
+                                      f"value; call it in a lambda")
+            return result
+        if not ok and param != UNKNOWN or (want is not None and not is_subtype(result, want)):
+            self.report("S410", expr, f"`{name}` cannot be applied to `{show(param)}` here")
+        return result
+
+    def _bound_method_value(self, expr: ast.Attribute, params: Sequence[Ty], want: Ty | None) -> Ty:
+        base = self.infer(expr.value)
+        if isinstance(base, Unknown):
+            return want or UNKNOWN
+        if isinstance(base, Record) and expr.attr in self.module.records[base.name].methods:
+            fn = self.module.records[base.name].methods[expr.attr]
+            self.calls.setdefault(self.function_name, set()).add(fn.name)
+            self.mentions.append((self.function_name, fn.name, expr))
+            return self._named_function_value(expr, fn, fn.params[1:], params, want)
+        method = table.methods(base).get(expr.attr)
+        if method is None:
+            self._no_member(expr, base)
+            return UNKNOWN
+        if method.procedure or expr.attr in table.ITERATOR_METHODS or any(p.kind != "value" for p in method.params):
+            self.report("S417", expr, f"`{expr.attr}` cannot be passed as a function value")
+            return method.result
+        if method.partial:
+            self.report("S417", expr, f"`{expr.attr}` can fail, so it cannot be passed as a function value; call it in "
+                                      f"a lambda")
+            return method.result
+        if method.copies:
+            self.require_copyable(expr, base)
+        own = [p.ty for p in method.params if not p.optional]
+        return self._function_types(expr, own, method.result, params, want)
+
+    def _method_call(self, expr: ast.Call, func: ast.Attribute, statement: bool) -> Ty:
+        if self._is_iterator_call(expr):
+            ty = self._iterator(expr)
+            if ty != UNKNOWN:
+                self._iterator_as_value(expr)
+            return UNKNOWN
+        base = self.infer(func.value)
+        if isinstance(base, Record):
+            info = self.module.records[base.name]
+            if func.attr in info.methods:
+                return self.call_function(expr, info.methods[func.attr], statement, receiver=func.value)
+        method = table.methods(base).get(func.attr)
+        if method is None:
+            if not isinstance(base, Unknown):
+                self._no_member(func, base)
+            self._infer_arguments(expr)
+            return UNKNOWN
+        if method.procedure:
+            self.procedure_position(expr, func.attr, statement)
+            if not self.is_place(func.value) and not self.ghost:
+                self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable or "
+                                          f"an element of one")
+        if method.copies:
+            self.require_copyable(expr, base)
+        self._method_arguments(expr, method)
+        if method.accepts_none and len(expr.args) == 2:
+            assert isinstance(base, (DictOf, MapView))
+            return union((base.value, NONE)) if is_none(expr.args[1]) else base.value
+        if func.attr == "sort" and not expr.keywords and isinstance(base, ListOf):
+            self._require_ordered(expr, base.elem)
+        return method.result
+
+    def _method_arguments(self, expr: ast.Call, method: table.Method) -> None:
+        positional = [p for p in method.params if p.name is None]
+        required = sum(not p.optional for p in positional)
+        named = {p.name: p for p in method.params if p.name is not None}
+        if not self.arguments(expr, required, len(positional), tuple(named)):
+            self._infer_arguments(expr)
+            return
+        given = [(p, a) for p, a in zip(positional, expr.args)] + [(named[kw.arg], kw.value) for kw in expr.keywords
+                                                                 if kw.arg is not None]
+        for param, arg in given:
+            if param.kind == "iterable":
+                self.elements(arg, param.ty)
+            elif param.kind == "key":
+                self._require_ordered(arg, self.function_value(arg, (param.ty,), None))
+            elif isinstance(param.ty, MapView):
+                self._argument(arg, ParamInfo("", param.ty))
+            elif not (method.accepts_none and param.optional and is_none(arg)):
+                self.check(arg, param.ty)
+
+    def _require_ordered(self, node: ast.expr, ty: Ty) -> None:
+        if not is_ordered(ty):
+            self.report("S412", node, f"`{show(ty)}` has no order; give a `key` whose result is `int`, `str` or a fixed "
+                                      f"tuple of them")
+
+    def _iterator_as_value(self, expr: ast.Call) -> None:
+        self.report("S410", expr, f"`{self.text(expr)}` is an iterator; use it in a `for`, a comprehension, or a call "
+                                  f"that consumes it, such as `list(...)`")
+
+    # --- builtin functions (spec 7.2) -----------------------------------------------------------------
+
+    def _call_len(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            ty = self.infer(expr.args[0])
+            sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SeqView, MapView, Unknown)) or ty == STR
+            if not sized:
+                advice = "; test `is not None` first" if NONE in members(ty) else ""
+                self.report("S410", expr.args[0], f"`{show(ty)}` has no length{advice}")
+        return INT
+
+    def _call_abs(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            self.check(expr.args[0], INT)
+        return INT
+
+    def _call_divmod(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 2, 2):
+            for arg in expr.args:
+                self.check(arg, INT)
+        return TupleFix((INT, INT))
+
+    def _call_min(self, expr: ast.Call) -> Ty:
+        return self._extremum(expr)
+
+    def _call_max(self, expr: ast.Call) -> Ty:
+        return self._extremum(expr)
+
+    def _extremum(self, expr: ast.Call) -> Ty:
+        single = len(expr.args) == 1
+        if not expr.args or not self.arguments(expr, 1, len(expr.args), ("key", "default") if single else ("key",)):
+            if not expr.args:
+                self.report("S415", expr, "expected at least one argument")
+            return UNKNOWN
+        ty = self.elements(expr.args[0]) if single else self.common(expr, [self.infer(a) for a in expr.args])
+        self._ordered_by(expr, ty)
+        default = next((kw.value for kw in expr.keywords if kw.arg == "default"), None)
+        if default is None:
+            return ty
+        if is_none(default):
+            return union((ty, NONE))
+        self.check(default, ty)
+        return ty
+
+    def _ordered_by(self, expr: ast.Call, elem: Ty) -> None:
+        key = next((kw.value for kw in expr.keywords if kw.arg == "key"), None)
+        if key is None:
+            self._require_ordered(expr, elem)
+            return
+        if not is_value(elem):
+            self.report("S425", expr, f"the result would be a second reference to a mutable `{show(elem)}`")
+        self._require_ordered(key, self.function_value(key, (elem,), None))
+
+    def _call_sum(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 2, ("start",)):
+            source = expr.args[0]
+            elem = self.elements(source)
+            if not same(elem, INT):
+                fix = self._as_int(source.elt) if elem == BOOL and isinstance(source, ast.GeneratorExp) else None
+                advice = "; count with `int(...)`" if elem == BOOL else ""
+                self.report("S410", source, f"`sum` adds `int` values, not `{show(elem)}`{advice}", fix)
+            for start in (*expr.args[1:], *(kw.value for kw in expr.keywords)):
+                self.check(start, INT)
+        return INT
+
+    def _call_all(self, expr: ast.Call) -> Ty:
+        return self._quantifier(expr)
+
+    def _call_any(self, expr: ast.Call) -> Ty:
+        return self._quantifier(expr)
+
+    def _quantifier(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            source = expr.args[0]
+            if isinstance(source, ast.GeneratorExp):
+                with self.comprehension(source.generators):
+                    self.condition(source.elt)
+            else:
+                elem = self.iterable(source)
+                if not same(elem, BOOL):
+                    self.report("C413", source, f"`{self.text(expr.func)}` needs `bool` elements, not `{show(elem)}`; "
+                                                f"write the test in a generator expression")
+        return BOOL
+
+    def _call_sorted(self, expr: ast.Call) -> Ty:
+        if not self.arguments(expr, 1, 1, ("key", "reverse")):
+            return UNKNOWN
+        elem = self.storable(expr.args[0], self.elements(expr.args[0]))
+        self._ordered_by(expr, elem)
+        for kw in expr.keywords:
+            if kw.arg == "reverse":
+                self.check(kw.value, BOOL)
+        return ListOf(elem)
+
+    def _call_list(self, expr: ast.Call) -> Ty:
+        elem = self._conversion(expr)
+        return ListOf(elem) if elem != UNKNOWN else UNKNOWN
+
+    def _call_tuple(self, expr: ast.Call) -> Ty:
+        elem = self._conversion(expr)
+        return TupleOf(elem) if elem != UNKNOWN else UNKNOWN
+
+    def _conversion(self, expr: ast.Call) -> Ty:
+        if not expr.args and not expr.keywords:
+            return self._empty(expr)
+        if not self.arguments(expr, 1, 1):
+            return UNKNOWN
+        source = expr.args[0]
+        elem = self.storable(source, self.elements(source))
+        if not isinstance(source, ast.GeneratorExp):
+            self.require_copyable(expr, TupleOf(elem))
+        return elem
+
+    def _call_dict(self, expr: ast.Call) -> Ty:
+        if not expr.args and not expr.keywords:
+            return self._empty(expr)
+        if not self.arguments(expr, 1, 1):
+            return UNKNOWN
+        source = expr.args[0]
+        if isinstance(source, ast.Name):
+            ty = self.infer(source)
+            if isinstance(ty, (DictOf, MapView)):
+                self.require_copyable(expr, ty)
+                return DictOf(ty.key, ty.value)
+        elem = self.elements(source)
+        if isinstance(elem, TupleFix) and len(elem.items) == 2:
+            result = DictOf(self.key(source, elem.items[0]), elem.items[1])
+            if not isinstance(source, ast.GeneratorExp):
+                self.require_copyable(expr, result)
+            return result
+        if elem != UNKNOWN:
+            self.report("S410", source, f"`dict` needs a mapping or pairs, not elements of type `{show(elem)}`")
+        return UNKNOWN
+
+    def _iterator_function(self, expr: ast.Call) -> Ty:
+        self._iterator(expr)
+        self._iterator_as_value(expr)
+        return UNKNOWN
+
+    _call_range = _call_enumerate = _call_zip = _call_reversed = _iterator_function
+
+    def _call_int(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            ty = self.infer(expr.args[0])
+            if ty not in (INT, BOOL, STR, UNKNOWN):
+                self.report("S410", expr.args[0], f"`int` converts `str`, `bool` and `int`, not `{show(ty)}`")
+        return INT
+
+    def _call_str(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 0, 1) and expr.args:
+            ty = self.infer(expr.args[0])
+            if ty not in (INT, BOOL, STR, UNKNOWN):
+                self.report("S410", expr.args[0], f"`str` converts `int`, `bool` and `str`, not `{show(ty)}`; build the "
+                                                  f"text from its parts")
+        return STR
+
+    def _call_ord(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            self.check(expr.args[0], STR)
+        return INT
+
+    def _call_chr(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            self.check(expr.args[0], INT)
+        return STR
+
+    def _call_isinstance(self, expr: ast.Call) -> Ty:
+        self._isinstance(expr)
+        return BOOL
+
+    def _call_clone(self, expr: ast.Call) -> Ty:
+        return self.storable(expr.args[0], self.infer(expr.args[0])) if self.arguments(expr, 1, 1) else UNKNOWN
+
+    def _call_replace(self, expr: ast.Call) -> Ty:
+        if len(expr.args) != 1:
+            self.report("S415", expr, "`replace` takes one record and the fields to change")
+            return UNKNOWN
+        ty = self.infer(expr.args[0])
+        if not isinstance(ty, Record):
+            if ty != UNKNOWN:
+                self.report("S410", expr.args[0], f"`replace` needs a record, not `{show(ty)}`")
+            return UNKNOWN
+        info: RecordInfo = self.module.records[ty.name]
+        for kw in expr.keywords:
+            field = info.field_type(kw.arg or "")
+            if field is None:
+                self.report("S415", kw.value, f"`{ty.name}` has no field `{kw.arg}`")
+            else:
+                self.check(kw.value, field)
+        return ty
+
+    def _call_trace(self, expr: ast.Call) -> Ty:
+        self.report("S416", expr, "`trace(...)` must be a statement of its own")
+        return UNKNOWN
+
+    def _call_assert_never(self, expr: ast.Call) -> Ty:
+        if self.arguments(expr, 1, 1):
+            ty = self.infer(expr.args[0])
+            if not isinstance(ty, (Never, Unknown)):
+                self.report("S420", expr, f"this point can be reached with `{show(ty)}`")
+        return NEVER
+
+    # --- specification functions ----------------------------------------------------------------------
+
+    def _specification_call(self, expr: ast.Call, name: str) -> Ty:
+        if name == "implies":
+            if self.arguments(expr, 2, 2):
+                holds, _ = self.condition(expr.args[0])
+                with self.under(holds):
+                    self.condition(expr.args[1])
+            return BOOL
+        if not self.arguments(expr, 1, 1):
+            return UNKNOWN
+        arg = expr.args[0]
+        if name == "old":
+            if not self.old_allowed:
+                self.report("S424", expr, "`old(...)` belongs in `ensures`, in `then=`, and in invariants and proofs")
+            saved, self.in_old = self.in_old, True
+            with self.under(State(self.entry_state.assigned, self.entry_state.narrowed)):
+                ty = self.infer(arg)
+            self.in_old = saved
+            return ty
+        if not any(ast.dump(arg) == ast.dump(loop) for loop in self.iterated):
+            self.report("S424", expr, "`done(...)` takes exactly the expression that an enclosing `for` iterates over")
+        return TupleOf(self.iterable(arg))
+
+
+_SYMBOLS: dict[type[ast.operator], str] = {
+    ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "**", ast.BitOr: "|",
+    ast.BitAnd: "&", ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>", ast.Div: "/", ast.MatMult: "@",
+}
+
+
+def _symbol(op: ast.operator) -> str:
+    return _SYMBOLS[type(op)]

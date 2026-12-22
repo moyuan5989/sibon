@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md H1
 # cause: representation
 # stage: types
-# expect: reject
+# expect: S405
 # fix: DESIGN 4.2, union members must be distinguishable run-time classes (no int | bool)
 # run: (same(1, True), tag(True))
 # cpython: (True, 'int')

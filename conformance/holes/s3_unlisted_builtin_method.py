@@ -4,7 +4,7 @@
 # source: docs/DESIGN.md 14.2, self-check item 3
 # cause: builtin-table
 # stage: types
-# expect: reject
+# expect: S414
 # fix: DESIGN 4.4, builtin operations enter the subset through a whitelist with complete raise conditions
 # run: pad("a", 2**63)
 # cpython: raises OverflowError

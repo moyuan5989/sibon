@@ -1,0 +1,477 @@
+"""Module-level names: annotations, records, exceptions, functions and imports (docs/spec/m1.md, section 2)."""
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from adder.tool.diag import Fix
+from adder.tool.types.ty import (
+    BOOL, INT, NONE, STR, UNKNOWN, DictOf, Fn, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    indistinguishable, is_value, members, runtime_class, show, union,
+)
+
+type Mode = Literal["ro", "mut", "own"]
+type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
+
+UNSUPPORTED_TYPES = frozenset({"set", "frozenset", "frozendict", "bytes", "Literal", "NewType", "Set", "Final",
+                               "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
+PARAMETER_TYPES = frozenset({"Mut", "Own", "Sequence", "Mapping", "Callable"})
+INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
+LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
+EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
+SUPPORTED_DECORATORS = frozenset({"lemma"})
+
+
+class Reporter:
+    """Where diagnostics go. The checker supplies the implementation."""
+
+    def __init__(self, emit: Callable[[str, ast.AST, str, Fix | None], None]) -> None:
+        self._emit = emit
+
+    def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
+        self._emit(code, node, message, fix)
+
+
+@dataclass(frozen=True, slots=True)
+class ParamInfo:
+    name: str
+    ty: Ty
+    mode: Mode = "ro"
+    has_default: bool = False
+    keyword_only: bool = False
+    positional_only: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Function:
+    name: str                       # "f", or "Record.method"
+    node: FunctionNode
+    params: tuple[ParamInfo, ...]
+    result: Ty
+    lemma: bool = False
+    raises: bool = False            # its contract declares an exception
+    partial: bool = False           # it has a precondition or a refined parameter
+    supported: bool = True
+
+    @property
+    def procedure(self) -> bool:
+        return any(p.mode == "mut" for p in self.params)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordInfo:
+    name: str
+    node: ast.ClassDef
+    fields: tuple[ParamInfo, ...]
+    methods: dict[str, Function] = field(default_factory=dict[str, Function])
+
+    def field_type(self, name: str) -> Ty | None:
+        return next((f.ty for f in self.fields if f.name == name), None)
+
+
+@dataclass(frozen=True, slots=True)
+class ExceptionInfo:
+    name: str
+    node: ast.ClassDef | None
+    fields: tuple[ParamInfo, ...] | None    # None: takes at most a message
+
+
+BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None)
+                      for name in ("ValueError", "KeyError", "IndexError", "ZeroDivisionError")}
+
+
+@dataclass
+class Module:
+    functions: dict[str, Function] = field(default_factory=dict[str, Function])
+    records: dict[str, RecordInfo] = field(default_factory=dict[str, RecordInfo])
+    exceptions: dict[str, ExceptionInfo] = field(default_factory=lambda: dict(BUILTIN_EXCEPTIONS))
+    constants: dict[str, Ty] = field(default_factory=dict[str, Ty])
+    constant_nodes: list[ast.Assign | ast.AnnAssign] = field(default_factory=list[ast.Assign | ast.AnnAssign])
+    vocabulary: dict[str, str] = field(default_factory=dict[str, str])      # local name -> imported name
+    unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
+
+
+def is_spec_block(stmt: ast.stmt) -> bool:
+    return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "SPEC"
+
+
+def body_after_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+    first = body[0]
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        return body[1:]
+    return body
+
+
+def contract_block(node: FunctionNode) -> ast.If | None:
+    body = body_after_docstring(node.body)
+    return body[0] if body and isinstance(body[0], ast.If) and is_spec_block(body[0]) else None
+
+
+def decorator_names(node: FunctionNode | ast.ClassDef) -> list[str]:
+    targets = [d.func if isinstance(d, ast.Call) else d for d in node.decorator_list]
+    return [t.id if isinstance(t, ast.Name) else t.attr if isinstance(t, ast.Attribute) else "?" for t in targets]
+
+
+class Collector:
+    """Builds the symbol table. Bodies are checked later, once every signature is known."""
+
+    def __init__(self, tree: ast.Module, reporter: Reporter) -> None:
+        self.tree = tree
+        self.reporter = reporter
+        self.module = Module()
+        self._alias_nodes: dict[str, ast.TypeAlias] = {}
+        self._aliases: dict[str, tuple[Ty, bool]] = {}
+        self._resolving: list[str] = []
+
+    def report(self, code: str, node: ast.AST, message: str) -> None:
+        self.reporter.report(code, node, message)
+
+    def collect(self) -> Module:
+        classes: list[ast.ClassDef] = []
+        functions: list[FunctionNode] = []
+        defined: dict[str, ast.AST] = {}
+        for stmt in self.tree.body:
+            name = self._declare(stmt, classes, functions)
+            if name is not None:
+                if name in defined:
+                    self.report("S403", stmt, f"`{name}` is already defined at module level")
+                defined[name] = stmt
+        for name in self._alias_nodes:
+            self._alias(name)
+        for cls in classes:
+            self._collect_fields(cls)
+        for fn in functions:
+            self.module.functions[fn.name] = self._signature(fn, None)
+        for cls in classes:
+            info = self.module.records.get(cls.name)
+            if info is not None:
+                self._collect_methods(info)
+        return self.module
+
+    def _declare(self, stmt: ast.stmt, classes: list[ast.ClassDef], functions: list[FunctionNode]) -> str | None:
+        module = self.module
+        match stmt:
+            case ast.ImportFrom():
+                self._import(stmt)
+            case ast.Import():
+                for alias in stmt.names:
+                    module.unsupported.add(alias.asname or alias.name.split(".")[0])
+                    self.report("U001", stmt, f"`import {alias.name}`; use `from {alias.name} import ...`")
+            case ast.ClassDef():
+                self._declare_class(stmt, classes)
+                return stmt.name
+            case ast.FunctionDef() | ast.AsyncFunctionDef():
+                functions.append(stmt)
+                return stmt.name
+            case ast.TypeAlias():
+                self._alias_nodes[stmt.name.id] = stmt
+                return stmt.name.id
+            case ast.Assign() | ast.AnnAssign():
+                target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
+                assert isinstance(target, ast.Name)
+                module.constant_nodes.append(stmt)
+                return target.id
+            case _:
+                pass
+        return None
+
+    def _import(self, stmt: ast.ImportFrom) -> None:
+        name = stmt.module or ""
+        known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "adder", "adder.aio")
+        if not known:
+            self.report("U001", stmt, f"names imported from the module `{name}`")
+        for alias in stmt.names:
+            if known:
+                self.module.vocabulary[alias.asname or alias.name] = alias.name
+            else:
+                self.module.unsupported.add(alias.asname or alias.name)
+
+    # --- classes ------------------------------------------------------------------------------------
+
+    def _declare_class(self, node: ast.ClassDef, classes: list[ast.ClassDef]) -> None:
+        bases = [b.id for b in node.bases if isinstance(b, ast.Name)]
+        dataclass_options = next((d for d in node.decorator_list if isinstance(d, ast.Call)), None)
+        frozen = dataclass_options is not None and any(
+            kw.arg == "frozen" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            for kw in dataclass_options.keywords)
+        if node.type_params:
+            what = "generic classes"
+        elif bases == ["Exception"]:
+            self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None)
+            classes.append(node)
+            return
+        elif not bases and frozen:
+            self.module.records[node.name] = RecordInfo(node.name, node, ())
+            classes.append(node)
+            return
+        else:
+            what = "Enum classes" if "Enum" in bases else "Protocol classes" if "Protocol" in bases \
+                else "mutable dataclasses"
+        self.module.unsupported.add(node.name)
+        self.report("U001", node, what)
+
+    def _collect_fields(self, node: ast.ClassDef) -> None:
+        fields: list[ParamInfo] = []
+        for stmt in node.body:
+            if not isinstance(stmt, ast.AnnAssign) or not isinstance(stmt.target, ast.Name):
+                continue
+            name = stmt.target.id
+            ty = self.value_type(stmt.annotation)
+            if not is_value(ty):
+                self.report("S407", stmt.annotation, f"the field `{name}` has the mutable type `{show(ty)}`")
+                ty = UNKNOWN
+            if node.name in self.module.exceptions and name in EXCEPTION_ATTRIBUTES:
+                self.report("S403", stmt, f"every exception already has an attribute `{name}`; use another field name")
+            if any(f.name == name for f in fields):
+                self.report("S404", stmt, f"the field `{name}` is declared twice")
+            if stmt.value is None and any(f.has_default for f in fields):
+                self.report("S404", stmt, f"the field `{name}` has no default but follows a field that has one")
+            if isinstance(stmt.value, ast.Call):
+                self.report("U001", stmt.value, "`field(...)`")
+            fields.append(ParamInfo(name, ty, has_default=stmt.value is not None))
+        if node.name in self.module.records:
+            self.module.records[node.name] = RecordInfo(node.name, node, tuple(fields))
+        elif node.decorator_list or fields:
+            self.module.exceptions[node.name] = ExceptionInfo(node.name, node, tuple(fields))
+
+    def _collect_methods(self, info: RecordInfo) -> None:
+        for stmt in info.node.body:
+            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if stmt.name in info.methods or info.field_type(stmt.name) is not None:
+                self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
+            info.methods[stmt.name] = self._signature(stmt, Record(info.name))
+
+    # --- signatures ---------------------------------------------------------------------------------
+
+    def _signature(self, node: FunctionNode, owner: Record | None) -> Function:
+        name = node.name if owner is None else f"{owner.name}.{node.name}"
+        unsupported = "async functions" if isinstance(node, ast.AsyncFunctionDef) \
+            else "generic functions" if node.type_params else None
+        decorators = decorator_names(node)
+        for decorator in decorators:
+            if decorator not in SUPPORTED_DECORATORS:
+                unsupported = f"`@{decorator}`"
+        if unsupported is not None:
+            self.report("U001", node, unsupported)
+            return Function(name, node, (), UNKNOWN, supported=False)
+        args = node.args
+        first_default = len(args.posonlyargs) + len(args.args) - len(args.defaults)
+        params: list[ParamInfo] = []
+        for index, arg in enumerate(args.posonlyargs + args.args):
+            if index == 0 and owner is not None and arg.annotation is None:
+                params.append(ParamInfo(arg.arg, owner))
+                continue
+            ty, mode = self._parameter_type(arg)
+            params.append(ParamInfo(arg.arg, ty, mode, index >= first_default,
+                                    positional_only=index < len(args.posonlyargs)))
+        for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+            ty, mode = self._parameter_type(arg)
+            params.append(ParamInfo(arg.arg, ty, mode, default is not None, keyword_only=True))
+        if owner is not None and not params:
+            self.report("S404", node, "a method needs a `self` parameter")
+        if node.returns is None:
+            self.report("S404", node, f"`{node.name}` needs a return annotation")
+            result: Ty = UNKNOWN
+        else:
+            result = self.value_type(node.returns)
+        lemma = "lemma" in decorators
+        if lemma and (result != NONE and result != UNKNOWN or any(p.mode != "ro" for p in params)):
+            self.report("S424", node, "a lemma returns None and has no Mut or Own parameter")
+        block = contract_block(node)
+        clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+                   and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
+        refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
+        return Function(name, node, tuple(params), result, lemma, "raises" in clauses, "requires" in clauses or refined)
+
+    def _is_refined(self, arg: ast.arg) -> bool:
+        """Whether a parameter annotation restricts the values of its type, directly or through an alias."""
+        return arg.annotation is not None and any(
+            isinstance(n, ast.Name) and (self._head(n) == "Annotated" or self._aliases.get(n.id, (UNKNOWN, False))[1])
+            for n in ast.walk(arg.annotation))
+
+    def _parameter_type(self, arg: ast.arg) -> tuple[Ty, Mode]:
+        ann = arg.annotation
+        if ann is None:
+            self.report("S404", arg, f"the parameter `{arg.arg}` needs an annotation")
+            return UNKNOWN, "ro"
+        head = self._head(ann)
+        if not isinstance(ann, ast.Subscript) or head not in PARAMETER_TYPES:
+            return self.value_type(ann), "ro"
+        if head in ("Mut", "Own"):
+            ty = self.value_type(ann.slice)
+            if is_value(ty) and ty != UNKNOWN:
+                self.report("S406", ann, f"`{head}[{show(ty)}]`: `{show(ty)}` is immutable, so there is nothing to "
+                                         f"{'change in place' if head == 'Mut' else 'hand over'}")
+            return ty, "mut" if head == "Mut" else "own"
+        if head == "Callable":
+            return self._callable(ann), "ro"
+        parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+        types = [self.value_type(p) for p in parts]
+        if len(types) != (1 if head == "Sequence" else 2):
+            self.report("S404", ann, f"`{ast.unparse(ann)}` has the wrong number of type arguments")
+            return UNKNOWN, "ro"
+        if head == "Sequence":
+            return SeqView(types[0]), "ro"
+        return MapView(self._key(types[0], parts[0]), types[1]), "ro"
+
+    def _callable(self, ann: ast.Subscript) -> Ty:
+        parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else []
+        if len(parts) != 2 or not isinstance(parts[0], ast.List):
+            self.report("S404", ann, "write `Callable[[A, B], R]`")
+            return UNKNOWN
+        return Fn(tuple(self.value_type(p) for p in parts[0].elts), self.value_type(parts[1]))
+
+    # --- annotations --------------------------------------------------------------------------------
+
+    def _head(self, ann: ast.expr) -> str:
+        """The vocabulary name an annotation starts with, or an empty string."""
+        target = ann.value if isinstance(ann, ast.Subscript) else ann
+        if not isinstance(target, ast.Name):
+            return ""
+        return self.module.vocabulary.get(target.id, target.id)
+
+    def value_type(self, ann: ast.expr) -> Ty:
+        return self._resolve(ann)[0]
+
+    def _resolve(self, ann: ast.expr) -> tuple[Ty, bool]:
+        """The type an annotation denotes, and whether it carries a refinement."""
+        match ann:
+            case ast.Constant(value=None):
+                return NONE, False
+            case ast.BinOp(op=ast.BitOr()):
+                return self._union(ann)
+            case ast.Name():
+                return self._named(ann)
+            case ast.Subscript():
+                return self._generic(ann)
+            case ast.Constant(value=str()):
+                self.report("S404", ann, "write the annotation without quotes")
+            case _:
+                self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
+        return UNKNOWN, False
+
+    def _union(self, ann: ast.BinOp) -> tuple[Ty, bool]:
+        left, left_refined = self._resolve(ann.left)
+        right, right_refined = self._resolve(ann.right)
+        parts = members(left) + members(right)
+        distinct = members(union(parts))
+        clash = indistinguishable(distinct)
+        if clash is not None:
+            first, second = clash
+            reason = "bool is a subclass of int" if {runtime_class(first), runtime_class(second)} == {"int", "bool"} \
+                else f"both are `{runtime_class(first)}` objects"
+            self.report("S405", ann, f"`{show(first)}` and `{show(second)}` cannot be told apart at run time: {reason}")
+            return UNKNOWN, False
+        return union(parts), left_refined or right_refined
+
+    def _named(self, ann: ast.Name) -> tuple[Ty, bool]:
+        name = ann.id
+        module = self.module
+        if name in self._alias_nodes:
+            return self._alias(name, ann)
+        if name in module.records:
+            return Record(name), False
+        if name in module.unsupported:
+            return UNKNOWN, False
+        if name in module.exceptions:
+            self.report("S404", ann, f"`{name}` is an exception class; exceptions are raised, not passed around")
+            return UNKNOWN, False
+        head = self._head(ann)
+        plain = {"int": INT, "bool": BOOL, "str": STR}.get(head)
+        if plain is not None:
+            return plain, False
+        if head in UNSUPPORTED_TYPES:
+            self.report("U001", ann, f"the type `{head}`")
+        elif head in ("list", "dict", "tuple"):
+            example = {"list": "list[int]", "dict": "dict[str, int]", "tuple": "tuple[int, ...]"}[head]
+            self.report("S404", ann, f"`{head}` needs type arguments, such as `{example}`")
+        elif head in PARAMETER_TYPES:
+            self.report("S406", ann, f"`{head}` is only for the outermost level of a parameter annotation")
+        else:
+            self.report("S404", ann, f"`{name}` is not a type")
+        return UNKNOWN, False
+
+    def _alias(self, name: str, use: ast.AST | None = None) -> tuple[Ty, bool]:
+        if name in self._aliases:
+            return self._aliases[name]
+        node = self._alias_nodes[name]
+        if name in self._resolving:
+            self.report("S404", use or node, f"the type alias `{name}` refers to itself; use a frozen dataclass for "
+                                             f"recursive data")
+            return UNKNOWN, False
+        if node.type_params:
+            self.report("U001", node, "generic type aliases")
+            self._aliases[name] = (UNKNOWN, False)
+            return self._aliases[name]
+        self._resolving.append(name)
+        self._aliases[name] = self._resolve(node.value)
+        self._resolving.pop()
+        return self._aliases[name]
+
+    def _key(self, ty: Ty, node: ast.expr) -> Ty:
+        if is_value(ty):
+            return ty
+        self.report("S407", node, f"a dictionary key cannot have the mutable type `{show(ty)}`")
+        return UNKNOWN
+
+    def _generic(self, ann: ast.Subscript) -> tuple[Ty, bool]:
+        head = self._head(ann)
+        parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+        if head == "Annotated":
+            return self._annotated(ann, parts)
+        if head in UNSUPPORTED_TYPES:
+            self.report("U001", ann, f"the type `{head}`")
+            return UNKNOWN, False
+        if head in PARAMETER_TYPES:
+            self.report("S406", ann, f"`{head}[...]` is only for the outermost level of a parameter annotation")
+            return UNKNOWN, False
+        if head in ("Optional", "Union"):
+            self.report("S404", ann, "write the union with `|`, such as `int | None`")
+            return UNKNOWN, False
+        if head == "tuple":
+            return self._tuple(ann, parts)
+        if head not in ("list", "dict") or len(parts) != (1 if head == "list" else 2):
+            self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
+            return UNKNOWN, False
+        resolved = [self._resolve(p) for p in parts]
+        if any(refined for _, refined in resolved):
+            self.report("U001", ann, f"refined element types inside the mutable type `{head}`")
+        if head == "list":
+            return ListOf(resolved[0][0]), False
+        return DictOf(self._key(resolved[0][0], parts[0]), resolved[1][0]), False
+
+    def _tuple(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
+        if len(parts) == 2 and isinstance(parts[1], ast.Constant) and parts[1].value is Ellipsis:
+            elem, refined = self._resolve(parts[0])
+            return TupleOf(elem), refined
+        if not parts:
+            self.report("S404", ann, "write the empty tuple as `tuple[T, ...]`")
+            return UNKNOWN, False
+        resolved = [self._resolve(p) for p in parts]
+        return TupleFix(tuple(t for t, _ in resolved)), any(refined for _, refined in resolved)
+
+    def _annotated(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
+        base = self._resolve(parts[0])[0]
+        for bound in parts[1:]:
+            name = self._head(bound.func) if isinstance(bound, ast.Call) else ""
+            if name not in INT_BOUNDS | LENGTH_BOUNDS:
+                self.report("U001", bound, f"the refinement `{ast.unparse(bound)}`")
+                continue
+            assert isinstance(bound, ast.Call)
+            if len(bound.args) != 1 or bound.keywords or not _is_int_constant(bound.args[0]):
+                self.report("S404", bound, f"`{name}` takes one integer constant")
+            sized = base == STR or isinstance(base, (ListOf, DictOf, TupleOf))
+            if base != UNKNOWN and (base != INT if name in INT_BOUNDS else not sized):
+                self.report("S404", bound, f"`{name}` does not apply to `{show(base)}`")
+        if isinstance(base, Union):
+            self.report("S404", ann, "refine the members of a union, not the union")
+        return base, True
+
+
+def _is_int_constant(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
+        expr = expr.operand
+    return isinstance(expr, ast.Name) or (isinstance(expr, ast.Constant) and type(expr.value) is int)

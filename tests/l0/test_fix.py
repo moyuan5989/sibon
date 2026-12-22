@@ -77,7 +77,7 @@ def test_fix(code: str, before: str, after: str) -> None:
 
 def test_every_autofix_rule_has_a_test() -> None:
     tested = {c for c, _, _ in FIXES}
-    assert sorted(c for c, r in RULES.items() if r.autofix and c not in tested) == []
+    assert sorted(c for c, r in RULES.items() if r.autofix and r.stage == "syntax" and c not in tested) == []
 
 
 def test_unsafe_await_split_is_not_offered() -> None:

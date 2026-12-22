@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md H2
 # cause: representation
 # stage: types
-# expect: reject
+# expect: S411
 # fix: DESIGN 4.2, read-only parameter types have no == (write tuple(a) == tuple(b))
 # run: caller()
 # cpython: False

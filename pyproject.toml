@@ -20,12 +20,18 @@ typeCheckingMode = "strict"
 pythonVersion = "3.15"
 venvPath = "."
 venv = ".venv"
-extraPaths = ["src", "experiments", "experiments/e2"]
-include = ["src", "examples", "tests", "experiments"]
+extraPaths = ["src", "conformance", "experiments", "experiments/e2"]
+include = ["src", "examples", "tests", "experiments", "conformance/fuzz_types.py"]
 exclude = ["experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
 defineConstant = { SPEC = true }
 
+[tool.mypy]
+strict = true
+python_version = "3.15"
+always_true = ["SPEC"]
+mypy_path = ["src", "conformance", "experiments", "experiments/e2"]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "conformance"]
 testpaths = ["tests"]
 addopts = "-q"

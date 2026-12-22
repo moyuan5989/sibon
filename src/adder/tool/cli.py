@@ -1,7 +1,7 @@
 """`adder` command line.
 
 Exit codes (design 10.2): 0 nothing to report, 1 diagnostics, 2 usage error.
-Only the syntax-level stage of L0 exists so far; `check` says which stages ran.
+`check` says which stages ran.
 """
 from __future__ import annotations
 
@@ -15,10 +15,9 @@ from pathlib import Path
 from adder.tool.diag import Diagnostic, to_json_lines
 from adder.tool.rules import RULES, rules_markdown
 from adder.tool.source import SourceFile
+from adder.tool.stages import check
 from adder.tool.surface import fixes
-from adder.tool.surface.subset import check_source
 
-STAGES_RUN = ("syntax",)
 MAX_FIX_ROUNDS = 200
 
 
@@ -48,7 +47,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                 print(f"{path}: not an Adder module (no `# adder: 2027` first line); skipped", file=sys.stderr)
             continue
         checked += 1
-        all_diags.extend(check_source(src))
+        all_diags.extend(check(src, args.syntax_only))
     if args.json:
         if all_diags:
             print(to_json_lines(all_diags))
@@ -57,18 +56,18 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(diag.render())
         files = "file" if checked == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {checked} {files}"
-        print(f"{summary} (stages run: {', '.join(STAGES_RUN)}; types, ownership and proofs are not checked yet)",
-              file=sys.stderr)
+        missing = "types, ownership and proofs" if args.syntax_only else "ownership and proofs"
+        print(f"{summary} ({missing} not checked)", file=sys.stderr)
     return 1 if all_diags else 0
 
 
-def fix_text(src: SourceFile) -> tuple[str, list[str]]:
+def fix_text(src: SourceFile, syntax_only: bool = False) -> tuple[str, list[str]]:
     """Apply autofixes one at a time, re-checking after each, until none applies."""
     text = src.text
     applied: list[str] = []
     for _ in range(MAX_FIX_ROUNDS):
         current = SourceFile(src.path, text)
-        candidates = [d for d in check_source(current) if d.fix is not None]
+        candidates = [d for d in check(current, syntax_only) if d.fix is not None]
         if not candidates:
             break
         diag = candidates[0]
@@ -129,12 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adder", description="Checker for the Adder language (edition 2027).")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    check = sub.add_parser("check", help="report diagnostics")
-    check.add_argument("paths", nargs="+")
-    check.add_argument("--json", action="store_true", help="one JSON object per diagnostic (schema adder.diag/1)")
-    check.add_argument("--syntax-only", action="store_true",
-                       help="run only the syntax-level stage (currently the only stage)")
-    check.set_defaults(run=cmd_check)
+    checking = sub.add_parser("check", help="report diagnostics")
+    checking.add_argument("paths", nargs="+")
+    checking.add_argument("--json", action="store_true", help="one JSON object per diagnostic (schema adder.diag/1)")
+    checking.add_argument("--syntax-only", action="store_true", help="run only the syntax stage")
+    checking.set_defaults(run=cmd_check)
 
     fix = sub.add_parser("fix", help="apply the mechanical rewrites")
     fix.add_argument("paths", nargs="+")

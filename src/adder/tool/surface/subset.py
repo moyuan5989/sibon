@@ -8,6 +8,7 @@ The checker never imports or executes the module it checks (design 12.5).
 from __future__ import annotations
 
 import ast
+import warnings
 from collections.abc import Iterator
 
 from adder.tool.diag import Diagnostic, Edit, Fix
@@ -34,16 +35,26 @@ def check_source(src: SourceFile) -> list[Diagnostic]:
     try:
         tree = ast.parse(src.text, filename=src.path, feature_version=(3, 15))
     except SyntaxError as err:
-        line = err.lineno or 1
-        col = (err.offset or 1)
-        return [Diagnostic("X001", Span(src.path, line, col, line, col), err.msg)]
+        return [_syntax_error(src, err)]
     if edition not in KNOWN_EDITIONS:
         span = src.span(tree.body[0]) if tree.body else None
         return [Diagnostic("X002", span or Span(src.path, 1, 1, 1, 1),
                            f"edition `{edition}` is not known; this checker knows {', '.join(sorted(KNOWN_EDITIONS))}")]
     checker = SubsetChecker(src, tree)
     checker.run()
+    if not checker.diags:
+        # The compiler reports what the parser does not, such as `break` outside a loop. Nothing is executed.
+        try:
+            with warnings.catch_warnings(action="ignore"):
+                compile(src.text, src.path, "exec", dont_inherit=True)
+        except SyntaxError as err:
+            return [_syntax_error(src, err)]
     return sorted(checker.diags, key=lambda d: (d.span.line, d.span.col, d.code))
+
+
+def _syntax_error(src: SourceFile, err: SyntaxError) -> Diagnostic:
+    line, col = err.lineno or 1, err.offset or 1
+    return Diagnostic("X001", Span(src.path, line, col, line, col), err.msg)
 
 
 def _names_in_target(target: ast.expr) -> Iterator[ast.Name]:
@@ -301,6 +312,8 @@ class SubsetChecker:
     def visit_Import(self, node: ast.Import) -> None:
         if not isinstance(self.parent.get(node), ast.Module):
             self.report("S103", node, "imports must be at module top level")
+        if node.is_lazy:
+            self.report("S103", node, "a lazy import runs at the first use of a name; import at once")
         for alias in node.names:
             if self._check_module_name(alias.name, node) and (alias.name == "adder" or alias.name.startswith("adder.")):
                 self.report("S104", node, f"import names from {alias.name} with `from {alias.name} import ...`")
@@ -308,6 +321,8 @@ class SubsetChecker:
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if not isinstance(self.parent.get(node), ast.Module):
             self.report("S103", node, "imports must be at module top level")
+        if node.is_lazy:
+            self.report("S103", node, "a lazy import runs at the first use of a name; import at once")
         module = node.module or ""
         if any(alias.name == "*" for alias in node.names):
             self.report("S103", node, "`import *` hides where names come from")
@@ -581,15 +596,15 @@ class SubsetChecker:
             for name_node in [arg]:
                 if name_node.arg.startswith("__"):
                     self.report("S106", name_node, f"`{name_node.arg}`: names starting with `__` cannot appear")
-            if isinstance(default, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)) or (
-                    isinstance(default, ast.Call) and _call_name(default) in ("list", "dict", "set")):
+            if not self._is_constant_expr(default):
                 fix = None
                 ann = arg.annotation
                 if isinstance(default, ast.List) and not default.elts and isinstance(ann, ast.Subscript) \
                         and isinstance(ann.value, ast.Name) and ann.value.id in ("Sequence", "tuple"):
                     start, end = self.src.node_range(default)
                     fix = Fix("use an empty tuple", (Edit(start, end, "()"),))
-                self.report("S113", default, f"default of `{arg.arg}` is one mutable object shared by all calls", fix)
+                self.report("S113", default, f"the default of `{arg.arg}` is evaluated once and shared by all calls, so "
+                                                    f"it must be an immutable constant", fix)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._check_definition_place(node)
@@ -741,6 +756,10 @@ class SubsetChecker:
 
     def visit_Starred(self, node: ast.Starred) -> None:
         self.report("D308", node, "star unpacking is not in the 2027 edition")
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        if node.value is None:
+            self.report("D308", node, "`**` unpacking is not in the 2027 edition")
 
     def visit_keyword(self, node: ast.keyword) -> None:
         if node.arg is None:
@@ -1013,21 +1032,23 @@ class SubsetChecker:
         if not protected:
             return
         for node in nodes:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                for target in targets:
-                    if isinstance(target, ast.Name) and target.id in protected:
-                        fix = None
-                        value = node.value
-                        empty = ((isinstance(value, ast.List) and not value.elts)
-                                 or (isinstance(value, ast.Dict) and not value.keys)
-                                 or (isinstance(value, ast.Call) and _call_name(value) in ("list", "dict", "set")
-                                     and not value.args and not value.keywords))
-                        if empty and isinstance(node, ast.Assign) and len(node.targets) == 1:
-                            start, end = self.src.node_range(node)
-                            fix = Fix("clear in place", (Edit(start, end, f"{target.id}.clear()"),))
-                        self.report("S139", target, f"rebinding `{target.id}` changes only the local name; the caller "
-                                                    f"keeps the old object", fix)
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for name in (n for t in targets for n in _names_in_target(t)):
+                if name.id not in protected or not isinstance(name.ctx, ast.Store):
+                    continue
+                fix = None
+                value = node.value
+                empty = ((isinstance(value, ast.List) and not value.elts)
+                         or (isinstance(value, ast.Dict) and not value.keys)
+                         or (isinstance(value, ast.Call) and _call_name(value) in ("list", "dict", "set")
+                             and not value.args and not value.keywords))
+                if empty and isinstance(node, ast.Assign) and node.targets == [name]:
+                    start, end = self.src.node_range(node)
+                    fix = Fix("clear in place", (Edit(start, end, f"{name.id}.clear()"),))
+                self.report("S139", name, f"rebinding `{name.id}` changes only the local name; the caller keeps the "
+                                          f"old object", fix)
 
     # --- shadowing --------------------------------------------------------------------------------
 

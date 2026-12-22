@@ -1,7 +1,7 @@
 """The registry of L0 rules. Codes are stable: tools and agents may key on them.
 
 Category letters follow design section 2 (P7): S soundness, C clarity, D deferred. X is for files
-the checker cannot read as Adder at all. `design` points at the section of docs/DESIGN.md that the
+the checker cannot read as Adder at all, U for parts of the edition it does not implement yet. `design` points at the section of docs/DESIGN.md that the
 rule comes from; `stage` is the first checker stage that enforces it.
 """
 from __future__ import annotations
@@ -9,8 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-type Category = Literal["S", "C", "D", "X"]
-type Stage = Literal["syntax", "typed", "borrow"]
+type Category = Literal["S", "C", "D", "X", "U"]
+type Stage = Literal["syntax", "types"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +34,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S102", "S", "4.1", "import of a module outside the whitelist",
          "import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; "
          "reach the outside world through a capability parameter"),
-    Rule("S103", "S", "4.1", "`import *`, or an import that is not at module top level",
+    Rule("S103", "S", "4.1", "`import *`, a lazy import, or an import that is not at module top level",
          "import names explicitly, at the top of the module"),
     Rule("S104", "S", "4.1, 4.2", "imported name is not available",
          "use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag"),
@@ -52,8 +52,8 @@ _ALL: tuple[Rule, ...] = (
     Rule("S111", "S", "4.3 O9", "`is` compares identity", "use `==`; `is` is only for `None`", autofix=True),
     Rule("S112", "S", "4.3 O10a", "lambda outside an argument position",
          "write the lambda directly as a call argument, or use a named top-level function"),
-    Rule("S113", "S", "4.3 O10", "mutable default argument",
-         "use an immutable default such as `()`, or create the value inside the function", autofix=True),
+    Rule("S113", "S", "4.3 O10", "default argument is not an immutable constant",
+         "use a constant such as `()` or `None`, and create the value inside the function", autofix=True),
     Rule("S114", "S", "4.3 O8", "`[x] * n` with a mutable element shares one object n times",
          "`[x for _ in range(n)]`", autofix=True),
     Rule("S115", "S", "4.3 O12", "iterator or view object stored",
@@ -114,6 +114,56 @@ _ALL: tuple[Rule, ...] = (
     Rule("C206", "C", "4.4", "comparison chain in mixed directions",
          "chain only < and <=, or only > and >=; split the rest with `and`"),
     Rule("C207", "C", "4.4", "assignment expression `:=`", "assign in a separate statement"),
+    # --- types (docs/spec/m1.md, sections 2 and 3) --------------------------------------------------
+    Rule("U001", "U", "15.1", "in the edition, but this checker does not support it yet",
+         "nothing is wrong with the program; this part of it is not checked", stage="types"),
+    Rule("S401", "S", "4.2", "undefined name", "define or import the name; `_` can only be assigned", stage="types"),
+    Rule("S402", "S", "4.2", "name may be used before it has a value",
+         "assign it on every path that reaches this point", stage="types"),
+    Rule("S403", "S", "4.2", "a name has one type and one definition", "use a different name", stage="types"),
+    Rule("S404", "S", "4.2", "missing or malformed annotation",
+         "annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], "
+         "dict[K, V], a frozen dataclass, or a union of these", stage="types"),
+    Rule("S405", "S", "4.2", "union members cannot be told apart at run time",
+         "wrap the alternatives in frozen dataclasses", stage="types"),
+    Rule("S406", "S", "4.2, 4.3 O3", "parameter-only type used elsewhere",
+         "Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a "
+         "Sequence with tuple(xs) to keep it", stage="types"),
+    Rule("S407", "S", "4.2", "dictionary key or record field with a mutable type",
+         "use a tuple instead of a list; use a dict's items as a tuple of pairs", stage="types"),
+    Rule("C408", "C", "4.2", "the type of an empty or None value is not known", "annotate the variable: "
+         "`xs: list[int] = []`", autofix=True, stage="types"),
+    Rule("C409", "C", "4.4", "value computed and not used", "remove it, or assign it to `_`", stage="types"),
+    Rule("S410", "S", "4.2", "type mismatch", "convert the value explicitly, or narrow it with `is not None`, "
+         "`isinstance` or `match`", autofix=True, stage="types"),
+    Rule("S411", "S", "4.2", "`==` or `in` between values that are not comparable",
+         "compare values of one type; compare Sequences with `tuple(a) == tuple(b)`", stage="types"),
+    Rule("S412", "S", "4.2", "ordering is not defined on this type", "compare or sort by a key of type int, str or a "
+         "fixed tuple of them", stage="types"),
+    Rule("C413", "C", "4.2", "condition is not `bool`", "write `len(xs) > 0`, `n != 0` or `x is not None`",
+         autofix=True, stage="types"),
+    Rule("S414", "S", "4.4", "operation not in the subset", "use an operation listed in the skill file", stage="types"),
+    Rule("S415", "S", "4.4", "arguments do not fit the parameters", "pass each parameter once; pass a variable to a "
+         "Mut parameter", stage="types"),
+    Rule("S416", "S", "4.4", "procedure called inside an expression", "give the call a statement of its own: "
+         "`y = xs.pop()`", stage="types"),
+    Rule("S417", "S", "4.3 O10a", "function used as a value", "pass it directly as an argument; if it can fail, call "
+         "it in a lambda", stage="types"),
+    Rule("S418", "S", "4.6", "recursion through a function value", "call the function directly and give it a "
+         "`decreases` measure", stage="types"),
+    Rule("S419", "S", "4.2, 4.4", "operator not defined on these types", "convert first; `int(flag)` turns a bool into "
+         "0 or 1", autofix=True, stage="types"),
+    Rule("S420", "S", "4.4", "`match` does not cover every case", "add the missing case", stage="types"),
+    Rule("S421", "S", "4.4", "a path ends without returning a value", "end every path with `return` or `raise`",
+         stage="types"),
+    Rule("S422", "S", "4.5", "not an exception that can be raised, caught or declared",
+         "define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError",
+         stage="types"),
+    Rule("S423", "S", "4.5", "`finally` calls a function that can raise", "move the call out of `finally`", stage="types"),
+    Rule("S424", "S", "5.3, 5.5", "misuse of a specification construct", "specifications are pure; `old(...)` takes "
+         "parameters, `done(...)` the expression the loop iterates over", stage="types"),
+    Rule("S425", "S", "4.3 O8", "copy would share mutable elements", "`clone(xs)`, or build each element again; "
+         "for `d.get(k)`, test `k in d` and use `d[k]`", stage="types"),
     # --- deferred ---------------------------------------------------------------------------------
     Rule("D301", "D", "4.4", "generators and `yield`", "build and return a list or tuple"),
     Rule("D302", "D", "4.3 O10a", "nested function or class definition", "define it at module top level"),

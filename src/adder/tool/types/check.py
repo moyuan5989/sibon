@@ -1,0 +1,821 @@
+"""Statement rules and the entry point of the types stage (spec 3.1, 3.5)."""
+from __future__ import annotations
+
+import ast
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from adder.tool.diag import Diagnostic, Edit, Fix
+from adder.tool.source import SourceFile
+from adder.tool.types import table
+from adder.tool.types.exprs import Expressions, int_literal, is_none
+from adder.tool.types.flow import State, join
+from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing
+from adder.tool.types.symbols import (
+    Collector, ExceptionInfo, Function, FunctionNode, Module, Reporter, body_after_docstring, contract_block, is_spec_block,
+)
+from adder.tool.types.ty import (
+    BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    Unknown, is_subtype, members, runtime_class, show, union, without,
+)
+
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+@dataclass(frozen=True, slots=True)
+class TypedModule:
+    """The result of the stage: what later stages need, and the diagnostics."""
+    module: Module
+    expr_types: Mapping[ast.expr, Ty]
+    diagnostics: tuple[Diagnostic, ...]
+
+
+@dataclass
+class _Loop:
+    breaks: list[State | None] = field(default_factory=list[State | None])
+
+
+def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
+    """Check a module that the syntax stage has accepted."""
+    diagnostics: list[Diagnostic] = []
+
+    def emit(code: str, node: ast.AST, message: str, fix: Fix | None) -> None:
+        diagnostics.append(Diagnostic(code, src.span(node), message, fix))
+
+    reporter = Reporter(emit)
+    collector = Collector(tree, reporter)
+    module = collector.collect()
+    checker = Checker(src, collector, reporter)
+    checker.check_module()
+    ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
+    return TypedModule(module, checker.expr_types, tuple(ordered))
+
+
+def bound_names(stmts: Iterable[ast.stmt]) -> frozenset[str]:
+    """Names assigned by the statements, not counting comprehension variables."""
+    found: set[str] = set()
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, _COMPREHENSIONS):
+            targets = {id(n) for g in node.generators for n in ast.walk(g.target)}
+            for child in ast.walk(node):
+                if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store) and id(child) not in targets:
+                    found.add(child.id)
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            found.add(node.id)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs)) and node.name is not None:
+            found.add(node.name)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    for stmt in stmts:
+        visit(stmt)
+    return frozenset(found - {"_"})
+
+
+class Checker(Expressions):
+    def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter) -> None:
+        super().__init__(src, collector.module, reporter)
+        self.annotations = collector
+        self.loops: list[_Loop] = []
+        self.result: Ty = NONE
+        self.node: FunctionNode
+
+    # --- modules and functions ----------------------------------------------------------------------
+
+    def check_module(self) -> None:
+        for node in self.module.constant_nodes:
+            self._constant_definition(node)
+        for info in self.module.records.values():
+            self._check_defaults([(s.value, info.field_type(s.target.id)) for s in info.node.body
+                                  if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                                  and s.value is not None and not isinstance(s.value, ast.Call)])
+        functions = [*self.module.functions.values(),
+                     *(m for info in self.module.records.values() for m in info.methods.values())]
+        for fn in functions:
+            if fn.supported:
+                self.check_function(fn)
+        self._check_function_value_cycles()
+
+    def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
+        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+        assert isinstance(target, ast.Name) and node.value is not None
+        if isinstance(node, ast.AnnAssign):
+            ty = self.annotations.value_type(node.annotation)
+            self.check(node.value, ty)
+        else:
+            ty = self.storable(node.value, self.infer(node.value))
+        self.module.constants[target.id] = ty
+
+    def _check_defaults(self, defaults: Iterable[tuple[ast.expr, Ty | None]]) -> None:
+        self.enter_function("<module>", ())
+        for value, ty in defaults:
+            if ty is not None:
+                self.check(value, ty)
+
+    def check_function(self, fn: Function) -> None:
+        args = fn.node.args
+        by_name = {p.name: p.ty for p in fn.params}
+        positional = args.posonlyargs + args.args
+        pairs = list(zip(positional[len(positional) - len(args.defaults):], args.defaults, strict=True))
+        pairs += [(a, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None]
+        self._check_defaults((d, by_name.get(a.arg)) for a, d in pairs)
+
+        body = body_after_docstring(fn.node.body)
+        self.enter_function(fn.name, fn.params, bound_names(body))
+        self.calls.setdefault(fn.name, set())
+        self.loops = []
+        self.result = fn.result
+        self.node = fn.node
+        block = contract_block(fn.node)
+        if block is not None:
+            self._contract(block, fn)
+            body = body[1:]
+        self.ghost = fn.lemma
+        self.old_allowed = fn.lemma
+        if self.block(body) and fn.result not in (NONE, UNKNOWN):
+            last = body[-1] if body else fn.node
+            self.report("S421", last, f"`{fn.node.name}` can reach its end without returning a `{show(fn.result)}`")
+
+    def _check_function_value_cycles(self) -> None:
+        """S418: passing a function as a value inside its own call-graph component hides a recursion."""
+        component = _components(self.calls)
+        for function, target, node in self.mentions:
+            if component.get(function) == component.get(target):
+                self.report("S418", node, f"`{target}` is passed as a value inside a function it can reach, so this "
+                                          f"recursion would escape the termination check; call it directly")
+
+    # --- specifications -------------------------------------------------------------------------------
+
+    @contextmanager
+    def specification(self, old: bool) -> Generator[None]:
+        saved = self.ghost, self.old_allowed
+        self.ghost, self.old_allowed = True, old
+        try:
+            yield
+        finally:
+            self.ghost, self.old_allowed = saved
+
+    def _contract(self, block: ast.If, fn: Function) -> None:
+        for call in _clauses(block):
+            name = call.func.id if isinstance(call.func, ast.Name) else ""
+            args = call.args
+            if name == "requires" and self.arguments(call, 1, 1):
+                with self.specification(old=False):
+                    holds, _ = self.condition(args[0])
+                self.state = holds or self.state
+            elif name == "decreases":
+                self._measure(call)
+            elif name == "ensures" and self.arguments(call, 1, 1):
+                self._postcondition(args[0], fn.result)
+            elif name == "raises" and self.arguments(call, 1, 2, ("then",)):
+                self._raises_clause(call)
+            elif name == "diverges":
+                self.report("U001", call, "`diverges()`")
+
+    def _postcondition(self, expr: ast.expr, result: Ty) -> None:
+        self.in_postcondition = True
+        with self.specification(old=True), self.under(self.state):
+            if isinstance(expr, ast.Lambda):
+                names = [a.arg for a in expr.args.posonlyargs + expr.args.args]
+                if len(names) != 1:
+                    self.report("S415", expr, "the lambda takes one parameter")
+                else:
+                    with self.scope({names[0]: result}):
+                        self.condition(expr.body)
+            else:
+                self.condition(expr)
+        self.in_postcondition = False
+
+    def _raises_clause(self, call: ast.Call) -> None:
+        info = self._exception_class(call.args[0])
+        if len(call.args) == 2:
+            with self.specification(old=False):
+                self.condition(call.args[1])
+        for kw in call.keywords:
+            self._postcondition(kw.value, Exc(info.name) if info is not None else UNKNOWN)
+
+    def _measure(self, call: ast.Call) -> None:
+        with self.specification(old=False):
+            for arg in call.args:
+                self.check(arg, INT)
+
+    def _loop_specification(self, body: list[ast.stmt]) -> list[ast.stmt]:
+        """Check the specification block at the start of a loop body, and return the rest."""
+        if not body or not isinstance(body[0], ast.If) or not is_spec_block(body[0]):
+            return body
+        for call in _clauses(body[0]):
+            if isinstance(call.func, ast.Name) and call.func.id == "decreases":
+                self._measure(call)
+            elif self.arguments(call, 1, 1):
+                with self.specification(old=True):
+                    self.condition(call.args[0])
+        return body[1:]
+
+    def _proof_block(self, stmts: list[ast.stmt]) -> None:
+        """Ghost statements. What they establish is not visible to executable code."""
+        before = self.state
+        with self.specification(old=True):
+            live = self.block(stmts)
+        self.state = before.bind(bound_names(stmts)) if live else before
+
+    # --- statements -----------------------------------------------------------------------------------
+
+    def block(self, stmts: Sequence[ast.stmt]) -> bool:
+        """Check statements in order. Returns whether the end can be reached."""
+        return all(self.statement(stmt) for stmt in stmts)
+
+    def _branch(self, state: State | None, stmts: Sequence[ast.stmt]) -> State | None:
+        """The state at the end of a block entered in `state`. None: not reached."""
+        if state is None:
+            return None
+        self.state = state
+        return self.state if self.block(stmts) else None
+
+    def _continue(self, state: State | None) -> bool:
+        if state is None:
+            return False
+        self.state = state
+        return True
+
+    def statement(self, stmt: ast.stmt) -> bool:
+        match stmt:
+            case ast.Expr():
+                return self._expression_statement(stmt.value)
+            case ast.Assign():
+                self._assign(stmt.targets[0], stmt.value)
+            case ast.AnnAssign():
+                self._annotated_assign(stmt)
+            case ast.AugAssign():
+                self._augmented_assign(stmt)
+            case ast.Return():
+                self._return(stmt)
+                return False
+            case ast.Raise():
+                self._raise(stmt)
+                return False
+            case ast.If():
+                if is_spec_block(stmt):
+                    self._proof_block(stmt.body)
+                    return True
+                holds, fails = self.condition(stmt.test)
+                return self._continue(join((self._branch(holds, stmt.body), self._branch(fails, stmt.orelse))))
+            case ast.While():
+                return self._while(stmt)
+            case ast.For():
+                return self._for(stmt)
+            case ast.Match():
+                return self._match(stmt)
+            case ast.Try():
+                return self._try(stmt)
+            case ast.Assert():
+                holds, _ = self.condition(stmt.test)
+                if stmt.msg is not None:
+                    self.check(stmt.msg, STR)
+                return self._continue(holds)
+            case ast.Break():
+                self.loops[-1].breaks.append(self.state)
+                return False
+            case ast.Continue():
+                return False
+            case ast.Pass():
+                pass
+            case ast.With():
+                self.report("U001", stmt, "`with`")
+            case _:
+                self.report("U001", stmt, f"`{type(stmt).__name__}` statements")
+        return True
+
+    def _expression_statement(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            return True
+        if not isinstance(expr, ast.Call):
+            self.infer(expr)
+            self.report("C409", expr, "this value is not used; assign it to `_` if only its exception matters")
+            return True
+        name = expr.func.id if isinstance(expr.func, ast.Name) else ""
+        if name == "assume" and self.ghost:
+            if self.arguments(expr, 1, 1):
+                holds, _ = self.condition(expr.args[0])
+                return self._continue(holds)
+            return True
+        if name in ("prove", "reveal") and self.ghost:
+            self.report("U001", expr, f"`{name}`")
+            return True
+        if name and self.is_builtin(name):
+            if self.module.vocabulary.get(name) == "trace":
+                if self.arguments(expr, 0, len(expr.args)):
+                    for arg in expr.args:
+                        self.infer(arg)
+                return True
+            if self.module.vocabulary.get(name) == "assert_never":
+                self.call(expr)
+                return False
+        ty = self.call(expr, statement=True)
+        self.expr_types[expr] = ty
+        if self._is_pure_builtin(expr):
+            self.report("C409", expr, f"`{self.text(expr.func)}` changes nothing and its result is not used; assign it "
+                                      f"to `_` if only its exception matters")
+        return True
+
+    def _is_pure_builtin(self, expr: ast.Call) -> bool:
+        if isinstance(expr.func, ast.Name):
+            return self.is_builtin(expr.func.id)
+        if not isinstance(expr.func, ast.Attribute):
+            return False
+        method = table.methods(self.expr_types.get(expr.func.value, UNKNOWN)).get(expr.func.attr)
+        return method is not None and not method.procedure
+
+    def _value(self, expr: ast.expr, want: Ty | None) -> Ty:
+        """The right side of an assignment or a returned value, where a procedure may be called."""
+        if isinstance(expr, ast.Call) and (want is None or not self._check_shape(expr, want)):
+            ty = self.call(expr, statement=True)
+            self.expr_types[expr] = ty
+            if want is not None:
+                self.require(expr, ty, want)
+            return ty
+        if want is None:
+            return self.infer(expr)
+        if not isinstance(expr, ast.Call):
+            self.check(expr, want)
+        return want
+
+    def _return(self, stmt: ast.Return) -> None:
+        if stmt.value is None:
+            if NONE not in members(self.result) and self.result != UNKNOWN:
+                self.report("S410", stmt, f"`return` without a value in a function that returns `{show(self.result)}`")
+            elif self.result != NONE and self.result != UNKNOWN:
+                self.report("S421", stmt, "write `return None`")
+        else:
+            self._value(stmt.value, self.result)
+
+    # --- assignment -----------------------------------------------------------------------------------
+
+    def _declare(self, target: ast.Name, ty: Ty, value: ast.expr) -> None:
+        if ty == NONE and is_none(value):
+            self.report("C408", target, f"the type of `{target.id}` is not known from `None`; annotate it, such as "
+                                        f"`{target.id}: int | None = None`")
+            ty = UNKNOWN
+        self.declared[target.id] = self.storable(value, ty)
+
+    def _assign(self, target: ast.expr, value: ast.expr) -> None:
+        if isinstance(target, ast.Tuple):
+            self._assign_tuple(target, value)
+        elif isinstance(target, ast.Name):
+            self._assign_name(target, value)
+        else:
+            want = self._store_type(target)
+            self.check(value, want)
+
+    def _assign_name(self, target: ast.Name, value: ast.expr) -> None:
+        name = target.id
+        if name == "_":
+            self._value(value, None)
+            return
+        declared = self.declared.get(name)
+        if declared is None and _is_empty_display(value):
+            self._bind_empty(target, value)
+            return
+        ty = self._value(value, declared)
+        if declared is None:
+            self._declare(target, ty, value)
+        self._bind(name, ty if declared is None else self._assigned_type(value, declared))
+
+    def _bind_empty(self, target: ast.Name, value: ast.expr) -> None:
+        """`out = []` needs an annotation. If the function returns `out`, that is its return annotation."""
+        returned = any(isinstance(n, ast.Return) and isinstance(n.value, ast.Name) and n.value.id == target.id
+                       for n in ast.walk(self.node))
+        fix = None
+        ty: Ty = UNKNOWN
+        shape = {"List": ListOf, "Dict": DictOf, "Tuple": TupleOf}[type(value).__name__]
+        if returned and self.node.returns is not None and isinstance(self.result, shape):
+            _, end = self.src.node_range(target)
+            annotation = self.text(self.node.returns)
+            fix = Fix(f"annotate `{target.id}` with the return type", (Edit(end, end, f": {annotation}"),))
+            ty = self.result
+        self._empty(value, fix)
+        self.declared[target.id] = ty
+        self._bind(target.id, ty)
+
+    def _assigned_type(self, value: ast.expr, declared: Ty) -> Ty:
+        """What is known about a union variable right after an assignment."""
+        if not isinstance(declared, Union):
+            return declared
+        if is_none(value):
+            return NONE
+        ty = self.expr_types.get(value, declared)
+        if not isinstance(value, ast.Call) and ty == declared:
+            shapes = {"List": "list", "ListComp": "list", "Tuple": "tuple", "Dict": "dict", "DictComp": "dict"}
+            shape = shapes.get(type(value).__name__)
+            return next((m for m in declared.members if runtime_class(m) == shape), declared)
+        return ty if ty in declared.members or isinstance(ty, Union) else declared
+
+    def _bind(self, name: str, ty: Ty) -> None:
+        self.state = self.state.bind((name,))
+        if ty != self.declared[name] and not isinstance(ty, Unknown):
+            self.state = self.state.narrow((name,), ty)
+
+    def _store_type(self, target: ast.expr) -> Ty:
+        """The type an element target accepts."""
+        if not isinstance(target, ast.Subscript):
+            base = self.infer(target.value) if isinstance(target, ast.Attribute) else UNKNOWN
+            self.report("S414", target, f"`{show(base)}` is immutable; use `replace(...)` to build a changed copy"
+                        if isinstance(base, Record) else "cannot assign to this expression")
+            return UNKNOWN
+        base = self.infer(target.value)
+        if isinstance(base, (ListOf, DictOf)):
+            if not self.is_place(target):
+                self.report("S415", target, "assign to an element of a variable, not of a temporary value")
+            if self.ghost:
+                self.report("S424", target, "a proof cannot change a value in place")
+            self.check(target.slice, INT if isinstance(base, ListOf) else base.key)
+            return base.elem if isinstance(base, ListOf) else base.value
+        self.infer(target.slice)
+        if isinstance(base, (SeqView, MapView)):
+            self.report("S414", target, f"`{show(base)}` is read-only; take a `Mut[...]` parameter to change it")
+        elif not isinstance(base, Unknown):
+            self.report("S414", target, f"`{show(base)}` does not support item assignment")
+        return UNKNOWN
+
+    def _assign_tuple(self, target: ast.Tuple, value: ast.expr) -> None:
+        targets = target.elts
+        if isinstance(value, ast.Tuple) and len(value.elts) == len(targets) \
+                and not any(isinstance(t, ast.Tuple) for t in targets):
+            # Every right side is evaluated before any target is stored.
+            types: list[Ty] = []
+            for t, v in zip(targets, value.elts, strict=True):
+                want = self.declared.get(t.id) if isinstance(t, ast.Name) else self._store_type(t)
+                if want is None:
+                    types.append(self.infer(v))
+                else:
+                    self.check(v, want)
+                    types.append(want)
+            for t, v, ty in zip(targets, value.elts, types, strict=True):
+                if isinstance(t, ast.Name) and t.id != "_":
+                    if t.id not in self.declared:
+                        self._declare(t, ty, v)
+                    self._bind(t.id, self.declared[t.id])
+        else:
+            self._assign_parts(target, self._value(value, None), value)
+
+    def _assign_parts(self, target: ast.Tuple, ty: Ty, value: ast.expr) -> None:
+        for t, part in zip(target.elts, self.split(value, ty, len(target.elts)), strict=True):
+            if isinstance(t, ast.Tuple):
+                self._assign_parts(t, part, value)
+                continue
+            if isinstance(t, ast.Name):
+                if t.id == "_":
+                    continue
+                want = self.declared.setdefault(t.id, part)
+                self._bind(t.id, want)
+            else:
+                want = self._store_type(t)
+            if not is_subtype(part, want):
+                self.report("S403" if isinstance(t, ast.Name) else "S410", t,
+                            f"`{self.text(t)}` has type `{show(want)}` and receives `{show(part)}`")
+
+    def _annotated_assign(self, stmt: ast.AnnAssign) -> None:
+        target = stmt.target
+        if not isinstance(target, ast.Name):
+            self.report("S404", target, "only a local name can be annotated")
+            return
+        ty = self.annotations.value_type(stmt.annotation)
+        if target.id in self.declared:
+            self.report("S403", target, f"`{target.id}` already has the type `{show(self.declared[target.id])}`; "
+                                        f"annotate only the first assignment, or use another name")
+        else:
+            self.declared[target.id] = ty
+        if stmt.value is not None:
+            self._value(stmt.value, ty)
+            self._bind(target.id, self._assigned_type(stmt.value, self.declared[target.id]))
+
+    def _augmented_assign(self, stmt: ast.AugAssign) -> None:
+        target, value = stmt.target, stmt.value
+        current = self.infer(target) if isinstance(target, ast.Name) else self._store_type(target)
+        if isinstance(current, ListOf) and isinstance(stmt.op, ast.Mult):
+            self.report("S419", stmt, "`*=` on a list repeats it in place; write `xs = xs * n`")
+            self.check(value, INT)
+            return
+        if isinstance(current, (ListOf, DictOf)):
+            if self.ghost:
+                self.report("S424", stmt, "a proof cannot change a value in place")
+            if isinstance(stmt.op, ast.Add if isinstance(current, ListOf) else ast.BitOr):
+                self.check(value, current)
+                self.require_copyable(stmt, current)
+                return
+        if isinstance(current, TupleOf) and isinstance(stmt.op, ast.Add):
+            self.check(value, current)
+            self.require_copyable(stmt, current)
+            result: Ty = current
+        else:
+            result = self.operator(stmt, stmt.op, current, self.infer(value), target, value)
+        if isinstance(target, ast.Name):
+            self.state = self.state.bind((target.id,))
+            if target.id in self.declared and not is_subtype(result, self.declared[target.id]):
+                self.report("S403", stmt, f"`{target.id}` has type `{show(self.declared[target.id])}` and receives "
+                                          f"`{show(result)}`")
+
+    # --- loops -----------------------------------------------------------------------------------------
+
+    def _while(self, stmt: ast.While) -> bool:
+        head = self.state.forget(bound_names(stmt.body))
+        self.state = head
+        body = self._loop_specification(stmt.body)
+        self.state = head
+        holds, fails = self.condition(stmt.test)
+        loop = _Loop()
+        self.loops.append(loop)
+        self._branch(holds, body)
+        self.loops.pop()
+        return self._continue(join((fails, *loop.breaks)))
+
+    def _for(self, stmt: ast.For) -> bool:
+        elem = self.iterable(stmt.iter)
+        head = self.state.forget(bound_names(stmt.body))
+        self.state = head
+        self.iterated.append(stmt.iter)
+        body = self._loop_specification(stmt.body)
+        self.state = head
+        loop = _Loop()
+        self.loops.append(loop)
+        names = self.bind_target(stmt.target, elem)
+        with self.block_names(names):
+            self._branch(self.state, body)
+        self.loops.pop()
+        self.iterated.pop()
+        exits = [s.unbind(names) if s is not None else None for s in loop.breaks]
+        return self._continue(join((head, *exits)))
+
+    @contextmanager
+    def block_names(self, names: dict[str, Ty]) -> Generator[None]:
+        """Names bound by `for`, `except` and `case`: each binding is its own variable, valid in its block."""
+        saved = {n: self.declared[n] for n in names if n in self.declared}
+        self.declared.update(names)
+        self.state = self.state.bind(names)
+        try:
+            yield
+        finally:
+            for name in names:
+                del self.declared[name]
+            self.declared.update(saved)
+
+    # --- exceptions -----------------------------------------------------------------------------------
+
+    def _exception_class(self, expr: ast.expr) -> ExceptionInfo | None:
+        if isinstance(expr, ast.Name) and not self.is_variable(expr.id):
+            info = self.module.exceptions.get(expr.id)
+            if info is not None or expr.id in self.module.unsupported:
+                return info
+        self.report("S422", expr, f"`{self.text(expr)}` is not an exception class of this module or one of ValueError, "
+                                  f"KeyError, IndexError and ZeroDivisionError")
+        return None
+
+    def _raise(self, stmt: ast.Raise) -> None:
+        if stmt.exc is None:
+            return
+        if self.ghost:
+            self.report("S424", stmt, "a proof cannot raise")
+        call = stmt.exc if isinstance(stmt.exc, ast.Call) else None
+        info = self._exception_class(call.func if call is not None else stmt.exc)
+        if info is not None and info.fields is not None:
+            shape = call if call is not None else ast.copy_location(ast.Call(stmt.exc, [], []), stmt.exc)
+            self.bind_arguments(shape, info.name, info.fields)
+        elif info is not None and call is not None and self.arguments(call, 0, 1) and call.args:
+            self.check(call.args[0], STR)
+        if stmt.cause is not None and not is_none(stmt.cause):
+            if not isinstance(stmt.cause, ast.Name) or not isinstance(self.peek(stmt.cause), Exc):
+                self.report("S422", stmt.cause, "the cause must be the exception being handled, or None")
+
+    def _try(self, stmt: ast.Try) -> bool:
+        before = self.state
+        # A handler can start after any prefix of the body.
+        interrupted = before.forget(bound_names(stmt.body))
+        exits = [self._branch(before, stmt.body)]
+        if stmt.orelse:
+            exits = [self._branch(exits[0], stmt.orelse)]
+        for handler in stmt.handlers:
+            self.state = interrupted
+            assert handler.type is not None
+            classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            infos = [self._exception_class(c) for c in classes]
+            names: dict[str, Ty] = {}
+            if handler.name is not None:
+                only = infos[0] if len(infos) == 1 else None
+                names[handler.name] = Exc(only.name if only is not None else "ValueError")
+            with self.block_names(names):
+                end = self._branch(self.state, handler.body)
+            exits.append(end.unbind(names) if end is not None else None)
+        after = join(exits)
+        if stmt.finalbody:
+            touched = bound_names([*stmt.body, *stmt.orelse, *(s for h in stmt.handlers for s in h.body)])
+            saved, self.in_finally = self.in_finally, True
+            self._branch(before.forget(touched), stmt.finalbody)
+            self.in_finally = saved
+            if after is not None:
+                after = after.bind(bound_names(stmt.finalbody))
+        return self._continue(after)
+
+    # --- match ----------------------------------------------------------------------------------------
+
+    def _match(self, stmt: ast.Match) -> bool:
+        subject = self.infer(stmt.subject)
+        path = self.path(stmt.subject)
+        before = self.state
+        rows: list[tuple[Pattern, ...]] = []
+        remaining = subject
+        exits: list[State | None] = []
+        for case in stmt.cases:
+            self.state = before
+            names: dict[str, Ty] = {}
+            pattern = self.pattern(case.pattern, subject, names)
+            matched = union(m for m in members(remaining) if _may_match(pattern, m, subject))
+            entry = before
+            if path is not None and not isinstance(subject, Unknown):
+                entry = before.narrow(path, matched)
+            self.state = entry
+            with self.block_names(names):
+                holds: State | None = self.state
+                if case.guard is not None:
+                    holds, _ = self.condition(case.guard)
+                end = self._branch(holds, case.body)
+            exits.append(end.unbind(names) if end is not None else None)
+            if case.guard is None:
+                rows.append((pattern,))
+                covered = [m for m in members(remaining) if self._covers(rows, m, subject)]
+                remaining = without(remaining, covered)
+        if not isinstance(subject, Unknown):
+            example = missing(rows, (subject,), self._field_types)
+            if example is not None:
+                self.report("S420", stmt.subject, f"no case matches `{example[0]}`; add the case, or `case _:`")
+        return self._continue(join(exits))
+
+    def _field_types(self, record: str) -> tuple[Ty, ...]:
+        return tuple(f.ty for f in self.module.records[record].fields)
+
+    def _covers(self, rows: Sequence[tuple[Pattern, ...]], member: Ty, subject: Ty) -> bool:
+        """Whether the rows match every value of one member of the subject's type."""
+        if not isinstance(subject, Union):
+            return missing(rows, (member,), self._field_types) is None
+        inner: list[tuple[Pattern, ...]] = []
+        for (pattern,) in rows:
+            options = pattern.options if isinstance(pattern, Either) else (pattern,)
+            inner += [(p.parts[0] if isinstance(p, Built) else p,) for p in options
+                      if not isinstance(p, Built) or p.key == member_key(member)]
+        return missing(inner, (member,), self._field_types) is None
+
+    def pattern(self, node: ast.pattern, ty: Ty, names: dict[str, Ty]) -> Pattern:
+        """Check a pattern against the type of its subject, and add the names it binds."""
+        match node:
+            case ast.MatchAs(pattern=None, name=None):
+                return WILD
+            case ast.MatchAs(pattern=inner, name=name):
+                result = WILD if inner is None else self.pattern(inner, ty, names)
+                if name is not None:
+                    self._capture(node, name, ty, names)
+                return result
+            case ast.MatchOr(patterns=options):
+                bound: dict[str, Ty] = {}
+                either = Either(tuple(self.pattern(p, ty, bound) for p in options))
+                if bound:
+                    self.report("S410", node, "alternatives of a pattern cannot bind names")
+                return either
+            case _:
+                pass
+        if isinstance(ty, Unknown):
+            return self._unknown_subject(node, names)
+        if isinstance(ty, Union):
+            member = self._pattern_member(node, ty)
+            if member is None:
+                self._mismatch(node, ty)
+                return self._unknown_subject(node, names)
+            if isinstance(member, Unknown):
+                return self._unknown_subject(node, names)
+            return Built(member_key(member), (self.pattern(node, member, names),))
+        match node:
+            case ast.MatchSingleton(value=value):
+                if ty == (NONE if value is None else BOOL):
+                    return Built(("literal", value), ())
+            case ast.MatchValue(value=value):
+                literal = int_literal(value)
+                if literal is not None and ty == INT:
+                    return Built(("literal", literal), ())
+                if isinstance(value, ast.Constant) and isinstance(value.value, str) and ty == STR:
+                    return Built(("literal", value.value), ())
+            case ast.MatchSequence(patterns=parts):
+                if isinstance(ty, TupleFix) and len(ty.items) == len(parts):
+                    inner_patterns = tuple(self.pattern(p, t, names) for p, t in zip(parts, ty.items, strict=True))
+                    return Built(("tuple", len(parts)), inner_patterns)
+                if isinstance(ty, (ListOf, TupleOf)):
+                    self.report("S410", node, f"`{show(ty)}` has no fixed length to match; test `len(...)` and use "
+                                              f"indices")
+                    return self._unknown_subject(node, names)
+            case ast.MatchClass():
+                if self.class_name(node.cls) == runtime_class(ty):
+                    return self._class_pattern(node, ty, names)
+            case _:
+                pass
+        self._mismatch(node, ty)
+        return self._unknown_subject(node, names)
+
+    def _capture(self, node: ast.AST, name: str, ty: Ty, names: dict[str, Ty]) -> None:
+        if name in names:
+            self.report("S403", node, f"`{name}` is bound twice by one pattern")
+        names[name] = ty
+
+    def _mismatch(self, node: ast.pattern, ty: Ty) -> None:
+        self.report("S410", node, f"the pattern `{ast.unparse(node)}` can never match a value of type `{show(ty)}`")
+
+    def _unknown_subject(self, node: ast.pattern, names: dict[str, Ty]) -> Pattern:
+        for child in ast.walk(node):
+            if isinstance(child, ast.MatchAs) and child.name is not None:
+                names.setdefault(child.name, UNKNOWN)
+        return WILD
+
+    def _pattern_member(self, node: ast.pattern, ty: Union) -> Ty | None:
+        """The member of a union that a pattern selects."""
+        match node:
+            case ast.MatchSingleton(value=value):
+                wanted: str | None = "None" if value is None else "bool"
+            case ast.MatchValue(value=value):
+                wanted = "int" if int_literal(value) is not None else "str"
+            case ast.MatchSequence():
+                if any(isinstance(m, ListOf) for m in ty.members):
+                    self.report("S410", node, "a sequence pattern also matches a `list`; separate the two with "
+                                              "`isinstance` first")
+                    return UNKNOWN
+                wanted = "tuple"
+            case ast.MatchClass(cls=cls):
+                wanted = self.class_name(cls)
+            case _:
+                return None
+        return next((m for m in ty.members if runtime_class(m) == wanted), None)
+
+    def _class_pattern(self, node: ast.MatchClass, ty: Ty, names: dict[str, Ty]) -> Pattern:
+        if not isinstance(ty, Record):
+            # `case int(x):` binds the whole value.
+            if len(node.patterns) > 1 or node.kwd_patterns:
+                self.report("S415", node, f"`{show(ty)}` has at most one part to match")
+                return self._unknown_subject(node, names)
+            return self.pattern(node.patterns[0], ty, names) if node.patterns else WILD
+        fields = self.module.records[ty.name].fields
+        parts: dict[str, Pattern] = {}
+        if len(node.patterns) > len(fields):
+            self.report("S415", node, f"`{ty.name}` has {len(fields)} fields, not {len(node.patterns)}")
+        given = [*zip((f.name for f in fields), node.patterns),
+                 *zip(node.kwd_attrs, node.kwd_patterns, strict=True)]
+        types = {f.name: f.ty for f in fields}
+        for name, part in given:
+            if name not in types or name in parts:
+                self.report("S415", part, f"`{ty.name}` has no field `{name}`" if name not in types
+                            else f"the field `{name}` is matched twice")
+                self._unknown_subject(part, names)
+                continue
+            parts[name] = self.pattern(part, types[name], names)
+        return Built(("record", ty.name), tuple(parts.get(f.name, WILD) for f in fields))
+
+
+def _is_empty_display(expr: ast.expr) -> bool:
+    return (isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts) or (isinstance(expr, ast.Dict) and not expr.keys)
+
+
+def _may_match(pattern: Pattern, member: Ty, subject: Ty) -> bool:
+    if isinstance(pattern, Either):
+        return any(_may_match(p, member, subject) for p in pattern.options)
+    return not isinstance(subject, Union) or not isinstance(pattern, Built) or pattern.key == member_key(member)
+
+
+def _clauses(block: ast.If) -> Iterator[ast.Call]:
+    for stmt in block.body:
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            yield stmt.value
+
+
+def _components(graph: Mapping[str, set[str]]) -> dict[str, int]:
+    """Strongly connected components (Tarjan), as a component number per node."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    component: dict[str, int] = {}
+    stack: list[str] = []
+
+    def visit(node: str) -> None:
+        index[node] = low[node] = len(index)
+        stack.append(node)
+        for succ in sorted(graph.get(node, ())):
+            if succ not in index:
+                visit(succ)
+                low[node] = min(low[node], low[succ])
+            elif succ not in component:
+                low[node] = min(low[node], index[succ])
+        if low[node] == index[node]:
+            while True:
+                member = stack.pop()
+                component[member] = index[node]
+                if member == node:
+                    break
+
+    for node in sorted(graph):
+        if node not in index:
+            visit(node)
+    return component

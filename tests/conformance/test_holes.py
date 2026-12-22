@@ -1,8 +1,8 @@
 """The hole corpus: programs on which an earlier rule set let CPython and the value model disagree.
 
-Each file starts with the edition line and `# key: value` metadata. Holes closed by the syntax
-checker must be rejected with the expected code. Holes left to a later stage are strict expected
-failures, so the metadata must be updated once that stage rejects them. Every `run:` expression is
+Each file starts with the edition line and `# key: value` metadata. A closed hole names the rule that
+rejects it. `expect: reject` marks a hole that no implemented rule rejects yet; those are strict expected
+failures, so the metadata must be updated once a rule does. U001 (not supported yet) closes nothing. Every `run:` expression is
 executed on CPython and compared with the recorded result.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ import pytest
 
 from adder.tool.rules import RULES
 from adder.tool.source import SourceFile
+from adder.tool.stages import check
 from adder.tool.surface.subset import check_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,8 @@ KNOWN = (
     | {f"A{i}" for i in range(1, 12)}
     | {f"SC{i}" for i in range(1, 6)}
     | {f"AH{i}" for i in range(1, 6)}
-    | {"AA1", "AA2", "AA3", "AA4", "AA4b"}
+    | {f"R{i}" for i in range(1, 14)}
+    | {"A1b", "AA1", "AA2", "AA3", "AA4", "AA4b", "R6b", "R11b"}
 )
 
 HOLE_KEYS = ("id", "title", "source", "cause", "stage", "expect", "fix", "cpython", "model")
@@ -79,9 +81,15 @@ HOLE_ENTRIES = entries(HOLES)
 ACCEPT_ENTRIES = entries(ACCEPT)
 
 
-def diagnostics(entry: Entry) -> list[str]:
+def syntax_codes(entry: Entry) -> list[str]:
     text = entry.path.read_text(encoding="utf-8")
     return [d.code for d in check_source(SourceFile(str(entry.path), text))]
+
+
+def all_codes(entry: Entry) -> list[str]:
+    """The rules that reject the program, over all stages."""
+    text = entry.path.read_text(encoding="utf-8")
+    return [d.code for d in check(SourceFile(str(entry.path), text)) if d.code != "U001"]
 
 
 # --- metadata -----------------------------------------------------------------------------------
@@ -102,7 +110,7 @@ def test_hole_metadata(entry: Entry) -> None:
     if entry.meta["stage"] == "L0":
         assert expect in RULES, "a hole closed at L0 names the rule that closes it"
     else:
-        assert expect in {"reject", "accept"}
+        assert expect in {"reject", "accept"} or RULES[expect].stage == entry.meta["stage"]
 
 
 @pytest.mark.parametrize("entry", ACCEPT_ENTRIES, ids=str)
@@ -114,17 +122,16 @@ def test_accept_metadata(entry: Entry) -> None:
 
 # --- the checker --------------------------------------------------------------------------------
 
-def _l0_param(entry: Entry) -> Any:
-    stage = entry.meta.get("stage")
-    if stage == "L0" or entry.meta.get("expect") == "accept":
+def _hole_param(entry: Entry) -> Any:
+    if entry.meta.get("expect") != "reject":
         return pytest.param(entry, id=str(entry))
-    mark = pytest.mark.xfail(strict=True, reason=f"closed by the {stage} stage, not implemented yet")
+    mark = pytest.mark.xfail(strict=True, reason=f"the {entry.meta.get('stage')} stage does not cover this yet")
     return pytest.param(entry, id=str(entry), marks=mark)
 
 
-@pytest.mark.parametrize("entry", [_l0_param(e) for e in HOLE_ENTRIES])
+@pytest.mark.parametrize("entry", [_hole_param(e) for e in HOLE_ENTRIES])
 def test_hole_is_closed(entry: Entry) -> None:
-    found = diagnostics(entry)
+    found = all_codes(entry)
     expect = entry.meta["expect"]
     if expect == "accept":
         # The fix for these is semantic (a defined order, a runtime change); the program is legal.
@@ -140,12 +147,12 @@ def test_hole_is_closed(entry: Entry) -> None:
 )
 def test_open_hole_is_otherwise_well_formed(entry: Entry) -> None:
     """A hole left to a later stage must pass L0, so that stage rejects it for the right reason."""
-    assert diagnostics(entry) == []
+    assert syntax_codes(entry) == []
 
 
 @pytest.mark.parametrize("entry", ACCEPT_ENTRIES, ids=str)
-def test_accepted_program_passes_l0(entry: Entry) -> None:
-    assert diagnostics(entry) == []
+def test_accepted_program_is_accepted(entry: Entry) -> None:
+    assert syntax_codes(entry) == all_codes(entry) == []
 
 
 # --- witnesses on CPython -------------------------------------------------------------------------

@@ -1,0 +1,363 @@
+"""The types stage. Each rule has a program it rejects and a close variant that it accepts."""
+from __future__ import annotations
+
+import re
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from adder.tool.cli import fix_text
+from adder.tool.rules import RULES
+from adder.tool.source import SourceFile
+from adder.tool.stages import check
+from adder.tool.surface.subset import check_source
+from adder.tool.types import table
+from adder.tool.types.ty import BOOL, INT, STR, DictOf, ListOf, MapView, SeqView, TupleOf, Ty
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = (ROOT / "docs" / "spec" / "m1.md").read_text(encoding="utf-8")
+
+PRELUDE = """\
+# adder: 2027
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Annotated, assert_never
+
+from annotated_types import Ge, MinLen
+
+from adder import (
+    SPEC, Mut, Own, clone, decreases, done, ensures, implies, invariant, lemma, old, raises, requires, trace,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Circle:
+    radius: int
+
+
+@dataclass(frozen=True, slots=True)
+class Square:
+    side: int
+    label: str | None = None
+
+    def area(self) -> int:
+        return self.side * self.side
+
+
+type Shape = Circle | Square
+
+
+class Refused(Exception):
+    pass
+
+
+@dataclass(eq=False)
+class Limited(Exception):
+    retry_after: int
+
+
+def push(xs: Mut[list[int]], x: int) -> int:
+    xs.append(x)
+    return len(xs)
+
+
+def consume(xs: Own[list[int]]) -> int:
+    return len(xs)
+
+
+def checked(x: int) -> int:
+    if SPEC:
+        raises(Refused, x < 0)
+    if x < 0:
+        raise Refused
+    return x
+
+
+"""
+
+
+def module(body: str) -> SourceFile:
+    return SourceFile("t.py", PRELUDE + textwrap.dedent(body).strip("\n") + "\n")
+
+
+def codes(body: str) -> list[str]:
+    src = module(body)
+    assert [d.render() for d in check_source(src)] == [], "the syntax stage must accept the program"
+    return [d.code for d in check(src)]
+
+
+# (code, rejected, accepted)
+PAIRS: list[tuple[str, str, str]] = [
+    ("U001", "def f(xs: set[int]) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
+    ("U001", "async def f() -> int:\n    return 0", "def f() -> int:\n    return 0"),
+    ("U001", "@dataclass(slots=True)\nclass Box:\n    x: int", "@dataclass(frozen=True, slots=True)\nclass Box:\n    x: int"),
+    ("U001", "def f(xs: list[Annotated[int, Ge(0)]]) -> int:\n    return 0",
+     "def f(xs: tuple[Annotated[int, Ge(0)], ...]) -> int:\n    return 0"),
+    ("S401", "def f() -> int:\n    return missing", "MISSING = 1\ndef f() -> int:\n    return MISSING"),
+    ("S401", "def f(xs: list[int]) -> int:\n    for _ in xs:\n        return _\n    return 0",
+     "def f(xs: list[int]) -> int:\n    for x in xs:\n        return x\n    return 0"),
+    ("S402", "def f(c: bool) -> int:\n    if c:\n        x = 1\n    return x",
+     "def f(c: bool) -> int:\n    if c:\n        x = 1\n    else:\n        x = 2\n    return x"),
+    ("S402", "def f(xs: list[int]) -> int:\n    for x in xs:\n        y = x\n    return y",
+     "def f(xs: list[int]) -> int:\n    y = 0\n    for x in xs:\n        y = x\n    return y"),
+    ("S402", "def f(d: dict[int, int]) -> int:\n    try:\n        x = d[0]\n    except KeyError:\n        pass\n    return x",
+     "def f(d: dict[int, int]) -> int:\n    try:\n        x = d[0]\n    except KeyError:\n        x = 0\n    return x"),
+    ("S403", "def f() -> int:\n    x: int = 1\n    x: int = 2\n    return x", "def f() -> int:\n    x: int = 1\n    x = 2\n    return x"),
+    ("S403", "def f() -> int:\n    return 1\ndef f() -> int:\n    return 2",
+     "def f() -> int:\n    return 1\ndef g() -> int:\n    return 2"),
+    ("S404", "def f(x) -> int:\n    return 0", "def f(x: int) -> int:\n    return 0"),
+    ("S404", "def f(x: int):\n    return None", "def f(x: int) -> None:\n    return None"),
+    ("S404", "def f(xs: list) -> int:\n    return 0", "def f(xs: list[str]) -> int:\n    return 0"),
+    ("S404", "type T = tuple[T, ...]\ndef f(t: T) -> int:\n    return 0", "type T = tuple[int, ...]\ndef f(t: T) -> int:\n    return 0"),
+    ("S405", "def f(x: int | bool) -> int:\n    return 0", "def f(x: int | str) -> int:\n    return 0"),
+    ("S405", "def f(x: tuple[int, ...] | tuple[str, ...]) -> int:\n    return 0",
+     "def f(x: tuple[int, ...] | list[str]) -> int:\n    return 0"),
+    ("S405", "type A = int | None\ntype B = bool | None\ndef f(x: A | B) -> int:\n    return 0",
+     "type A = int | None\ntype B = str | None\ndef f(x: A | B) -> int:\n    return 0"),
+    ("S406", "def f(xs: Mut[tuple[int, ...]]) -> int:\n    return 0", "def f(xs: Mut[list[int]]) -> int:\n    return 0"),
+    ("S406", "def f(xs: list[int]) -> Sequence[int]:\n    return xs.copy()", "def f(xs: Sequence[int]) -> int:\n    return len(xs)"),
+    ("S406", "def f(xs: Sequence[int]) -> int:\n    ys = xs\n    return len(ys)",
+     "def f(xs: Sequence[int]) -> int:\n    ys = tuple(xs)\n    return len(ys)"),
+    ("S407", "def f(d: dict[list[int], int]) -> int:\n    return 0", "def f(d: dict[tuple[int, ...], int]) -> int:\n    return 0"),
+    ("S407", "@dataclass(frozen=True, slots=True)\nclass R:\n    xs: list[int]",
+     "@dataclass(frozen=True, slots=True)\nclass R:\n    xs: tuple[int, ...]"),
+    ("C408", "def f() -> int:\n    best = None\n    return 0", "def f() -> int:\n    best: int | None = None\n    return 0"),
+    ("C408", "def f() -> int:\n    xs = []\n    return len(xs)", "def f() -> int:\n    xs: list[int] = []\n    return len(xs)"),
+    ("C409", "def f(xs: list[int]) -> int:\n    sorted(xs)\n    return 0", "def f(xs: Mut[list[int]]) -> int:\n    xs.sort()\n    return 0"),
+    ("C409", "def f(x: int) -> int:\n    x == 1\n    return 0", "def f(x: int) -> int:\n    _ = x == 1\n    return 0"),
+    ("S410", "def f(x: int) -> str:\n    return x", "def f(x: int) -> str:\n    return str(x)"),
+    ("S410", "def f(x: int | None) -> int:\n    return x", "def f(x: int | None) -> int:\n    return x if x is not None else 0"),
+    ("S410", "def f(xs: list[int]) -> list[int | None]:\n    return xs.copy()",
+     "def f(xs: list[int]) -> list[int | None]:\n    return [x for x in xs]"),
+    ("S410", "def f(b: bool) -> bool:\n    return isinstance(b, int)", "def f(b: bool | str) -> bool:\n    return isinstance(b, bool)"),
+    ("S410", "def f(b: bool) -> int:\n    match b:\n        case 1:\n            return 1\n        case _:\n            return 0",
+     "def f(b: bool) -> int:\n    match b:\n        case True:\n            return 1\n        case False:\n            return 0"),
+    ("S410", "def f(xs: list[int]) -> int:\n    a, b = xs\n    return a + b", "def f(p: tuple[int, int]) -> int:\n    a, b = p\n    return a + b"),
+    ("S410", "def f(s: str) -> int:\n    return sum(c == 'a' for c in s)", "def f(s: str) -> int:\n    return sum(int(c == 'a') for c in s)"),
+    ("S411", "def f(a: Sequence[int], b: Sequence[int]) -> bool:\n    return a == b",
+     "def f(a: Sequence[int], b: Sequence[int]) -> bool:\n    return tuple(a) == tuple(b)"),
+    ("S411", "def f(a: int, b: str) -> bool:\n    return a == b", "def f(a: int, b: str) -> bool:\n    return str(a) == b"),
+    ("S411", "def f(a: bool) -> bool:\n    return a == 1", "def f(a: int | None) -> bool:\n    return a == 1"),
+    ("S411", "def f(a: str, xs: list[int]) -> bool:\n    return a in xs", "def f(a: str, xs: list[str]) -> bool:\n    return a in xs"),
+    ("S412", "def f(a: list[int], b: list[int]) -> bool:\n    return a < b", "def f(a: tuple[int, str], b: tuple[int, str]) -> bool:\n    return a < b"),
+    ("S412", "def f(xs: list[Circle]) -> list[Circle]:\n    return sorted(xs)",
+     "def f(xs: list[Circle]) -> list[Circle]:\n    return sorted(xs, key=lambda c: c.radius)"),
+    ("C413", "def f(xs: list[int]) -> int:\n    if xs:\n        return 1\n    return 0",
+     "def f(xs: list[int]) -> int:\n    if len(xs) > 0:\n        return 1\n    return 0"),
+    ("C413", "def f(a: str, b: str) -> bool:\n    return a or b", "def f(a: bool, b: bool) -> bool:\n    return a or b"),
+    ("S414", "def f(s: str) -> str:\n    return s.center(3)", "def f(s: str) -> str:\n    return s.upper()"),
+    ("S414", "def f(c: Circle) -> int:\n    return c.side", "def f(c: Circle) -> int:\n    return c.radius"),
+    ("S414", "def f(xs: Sequence[int]) -> None:\n    xs[0] = 1", "def f(xs: Mut[list[int]]) -> None:\n    xs[0] = 1"),
+    ("S414", "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return len(e.args)",
+     "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return e.retry_after"),
+    ("S415", "def f() -> Circle:\n    return Circle(1, 2)", "def f() -> Circle:\n    return Circle(1)"),
+    ("S415", "def f() -> Square:\n    return Square(label='a')", "def f() -> Square:\n    return Square(1, label='a')"),
+    ("S415", "def f() -> int:\n    n = push([1], 2)\n    return n", "def f() -> int:\n    xs = [1]\n    n = push(xs, 2)\n    return n"),
+    ("S416", "def f(xs: Mut[list[int]]) -> int:\n    return push(xs, 1) + 1", "def f(xs: Mut[list[int]]) -> int:\n    n = push(xs, 1)\n    return n + 1"),
+    ("S416", "def f(xs: Mut[list[int]]) -> int:\n    return xs.pop() - xs.pop()",
+     "def f(xs: Mut[list[int]]) -> int:\n    a = xs.pop()\n    b = xs.pop()\n    return a - b"),
+    ("S416", "def f(xs: Mut[list[int]]) -> int:\n    assert push(xs, 1) > 0\n    return 0",
+     "def f(xs: Mut[list[int]]) -> int:\n    n = push(xs, 1)\n    assert n > 0\n    return 0"),
+    ("S417", "def f(xs: list[int]) -> int:\n    g = xs.count\n    return g(1)", "def f(xs: list[int]) -> int:\n    n = xs.count(1)\n    return n"),
+    ("S417", "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(checked)",
+     "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(abs)"),
+    ("S418", "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
+             "def even(n: int) -> int:\n    return odd(n)\ndef odd(n: int) -> int:\n    return app(even, n)",
+     "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
+     "def even(n: int) -> int:\n    return n\ndef odd(n: int) -> int:\n    return app(even, n)"),
+    ("S419", "def f(n: int, b: bool) -> int:\n    return n + b", "def f(n: int, b: bool) -> int:\n    return n + int(b)"),
+    ("S419", "def f(d: dict[str, int] | None) -> int:\n    return d['a']",
+     "def f(d: dict[str, int] | None) -> int:\n    if d is None:\n        return 0\n    return d['a']"),
+    ("S420", "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r",
+     "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r\n        case Square(side=n):\n            return n"),
+    ("S420", "def f(s: Shape) -> int:\n    match s:\n        case Circle(r) if r > 0:\n            return r\n"
+             "        case Square():\n            return 0",
+     "def f(s: Shape) -> int:\n    match s:\n        case Circle(r) if r > 0:\n            return r\n"
+     "        case Square() | Circle():\n            return 0"),
+    ("S420", "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r\n        case _:\n            assert_never(s)",
+     "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r\n        case Square():\n"
+     "            return 0\n        case _:\n            assert_never(s)"),
+    ("S421", "def f(x: int) -> int:\n    if x > 0:\n        return 1", "def f(x: int) -> int:\n    if x > 0:\n        return 1\n    raise Refused"),
+    ("S421", "def f(x: int) -> int:\n    while x > 0:\n        return 1", "def f(x: int) -> int:\n    while True:\n        return 1"),
+    ("S422", "def f() -> int:\n    raise Circle(1)", "def f() -> int:\n    raise Limited(1)"),
+    ("S422", "def f() -> int:\n    if SPEC:\n        raises(OverflowError)\n    return 1",
+     "def f() -> int:\n    if SPEC:\n        raises(KeyError)\n    return 1"),
+    ("S423", "def f(x: int) -> int:\n    y = 0\n    try:\n        y = 1\n    finally:\n        y = checked(x)\n    return y",
+     "def f(x: int) -> int:\n    y = 0\n    try:\n        y = 1\n    finally:\n        y = abs(x)\n    return y"),
+    ("S424", "def f(x: int) -> int:\n    if SPEC:\n        requires(old(x) > 0)\n    return x",
+     "def f(x: int) -> int:\n    if SPEC:\n        ensures(old(x) > 0)\n    return x"),
+    ("S424", "def f(xs: Own[list[int]]) -> int:\n    if SPEC:\n        ensures(lambda r: r == len(xs))\n    return len(xs)",
+     "def f(xs: Own[list[int]]) -> int:\n    if SPEC:\n        ensures(lambda r: r == len(old(xs)))\n    return len(xs)"),
+    ("S424", "def f(xs: list[int], ys: list[int]) -> int:\n    n = 0\n    for x in xs:\n        if SPEC:\n"
+             "            invariant(n == len(done(ys)))\n        n += 1\n    return n",
+     "def f(xs: list[int], ys: list[int]) -> int:\n    n = 0\n    for x in xs:\n        if SPEC:\n"
+     "            invariant(n == len(done(xs)))\n        n += 1\n    return n"),
+    ("S424", "@lemma\ndef l(x: int) -> None:\n    if SPEC:\n        ensures(x == x)\ndef f(x: int) -> int:\n    l(x)\n    return x",
+     "@lemma\ndef l(x: int) -> None:\n    if SPEC:\n        ensures(x == x)\ndef f(x: int) -> int:\n    y = x\n    if SPEC:\n"
+     "        l(x)\n    return y"),
+    ("S425", "def f(xs: list[list[int]]) -> list[list[int]]:\n    return xs.copy()",
+     "def f(xs: list[list[int]]) -> list[list[int]]:\n    return clone(xs)"),
+    ("S425", "def f(xs: tuple[list[int], ...]) -> tuple[list[int], ...]:\n    return xs[1:]",
+     "def f(xs: tuple[int, ...]) -> tuple[int, ...]:\n    return xs[1:]"),
+    ("S403", "@dataclass(eq=False)\nclass Bad(Exception):\n    args: str", "@dataclass(eq=False)\nclass Bad(Exception):\n    text: str"),
+    ("S410", "def f(x: list[int] | tuple[int, int]) -> int:\n    match x:\n        case (a, b):\n            return a + b\n"
+             "        case _:\n            return 0",
+     "def f(x: str | tuple[int, int]) -> int:\n    match x:\n        case (a, b):\n            return a + b\n"
+     "        case _:\n            return 0"),
+    ("S411", "def f(d: dict[str, int], e: str | list[int]) -> bool:\n    return e in d",
+     "def f(d: dict[str, int], e: str | tuple[int, ...]) -> bool:\n    return e in d"),
+    ("S411", "def f(d: Mapping[str, int], e: str | list[int]) -> bool:\n    return e in d.keys()",
+     "def f(d: Mapping[str, int], e: str | None) -> bool:\n    return e in d.keys()"),
+    ("S417", "def app(g: Callable[[int], int]) -> int:\n    return g(0)\ndef inv(x: Annotated[int, Ge(1)]) -> int:\n    return 10 // x\n"
+             "def f() -> int:\n    return app(inv)",
+     "def app(g: Callable[[int], int]) -> int:\n    return g(0)\ndef inv(x: Annotated[int, Ge(1)]) -> int:\n    return 10 // x\n"
+     "def f() -> int:\n    return app(lambda x: inv(abs(x) + 1))"),
+    ("S417", "type Pos = Annotated[int, Ge(1)]\ndef inv(x: Pos) -> int:\n    return 10 // x\n"
+             "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=inv)",
+     "type Num = int\ndef inv(x: Num) -> int:\n    return 10 - x\ndef f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=inv)"),
+    ("S417", "def half(x: int) -> int:\n    if SPEC:\n        requires(x % 2 == 0)\n    return x // 2\n"
+             "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=half)",
+     "def half(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r <= abs(x))\n    return x // 2\n"
+     "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=half)"),
+    ("S417", "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=int)",
+     "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=lambda s: int(s))"),
+    ("S417", "def f(xs: list[str], order: list[str]) -> list[str]:\n    return sorted(xs, key=order.index)",
+     "def f(xs: list[str], order: list[str]) -> list[str]:\n    return sorted(xs, key=order.count)"),
+    ("S419", "def f(xs: Mut[list[int]]) -> None:\n    xs *= 2", "def f(xs: Mut[list[int]]) -> None:\n    xs += xs.copy()"),
+    ("S425", "def f(d: dict[str, list[int]]) -> int:\n    row = d.get('a')\n    return 0 if row is None else len(row)",
+     "def f(d: dict[str, list[int]]) -> int:\n    return len(d['a']) if 'a' in d else 0"),
+]
+
+
+@pytest.mark.parametrize(("code", "bad", "good"), PAIRS, ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(PAIRS)])
+def test_rule(code: str, bad: str, good: str) -> None:
+    assert set(codes(bad)) == {code}
+    assert codes(good) == []
+
+
+def test_every_rule_is_tested() -> None:
+    tested = {code for code, _, _ in PAIRS}
+    assert sorted(c for c, r in RULES.items() if r.stage == "types" and c not in tested) == []
+
+
+ACCEPT: list[tuple[str, str]] = [
+    ("narrowing by early return",
+     "def f(s: Square) -> int:\n    if s.label is None:\n        return 0\n    return len(s.label)"),
+    ("narrowing through and, or and not",
+     "def f(x: int | None, y: str | None) -> bool:\n    if x is None or not (y is not None and len(y) > x):\n        return False\n"
+     "    return x > len(y)"),
+    ("narrowing in a comprehension condition",
+     "def f(xs: list[int | None]) -> list[int]:\n    return [x for x in xs if x is not None]"),
+    ("narrowing by isinstance",
+     "def f(s: Shape) -> int:\n    return s.radius if isinstance(s, Circle) else s.area()"),
+    ("requires narrows the body",
+     "def f(x: int | None) -> int:\n    if SPEC:\n        requires(x is not None and x > 0)\n    return x + 1"),
+    ("an optional found in a loop",
+     "def f(xs: list[int]) -> int:\n    best: int | None = None\n    for x in xs:\n        if best is None or x > best:\n"
+     "            best = x\n    return best if best is not None else 0"),
+    ("sibling loops bind one name at two types",
+     "def f(xs: list[int], ys: list[str]) -> int:\n    n = 0\n    for x in xs:\n        n += x\n    for x in ys:\n"
+     "        n += len(x)\n    return n"),
+    ("tuples that own lists",
+     "def f(xs: list[int]) -> tuple[list[int], list[int]]:\n    small: list[int] = []\n    large: list[int] = []\n"
+     "    for x in xs:\n        if x < 10:\n            small.append(x)\n        else:\n            large.append(x)\n"
+     "    return small, large"),
+    ("views in loops and pairs",
+     "def f(d: dict[str, list[int]]) -> int:\n    n = 0\n    for i, (k, v) in enumerate(d.items(), 1):\n"
+     "        n += i * len(k) + sum(v)\n    return n"),
+    ("dictionary defaults",
+     "def f(d: Mut[dict[str, int]], k: str) -> int | None:\n    d[k] = d.get(k, 0) + 1\n    return d.pop(k, None)"),
+    ("read-only parameter types",
+     "def total(xs: Sequence[int], m: Mapping[str, int]) -> int:\n    return sum(xs) + sum(m.values())\n"
+     "def f() -> int:\n    return total([1], {'a': 1}) + total((1, 2), {})"),
+    ("functions as arguments",
+     "def f(xs: list[str], order: dict[str, int]) -> list[str]:\n    ys = sorted(xs, key=len)\n"
+     "    ys.sort(key=lambda s: (len(s), s), reverse=True)\n    return ys"),
+    ("swap and unpack",
+     "def f(xs: Mut[list[int]], i: int, j: int) -> int:\n    xs[i], xs[j] = xs[j], xs[i]\n    a, b = divmod(i, 2)\n"
+     "    a, b = b, a\n    return a + b"),
+    ("nested patterns",
+     "def f(p: tuple[Shape, bool]) -> int:\n    match p:\n        case (Circle(r), True):\n            return r\n"
+     "        case (Circle(), False):\n            return 0\n        case (Square(n, None), _):\n            return n\n"
+     "        case (Square(n, str(s)), _):\n            return n + len(s)"),
+    ("a loop that only leaves by break",
+     "def f(n: int) -> int:\n    while True:\n        if SPEC:\n            decreases(n)\n        if n <= 0:\n"
+     "            found = n\n            break\n        n -= 1\n    return found"),
+    ("handlers see the state before the body",
+     "def f(d: dict[str, int], k: str) -> int:\n    n = 0\n    try:\n        n = d[k]\n        n = checked(n)\n"
+     "    except KeyError:\n        n += 1\n    except Refused:\n        return n\n    finally:\n        trace(n)\n    return n"),
+    ("displays take their type from the context",
+     "def f(n: int) -> list[tuple[int, str | None]]:\n    grid: list[list[int | None]] = [[None] * n for _ in range(n)]\n"
+     "    return [(len(grid), None), (1, 'a')] + [(0, None)]"),
+    ("copying a record",
+     "def f(s: Square) -> Square:\n    return replace(s, side=s.side + 1)"),
+    ("refined parameters",
+     "def f(n: Annotated[int, Ge(0)], xs: Annotated[list[int], MinLen(1)]) -> int:\n    return n + xs[0]"),
+    ("unions with a list",
+     "def f(x: str | list[int] | None, d: dict[str, int], xs: list[str]) -> int:\n    if x is None:\n        return len(xs)\n"
+     "    if isinstance(x, list):\n        return sum(x)\n    return d.get(x, 0) + int(x in d) + int(x in xs)"),
+    ("specification vocabulary",
+     "def f(xs: Mut[list[int]], n: int) -> None:\n    if SPEC:\n        requires(n >= 0)\n"
+     "        raises(ValueError, n > 100, then=xs == old(xs))\n"
+     "        ensures(implies(n > 0, len(xs) == len(old(xs)) + n))\n    if n > 100:\n        raise ValueError('n')\n"
+     "    for i in range(n):\n        if SPEC:\n            invariant(len(xs) == len(old(xs)) + len(done(range(n))))\n"
+     "        xs.append(i)"),
+]
+
+
+@pytest.mark.parametrize(("label", "body"), ACCEPT, ids=[label for label, _ in ACCEPT])
+def test_accept(label: str, body: str) -> None:
+    assert [d.render() for d in check(module(body))] == []
+
+
+FIXES: list[tuple[str, str, str]] = [
+    ("empty list", "def f(xs: list[int]) -> int:\n    return 1 if xs else 0", "return 1 if len(xs) > 0 else 0"),
+    ("not", "def f(s: str) -> bool:\n    if not s:\n        return True\n    return False", "if not len(s) > 0:"),
+    ("number", "def f(n: int) -> int:\n    while n % 2:\n        n = n // 2\n    return n", "while (n % 2) != 0:"),
+    ("optional record", "def f(c: Circle | None) -> int:\n    return c.radius if c else 0", "return c.radius if c is not None else 0"),
+    ("bool as a number", "def f(a: int, b: int) -> int:\n    return (a > b) - (a < b)", "return (int(a > b)) - (int(a < b))"),
+    ("count", "def f(xs: list[int]) -> int:\n    return sum(x > 0 for x in xs)", "return sum(int(x > 0) for x in xs)"),
+    ("returned list", "def f() -> list[int]:\n    out = []\n    out.append(1)\n    return out", "out: list[int] = []"),
+]
+
+
+@pytest.mark.parametrize(("body", "line"), [(b, line) for _, b, line in FIXES], ids=[label for label, _, _ in FIXES])
+def test_fix(body: str, line: str) -> None:
+    fixed, applied = fix_text(module(body))
+    assert applied
+    assert line in fixed
+    assert check(SourceFile("t.py", fixed)) == []
+
+
+def test_every_autofix_rule_has_a_test() -> None:
+    fixed = {d.code for _, body, _ in FIXES for d in check(module(body)) if d.fix is not None}
+    assert sorted(c for c, r in RULES.items() if r.autofix and r.stage == "types" and c not in fixed) == []
+
+
+def test_no_fix_when_truthiness_also_tests_for_empty() -> None:
+    """`if x:` on `int | None` is false for 0, so `is not None` would change the meaning."""
+    (diagnostic,) = check(module("def f(x: int | None) -> int:\n    if x:\n        return 1\n    return 0"))
+    assert (diagnostic.code, diagnostic.fix) == ("C413", None)
+
+
+# --- the specification and the code name the same things ----------------------------------------------
+
+def test_rule_codes_match_the_specification() -> None:
+    documented = set(re.findall(r"^\| ([SCU]\d{3}) \|", SPEC, re.M))
+    implemented = {c for c, r in RULES.items() if r.stage == "types"}
+    assert implemented - documented == set()
+    assert {c for c in documented - implemented if not c.startswith("S5") and c not in RULES} == set()
+
+
+def test_operations_match_the_specification() -> None:
+    section = SPEC[SPEC.index("### 7.2"):SPEC.index("## 8.")]
+    documented = {name for row in re.findall(r"^\| (`[^|]*) \|", section, re.M) for name in re.findall(r"`([\w.]+)`", row)}
+    receivers: dict[str, Ty] = {
+        "list": ListOf(INT), "dict": DictOf(STR, INT), "str": STR,
+    }
+    implemented = set(table.FUNCTIONS) | {
+        f"{name}.{method}" for name, ty in receivers.items() for method in table.methods(ty)}
+    assert documented == implemented
+    assert set(table.methods(TupleOf(BOOL))) == set(table.methods(SeqView(BOOL))) == {"count", "index"}
+    assert set(table.methods(MapView(STR, INT))) == {"get", "keys", "values", "items"}

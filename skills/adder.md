@@ -4,9 +4,9 @@ Adder is Python with fewer constructs and a precise meaning. A module whose firs
 `# adder: 2027` is checked by `adder`; everything else is ordinary Python. Adder code runs
 unchanged on CPython 3.15.
 
-This version of the skill file goes with the **syntax-level** checker only. Types, ownership,
-contracts and proofs are not checked yet, so `adder check` passing means "the constructs are in the
-subset", not "the program is verified".
+The checker covers syntax and types. Ownership, contracts and proofs are not checked yet, so
+`adder check` passing means "well-typed and in the subset", not "the program is verified". `U001`
+marks a construct of the edition that the type checker does not support yet; nothing is wrong with it.
 
 ## The loop
 
@@ -54,6 +54,18 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   variable the executable code uses.
 - `SPEC` is only ever written as `if SPEC:`, with no `else`.
 
+## Types in short
+
+- Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, frozen
+  dataclasses, and unions whose members differ at run time. Annotate every parameter, result and field.
+- Parameters only: `Mut[list[T]]` (changed for the caller), `Own[list[T]]` (handed over), `Sequence[T]` and
+  `Mapping[K, V]` (read-only), `Callable[[A], R]`.
+- Conditions are `bool`: write `len(xs) > 0`, `n != 0`, `x is not None`.
+- `bool` is not a number: write `int(flag)`.
+- A call that changes an argument is a statement of its own, a whole `return` value, or the whole right
+  side of an assignment: `x = xs.pop()`, never `xs.pop() + 1`.
+- A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
+
 ## Habits to drop
 
 Generated from the checker's rule table (`adder rules --markdown`); do not edit by hand.
@@ -65,7 +77,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | X002 | X | unknown edition | use `# adder: 2027` as the first line |  | 4.1 |
 | S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and immutable constants at top level |  | 4.1 |
 | S102 | S | import of a module outside the whitelist | import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; reach the outside world through a capability parameter |  | 4.1 |
-| S103 | S | `import *`, or an import that is not at module top level | import names explicitly, at the top of the module |  | 4.1 |
+| S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  | 4.1 |
 | S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  | 4.1, 4.2 |
 | S105 | S | dynamic feature | eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; use isinstance, match or explicit fields |  | 4.1, 4.3 O9 |
 | S106 | S | double-underscore name | rename it; names starting with `__` cannot appear |  | 4.1 |
@@ -75,7 +87,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S110 | S | `global`, `nonlocal` or `del` | pass state as a Mut parameter; let a name go out of scope instead of deleting it |  | 4.4 |
 | S111 | S | `is` compares identity | use `==`; `is` is only for `None` | yes | 4.3 O9 |
 | S112 | S | lambda outside an argument position | write the lambda directly as a call argument, or use a named top-level function |  | 4.3 O10a |
-| S113 | S | mutable default argument | use an immutable default such as `()`, or create the value inside the function | yes | 4.3 O10 |
+| S113 | S | default argument is not an immutable constant | use a constant such as `()` or `None`, and create the value inside the function | yes | 4.3 O10 |
 | S114 | S | `[x] * n` with a mutable element shares one object n times | `[x for _ in range(n)]` | yes | 4.3 O8 |
 | S115 | S | iterator or view object stored | use enumerate, zip, reversed, .items(), .keys() and .values() directly in a for, a comprehension or a consuming call |  | 4.3 O12 |
 | S116 | S | generator expression outside an allowed consumer | pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; or use a list comprehension |  | 4.4 |
@@ -106,6 +118,32 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | C205 | C | slice assignment | build a new list, or use explicit index writes |  | 4.4 |
 | C206 | C | comparison chain in mixed directions | chain only < and <=, or only > and >=; split the rest with `and` |  | 4.4 |
 | C207 | C | assignment expression `:=` | assign in a separate statement |  | 4.4 |
+| U001 | U | in the edition, but this checker does not support it yet | nothing is wrong with the program; this part of it is not checked |  | 15.1 |
+| S401 | S | undefined name | define or import the name; `_` can only be assigned |  | 4.2 |
+| S402 | S | name may be used before it has a value | assign it on every path that reaches this point |  | 4.2 |
+| S403 | S | a name has one type and one definition | use a different name |  | 4.2 |
+| S404 | S | missing or malformed annotation | annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], dict[K, V], a frozen dataclass, or a union of these |  | 4.2 |
+| S405 | S | union members cannot be told apart at run time | wrap the alternatives in frozen dataclasses |  | 4.2 |
+| S406 | S | parameter-only type used elsewhere | Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a Sequence with tuple(xs) to keep it |  | 4.2, 4.3 O3 |
+| S407 | S | dictionary key or record field with a mutable type | use a tuple instead of a list; use a dict's items as a tuple of pairs |  | 4.2 |
+| C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` | yes | 4.2 |
+| C409 | C | value computed and not used | remove it, or assign it to `_` |  | 4.4 |
+| S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes | 4.2 |
+| S411 | S | `==` or `in` between values that are not comparable | compare values of one type; compare Sequences with `tuple(a) == tuple(b)` |  | 4.2 |
+| S412 | S | ordering is not defined on this type | compare or sort by a key of type int, str or a fixed tuple of them |  | 4.2 |
+| C413 | C | condition is not `bool` | write `len(xs) > 0`, `n != 0` or `x is not None` | yes | 4.2 |
+| S414 | S | operation not in the subset | use an operation listed in the skill file |  | 4.4 |
+| S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  | 4.4 |
+| S416 | S | procedure called inside an expression | give the call a statement of its own: `y = xs.pop()` |  | 4.4 |
+| S417 | S | function used as a value | pass it directly as an argument; if it can fail, call it in a lambda |  | 4.3 O10a |
+| S418 | S | recursion through a function value | call the function directly and give it a `decreases` measure |  | 4.6 |
+| S419 | S | operator not defined on these types | convert first; `int(flag)` turns a bool into 0 or 1 | yes | 4.2, 4.4 |
+| S420 | S | `match` does not cover every case | add the missing case |  | 4.4 |
+| S421 | S | a path ends without returning a value | end every path with `return` or `raise` |  | 4.4 |
+| S422 | S | not an exception that can be raised, caught or declared | define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError |  | 4.5 |
+| S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  | 4.5 |
+| S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over |  | 5.3, 5.5 |
+| S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  | 4.3 O8 |
 | D301 | D | generators and `yield` | build and return a list or tuple |  | 4.4 |
 | D302 | D | nested function or class definition | define it at module top level |  | 4.3 O10a |
 | D303 | D | map, filter, iter, next | use a comprehension or a for loop |  | 4.4 |
