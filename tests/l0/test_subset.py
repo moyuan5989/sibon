@@ -56,7 +56,10 @@ REJECT: list[tuple[str, str, str]] = [
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except Exception:\n        return 0\n", "broad"),
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except:\n        return 0\n", "bare"),
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except RecursionError:\n        return 0\n", "abort"),
+    ("S117", "def f(s: str, n: int) -> int:\n    try:\n        return len(s * n)\n    except OverflowError:\n"
+             "        return -1\n", "overflow"),
     ("S118", "def f() -> int:\n    raise StopIteration\n", "StopIteration"),
+    ("S118", "def f() -> int:\n    raise OverflowError\n", "OverflowError"),
     ("S118", "def f() -> int:\n    raise RuntimeError('x')\n", "RuntimeError"),
     ("S119", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except* ValueError:\n        return 0\n", "except*"),
     ("S120", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    finally:\n        return 2\n", "return in finally"),
@@ -89,6 +92,10 @@ REJECT: list[tuple[str, str, str]] = [
     ("S129", "from dataclasses import dataclass\n@dataclass(slots=True)\nclass P:\n    count = 0\n", "class attribute"),
     ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass E(Exception):\n    code: int\n",
              "frozen exception"),
+    ("S129", "from dataclasses import dataclass, field\n@dataclass(frozen=True, slots=True, eq=False)\nclass A:\n    x: int\n", "record eq option"),
+    ("S129", "from dataclasses import dataclass, field\n@dataclass(frozen=True, slots=True)\nclass A:\n    x: int = field(compare=False)\n", "field compare"),
+    ("S129", "from dataclasses import dataclass, field\n@dataclass\nclass E(Exception):\n    x: int\n", "exception with generated eq"),
+    ("S104", "from typing import ClassVar\n", "ClassVar"),
     ("S130", "async def a() -> int:\n    return 1\nasync def f() -> int:\n    x = await a() + await a()\n"
              "    return x\n", "await in expression"),
     ("S130", "async def a() -> int:\n    return 1\nasync def f() -> list[int]:\n    return [await a() for _ in range(2)]\n",
@@ -186,6 +193,9 @@ ACCEPT: list[tuple[str, str]] = [
      "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=lambda s: len(s))\n"),
     ("str.join of a generator",
      "def f(xs: list[str]) -> str:\n    return ','.join(x for x in xs)\n"),
+    ("exception with a field and a field factory",
+     "from dataclasses import dataclass, field\n@dataclass(eq=False)\nclass E(Exception):\n    x: int\n"
+     "@dataclass(slots=True)\nclass A:\n    xs: list[int] = field(default_factory=list)\n"),
     ("module constants",
      "LIMIT = 10\nNAMES = frozenset({'a', 'b'})\nPAIR: tuple[int, int] = (1, -2)\n"),
 ]

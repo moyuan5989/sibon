@@ -62,11 +62,11 @@ _ALL: tuple[Rule, ...] = (
          "pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; "
          "or use a list comprehension"),
     Rule("S117", "S", "4.5", "handler catches a broad or abort-class exception",
-         "name the specific exception classes; MemoryError, RecursionError, KeyboardInterrupt, SystemExit and "
-         "cancellation cannot be caught"),
+         "name the specific exception classes; MemoryError, OverflowError, RecursionError, KeyboardInterrupt, "
+         "SystemExit and cancellation cannot be caught"),
     Rule("S118", "S", "4.5", "builtin exception that user code may not raise",
-         "define your own exception class, or return `T | None`; only ValueError, KeyError, IndexError, "
-         "ZeroDivisionError and OverflowError may be raised"),
+         "define your own exception class, or return `T | None`; only ValueError, KeyError, IndexError "
+         "and ZeroDivisionError may be raised"),
     Rule("S119", "S", "4.5", "`except*`", "catch the specific exception with `except`"),
     Rule("S120", "S", "4.5", "`finally` changes control flow",
          "move the return, break, continue, raise or await after the try statement"),
@@ -87,8 +87,8 @@ _ALL: tuple[Rule, ...] = (
     Rule("S128", "S", "4.2", "type not in the 2027 edition",
          "use int, bool, str, bytes, tuple, frozenset, frozendict, frozen dataclasses, Enum, list, dict, set"),
     Rule("S129", "S", "4.8, 4.3 O10", "class form not in the subset",
-         "use @dataclass(slots=True) or @dataclass(frozen=True, slots=True), Enum, Exception, Protocol or "
-         "(Capability, Protocol); no class attributes", autofix=True),
+         "use @dataclass(slots=True) or @dataclass(frozen=True, slots=True) with no other option, Enum, Exception, "
+         "Protocol or (Capability, Protocol); no class attributes", autofix=True),
     Rule("S130", "S", "4.9", "`await` in expression position",
          "`await` may only be a statement, the whole return value, or the whole right side of a plain "
          "assignment; split the statement", autofix=True),

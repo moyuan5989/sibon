@@ -26,10 +26,10 @@ ADDER_EXPORTS: dict[str, frozenset[str] | None] = {
 BANNED_IMPORTS: dict[str, frozenset[str]] = {
     "typing": frozenset({
         "Any", "cast", "TypeIs", "TypeGuard", "TYPE_CHECKING", "NamedTuple", "TypedDict", "no_type_check",
-        "overload", "get_type_hints", "runtime_checkable",
+        "overload", "get_type_hints", "runtime_checkable", "ClassVar",
     }),
     "enum": frozenset({"IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum"}),
-    "dataclasses": frozenset({"fields", "asdict", "astuple", "make_dataclass", "is_dataclass"}),
+    "dataclasses": frozenset({"fields", "asdict", "astuple", "make_dataclass", "is_dataclass", "InitVar", "KW_ONLY"}),
 }
 
 # Contract and proof vocabulary (5.1, 5.2).
@@ -61,8 +61,14 @@ FLOAT_NAMES = frozenset({"float", "complex"})
 EXCLUDED_TYPES = frozenset({"bytearray", "memoryview", "object", "NamedTuple", "TypedDict", "Decimal",
                             "IntEnum", "StrEnum", "Flag", "IntFlag", "Any"})
 
-# 4.5: the builtin exception classes user code may raise and catch.
-RAISABLE = frozenset({"ValueError", "KeyError", "IndexError", "ZeroDivisionError", "OverflowError"})
+# 4.5: the builtin exception classes user code may raise and catch. OverflowError is not one of them: it
+# reports that a result does not fit the machine, like MemoryError.
+RAISABLE = frozenset({"ValueError", "KeyError", "IndexError", "ZeroDivisionError"})
+
+# 4.8: options that keep the generated __init__, __eq__ and __hash__ structural.
+RECORD_OPTIONS = frozenset({"frozen", "slots"})
+EXCEPTION_OPTIONS = frozenset({"eq"})
+FIELD_OPTIONS = frozenset({"default", "default_factory"})
 
 INTERACTIVE = frozenset({"copyright", "credits", "license", "help", "exit", "quit"})
 BUILTIN_NAMES = frozenset(n for n in dir(builtins) if not n.startswith("_") and n not in INTERACTIVE)

@@ -39,7 +39,7 @@ STAGES = {"L0", "types", "borrow", "verify", "spec", "async"}
 KNOWN = (
     {f"H{i}" for i in range(1, 10)}
     | {f"A{i}" for i in range(1, 12)}
-    | {"SC1", "SC2", "SC3"}
+    | {f"SC{i}" for i in range(1, 6)}
     | {f"AH{i}" for i in range(1, 6)}
     | {"AA1", "AA2", "AA3", "AA4", "AA4b"}
 )

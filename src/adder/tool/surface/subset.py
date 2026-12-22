@@ -15,8 +15,8 @@ from adder.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from adder.tool.surface import fixes
 from adder.tool.surface.names import (
     ADDER_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CONTRACT_CLAUSES,
-    DYNAMIC, EXCLUDED_TYPES, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS, IMPORT_WHITELIST, LAZY_ITERATION,
-    LOOP_CLAUSES, PROOF_STATEMENTS, RAISABLE, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
+    DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
+    IMPORT_WHITELIST, LAZY_ITERATION, LOOP_CLAUSES, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
 )
 
@@ -612,12 +612,19 @@ class SubsetChecker:
                                           f"@dataclass(frozen=True, slots=True)")
             elif not flag("slots"):
                 self.report("S129", dataclass_dec, f"`{node.name}` needs `slots=True`", self._slots_fix(dataclass_dec))
+            self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
             self._check_class_body(node, enum=False)
         elif bases == ["Exception"]:
             if dataclass_dec is not None and flag("frozen"):
                 self.report("S129", dataclass_dec, "an exception cannot be frozen: raising it writes __traceback__")
             if dataclass_dec is None and any(isinstance(s, (ast.AnnAssign, ast.Assign)) for s in node.body):
                 self.report("S129", node, "exception fields need @dataclass(eq=False)")
+            if dataclass_dec is not None:
+                eq = options.get("eq")
+                if not (isinstance(eq, ast.Constant) and eq.value is False):
+                    self.report("S129", dataclass_dec, "an exception with fields is written @dataclass(eq=False); "
+                                                       "a generated __eq__ makes it unhashable")
+                self._check_dataclass_options(dataclass_dec, EXCEPTION_OPTIONS | {"frozen"})
             self._check_class_body(node, enum=False)
         elif bases == ["Enum"]:
             self._check_class_body(node, enum=True)
@@ -630,6 +637,16 @@ class SubsetChecker:
                 if name in EXCLUDED_TYPES:
                     continue              # reported by visit_Name as S128
                 self.report("D304", base, f"inheritance from `{name}`; exceptions derive directly from Exception")
+
+    def _check_dataclass_options(self, dec: ast.expr | None, allowed: frozenset[str]) -> None:
+        if not isinstance(dec, ast.Call):
+            return
+        for kw in dec.keywords:
+            if kw.arg is not None and kw.arg not in allowed:
+                self.report("S129", kw.value, f"dataclass option `{kw.arg}` is not in the subset: construction and "
+                                              f"equality must involve every field")
+        for arg in dec.args:
+            self.report("S129", arg, "dataclass options are given by keyword")
 
     def _slots_fix(self, dec: ast.expr) -> Fix | None:
         start, end = self.src.node_range(dec)
@@ -651,6 +668,11 @@ class SubsetChecker:
                 value = stmt.value
                 if isinstance(value, (ast.List, ast.Dict, ast.Set)):
                     self.report("S113", value, "a mutable field default is shared by all instances")
+                elif isinstance(value, ast.Call) and _decorator_name(value) == "field":
+                    for kw in value.keywords:
+                        if kw.arg is not None and kw.arg not in FIELD_OPTIONS:
+                            self.report("S129", kw.value, f"field option `{kw.arg}` is not in the subset: "
+                                                          f"construction and equality must involve every field")
                 continue
             if isinstance(stmt, ast.Assign) and enum and self._is_constant_expr(stmt.value):
                 continue

@@ -79,8 +79,8 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S114 | S | `[x] * n` with a mutable element shares one object n times | `[x for _ in range(n)]` | yes | 4.3 O8 |
 | S115 | S | iterator or view object stored | use enumerate, zip, reversed, .items(), .keys() and .values() directly in a for, a comprehension or a consuming call |  | 4.3 O12 |
 | S116 | S | generator expression outside an allowed consumer | pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; or use a list comprehension |  | 4.4 |
-| S117 | S | handler catches a broad or abort-class exception | name the specific exception classes; MemoryError, RecursionError, KeyboardInterrupt, SystemExit and cancellation cannot be caught |  | 4.5 |
-| S118 | S | builtin exception that user code may not raise | define your own exception class, or return `T \| None`; only ValueError, KeyError, IndexError, ZeroDivisionError and OverflowError may be raised |  | 4.5 |
+| S117 | S | handler catches a broad or abort-class exception | name the specific exception classes; MemoryError, OverflowError, RecursionError, KeyboardInterrupt, SystemExit and cancellation cannot be caught |  | 4.5 |
+| S118 | S | builtin exception that user code may not raise | define your own exception class, or return `T \| None`; only ValueError, KeyError, IndexError and ZeroDivisionError may be raised |  | 4.5 |
 | S119 | S | `except*` | catch the specific exception with `except` |  | 4.5 |
 | S120 | S | `finally` changes control flow | move the return, break, continue, raise or await after the try statement |  | 4.5 |
 | S121 | S | bare `raise` outside an except block | raise a specific exception |  | 4.5 |
@@ -91,7 +91,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S126 | S | name bound by for, except, with or case is used outside its block | use a fresh name for each such binding and do not use it after the block |  | 4.2 |
 | S127 | S | `case NAME:` captures instead of comparing | write the qualified constant, such as `case Color.RED:` | yes | 4.4 |
 | S128 | S | type not in the 2027 edition | use int, bool, str, bytes, tuple, frozenset, frozendict, frozen dataclasses, Enum, list, dict, set |  | 4.2 |
-| S129 | S | class form not in the subset | use @dataclass(slots=True) or @dataclass(frozen=True, slots=True), Enum, Exception, Protocol or (Capability, Protocol); no class attributes | yes | 4.8, 4.3 O10 |
+| S129 | S | class form not in the subset | use @dataclass(slots=True) or @dataclass(frozen=True, slots=True) with no other option, Enum, Exception, Protocol or (Capability, Protocol); no class attributes | yes | 4.8, 4.3 O10 |
 | S130 | S | `await` in expression position | `await` may only be a statement, the whole return value, or the whole right side of a plain assignment; split the statement | yes | 4.9 |
 | S131 | S | coroutine object stored or dropped | await the call directly, or write it directly in gather(...) or gather_all(...) |  | 4.9 |
 | S132 | S | asyncio API | use adder.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep | yes | 4.9 |
