@@ -227,6 +227,16 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S419", "def f(xs: Mut[list[int]]) -> None:\n    xs *= 2", "def f(xs: Mut[list[int]]) -> None:\n    xs += xs.copy()"),
     ("S425", "def f(d: dict[str, list[int]]) -> int:\n    row = d.get('a')\n    return 0 if row is None else len(row)",
      "def f(d: dict[str, list[int]]) -> int:\n    return len(d['a']) if 'a' in d else 0"),
+    ("S426", "def f(x: int) -> int:\n    return x\n    x.append(1)", "def f(x: int) -> int:\n    x += 1\n    return x"),
+    ("S426", "def f() -> int:\n    while True:\n        pass\n    return 1",
+     "def f() -> int:\n    while True:\n        break\n    return 1"),
+    ("S426", "def f(x: int | str) -> int:\n    if isinstance(x, int):\n        return x\n    elif isinstance(x, str):\n"
+             "        return len(x)\n    else:\n        raise ValueError('x')",
+     "def f(x: int | str) -> int:\n    if isinstance(x, int):\n        return x\n    elif isinstance(x, str):\n"
+     "        return len(x)\n    else:\n        assert_never(x)"),
+    ("S426", "def f(x: int) -> int:\n    try:\n        return x // 2\n    except ValueError:\n        x = 0\n    else:\n"
+             "        x = 1\n    return x",
+     "def f(x: int) -> int:\n    try:\n        x = x // 2\n    except ValueError:\n        x = 0\n    else:\n        x = 1\n    return x"),
 ]
 
 

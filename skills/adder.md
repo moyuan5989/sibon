@@ -147,6 +147,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  | 4.5 |
 | S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over |  | 5.3, 5.5 |
 | S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  | 4.3 O8 |
+| S426 | S | statement that can never run | delete it; in a branch that the types exclude, write `assert_never(x)` |  | 4.4 |
 | S501 | S | value used after it was handed over | `clone(xs)` before the hand-over, or use the value first |  | 4.3 O2 |
 | S502 | S | value changed while something still refers to it | finish the loop or the use of the view first; loop over `tuple(xs)` to change `xs` |  | 4.3 B, O6, O11 |
 | S503 | S | one call changes or takes over an argument and also receives it elsewhere | pass `clone(xs)` for one of them, or split the call |  | 4.3 O5 |

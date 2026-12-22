@@ -165,6 +165,8 @@ _ALL: tuple[Rule, ...] = (
          "parameters, `done(...)` the expression the loop iterates over", stage="types"),
     Rule("S425", "S", "4.3 O8", "copy would share mutable elements", "`clone(xs)`, or build each element again; "
          "for `d.get(k)`, test `k in d` and use `d[k]`", stage="types"),
+    Rule("S426", "S", "4.4", "statement that can never run", "delete it; in a branch that the types exclude, write "
+         "`assert_never(x)`", stage="types"),
     # --- ownership (docs/spec/m1.md, section 4.4) ----------------------------------------------------
     Rule("S501", "S", "4.3 O2", "value used after it was handed over", "`clone(xs)` before the hand-over, or use the "
          "value first", stage="borrow"),

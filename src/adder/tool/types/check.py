@@ -226,14 +226,28 @@ class Checker(Expressions):
 
     def block(self, stmts: Sequence[ast.stmt]) -> bool:
         """Check statements in order. Returns whether the end can be reached."""
-        return all(self.statement(stmt) for stmt in stmts)
+        for i, stmt in enumerate(stmts):
+            if not self.statement(stmt):
+                self._unreachable(stmts[i + 1:])
+                return False
+        return True
+
+    def _unreachable(self, stmts: Sequence[ast.stmt]) -> None:
+        if stmts:
+            self.report("S426", stmts[0], "this statement can never run")
 
     def _branch(self, state: State | None, stmts: Sequence[ast.stmt]) -> State | None:
         """The state at the end of a block entered in `state`. None: not reached."""
         if state is None:
+            if len(stmts) != 1 or not self._is_assert_never(stmts[0]):
+                self._unreachable(stmts)
             return None
         self.state = state
         return self.state if self.block(stmts) else None
+
+    def _is_assert_never(self, stmt: ast.stmt) -> bool:
+        return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) \
+            and self.is_builtin(stmt.value.func.id) and self.module.vocabulary.get(stmt.value.func.id) == "assert_never"
 
     def _continue(self, state: State | None) -> bool:
         if state is None:
