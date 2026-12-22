@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R9
 # cause: representation
 # stage: borrow
-# expect: reject
+# expect: S503
 # fix: spec 4.1, static indices are normalised
 # run: main()
 # cpython: 33

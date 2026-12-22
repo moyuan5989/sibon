@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ast
 
+from adder.tool.bir.borrow import check_borrows
+from adder.tool.bir.lower import lower_module
 from adder.tool.diag import Diagnostic
 from adder.tool.source import SourceFile
 from adder.tool.surface.subset import check_source
@@ -13,4 +15,7 @@ def check(src: SourceFile, syntax_only: bool = False) -> list[Diagnostic]:
     diagnostics = check_source(src)
     if diagnostics or syntax_only:
         return diagnostics
-    return list(check_types(src, ast.parse(src.text, filename=src.path)).diagnostics)
+    typed = check_types(src, ast.parse(src.text, filename=src.path))
+    if typed.diagnostics:
+        return list(typed.diagnostics)
+    return check_borrows(src, lower_module(src, typed).values())[0]

@@ -56,7 +56,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(diag.render())
         files = "file" if checked == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {checked} {files}"
-        missing = "types, ownership and proofs" if args.syntax_only else "ownership and proofs"
+        missing = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
         print(f"{summary} ({missing} not checked)", file=sys.stderr)
     return 1 if all_diags else 0
 

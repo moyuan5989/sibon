@@ -4,7 +4,7 @@
 # source: docs/DESIGN.md 14.2, self-check item 1
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S503
 # fix: DESIGN 4.3 O5, a lambda argument borrows the mutable variables it captures
 # run: caller()
 # cpython: 7

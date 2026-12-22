@@ -28,6 +28,7 @@ class TypedModule:
     """The result of the stage: what later stages need, and the diagnostics."""
     module: Module
     expr_types: Mapping[ast.expr, Ty]
+    capture_types: Mapping[ast.MatchAs, Ty]                         # of the names that patterns bind
     diagnostics: tuple[Diagnostic, ...]
 
 
@@ -49,7 +50,7 @@ def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
     checker = Checker(src, collector, reporter)
     checker.check_module()
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
-    return TypedModule(module, checker.expr_types, tuple(ordered))
+    return TypedModule(module, checker.expr_types, checker.capture_types, tuple(ordered))
 
 
 def bound_names(stmts: Iterable[ast.stmt]) -> frozenset[str]:
@@ -468,6 +469,7 @@ class Checker(Expressions):
             if isinstance(t, ast.Name):
                 if t.id == "_":
                     continue
+                self.expr_types[t] = part
                 want = self.declared.setdefault(t.id, part)
                 self._bind(t.id, want)
             else:
@@ -719,10 +721,11 @@ class Checker(Expressions):
         self._mismatch(node, ty)
         return self._unknown_subject(node, names)
 
-    def _capture(self, node: ast.AST, name: str, ty: Ty, names: dict[str, Ty]) -> None:
+    def _capture(self, node: ast.MatchAs, name: str, ty: Ty, names: dict[str, Ty]) -> None:
         if name in names:
             self.report("S403", node, f"`{name}` is bound twice by one pattern")
         names[name] = ty
+        self.capture_types[node] = ty
 
     def _mismatch(self, node: ast.pattern, ty: Ty) -> None:
         self.report("S410", node, f"the pattern `{ast.unparse(node)}` can never match a value of type `{show(ty)}`")

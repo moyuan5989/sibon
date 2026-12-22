@@ -347,7 +347,7 @@ def test_rule_codes_match_the_specification() -> None:
     documented = set(re.findall(r"^\| ([SCU]\d{3}) \|", SPEC, re.M))
     implemented = {c for c, r in RULES.items() if r.stage == "types"}
     assert implemented - documented == set()
-    assert {c for c in documented - implemented if not c.startswith("S5") and c not in RULES} == set()
+    assert {c for c in documented - implemented if c not in RULES} == set()
 
 
 def test_operations_match_the_specification() -> None:

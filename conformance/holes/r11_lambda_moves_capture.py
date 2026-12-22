@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R11
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S504
 # fix: spec 4.3, captured names are borrowed in a lambda
 # run: main()
 # cpython: 20

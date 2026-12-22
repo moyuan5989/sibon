@@ -4,8 +4,8 @@ Adder is Python with fewer constructs and a precise meaning. A module whose firs
 `# adder: 2027` is checked by `adder`; everything else is ordinary Python. Adder code runs
 unchanged on CPython 3.15.
 
-The checker covers syntax and types. Ownership, contracts and proofs are not checked yet, so
-`adder check` passing means "well-typed and in the subset", not "the program is verified". `U001`
+The checker covers syntax, types and ownership. Contracts and proofs are not checked yet, so
+`adder check` passing means "well-formed", not "the program is verified". `U001`
 marks a construct of the edition that the type checker does not support yet; nothing is wrong with it.
 
 ## The loop
@@ -64,6 +64,9 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - `bool` is not a number: write `int(flag)`.
 - A call that changes an argument is a statement of its own, a whole `return` value, or the whole right
   side of an assignment: `x = xs.pop()`, never `xs.pop() + 1`.
+- `ys = xs` hands the list over: `xs` cannot be used afterwards. A second copy is `clone(xs)`.
+- `row = grid[i]` and loop variables are read-only views. Change an element through its full path:
+  `grid[i].append(x)`. Do not change a container while you loop over it or hold a view of it.
 - A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
 
 ## Habits to drop
@@ -144,6 +147,14 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  | 4.5 |
 | S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over |  | 5.3, 5.5 |
 | S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  | 4.3 O8 |
+| S501 | S | value used after it was handed over | `clone(xs)` before the hand-over, or use the value first |  | 4.3 O2 |
+| S502 | S | value changed while something still refers to it | finish the loop or the use of the view first; loop over `tuple(xs)` to change `xs` |  | 4.3 B, O6, O11 |
+| S503 | S | one call changes or takes over an argument and also receives it elsewhere | pass `clone(xs)` for one of them, or split the call |  | 4.3 O5 |
+| S504 | S | borrowed value returned, stored or handed over | return `clone(xs)`, or take an `Own[...]` parameter |  | 4.3 O4 |
+| S505 | S | change through a read-only name | take a `Mut[...]` parameter; for an element, write the full path, such as `grid[i].append(x)` |  | 4.3 O3, O7 |
+| S506 | S | element taken out of its container by plain assignment | `xs.pop(i)`, `xs[i], xs[j] = xs[j], xs[i]` with plain indices, or `clone(xs[i])` |  | 4.3 O2 |
+| S507 | S | name owns its value on one path and borrows it on another | use two names |  | 4.3 |
+| S508 | S | name bound to a temporary pair that refers to a mutable value | unpack it: `for k, v in d.items():` |  | 4.3 O12 |
 | D301 | D | generators and `yield` | build and return a list or tuple |  | 4.4 |
 | D302 | D | nested function or class definition | define it at module top level |  | 4.3 O10a |
 | D303 | D | map, filter, iter, next | use a comprehension or a for loop |  | 4.4 |

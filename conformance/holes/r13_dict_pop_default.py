@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R13
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S501
 # fix: spec 7.4, the default is moved in
 # run: main()
 # cpython: 2

@@ -1,0 +1,399 @@
+"""BIR: programs with explicit places, evaluation order and argument modes (docs/spec/m1.md, section 4.1).
+
+Every intermediate result has a name. Names that start with `%` are temporaries. An operand that denotes a
+mutable value is a place with a mode; it is read when the statement that contains it runs. Statements appear
+in the order in which CPython evaluates the program.
+"""
+from __future__ import annotations
+
+import ast
+from dataclasses import dataclass, field
+from typing import Literal
+
+from adder.tool.source import Span
+
+# --- places and operands ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Field:
+    """A field of a record or of an exception."""
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """A component of a fixed tuple. The index is not negative."""
+    index: int
+
+
+@dataclass(frozen=True, slots=True)
+class At:
+    """An element of a list, tuple or dictionary. None stands for an unknown index."""
+    index: Const | Use | Global | None
+
+
+type Projection = Field | Item | At
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    root: str
+    path: tuple[Projection, ...] = ()
+
+    def then(self, *more: Projection) -> Place:
+        return Place(self.root, self.path + more)
+
+
+# copy: an immutable value. ro, mut: a borrow for the duration of the statement; in `Let`, ro binds a view.
+# move: ownership goes to the consumer. take: a move from a whole owned name, otherwise a view.
+type Mode = Literal["copy", "ro", "mut", "move", "take"]
+
+
+@dataclass(frozen=True, slots=True)
+class Const:
+    value: int | bool | str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Global:
+    """A module constant."""
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Use:
+    place: Place
+    mode: Mode = "copy"
+    span: Span | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionRef:
+    """A top-level function or a builtin function, as a value."""
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class BoundMethod:
+    receiver: Arg
+    method: str
+
+
+@dataclass(frozen=True, slots=True)
+class Closure:
+    params: tuple[str, ...]
+    captures: tuple[str, ...]
+    body: Block
+    result: Arg
+
+
+@dataclass(frozen=True, slots=True)
+class Iterate:
+    """An iterator consumed by the operation that receives it."""
+    source: Iterator
+
+
+type Arg = Const | Global | Use | FunctionRef | BoundMethod | Closure | Iterate
+
+
+# --- iterators and binding targets --------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Elements:
+    """`elements` of a sequence or text; `keys`, `values` or `items` of a dictionary."""
+    of: Arg
+    what: Literal["elements", "keys", "values", "items"] = "elements"
+
+
+@dataclass(frozen=True, slots=True)
+class Range:
+    args: tuple[Arg, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Enumerate:
+    source: Iterator
+    start: Arg
+
+
+@dataclass(frozen=True, slots=True)
+class Zip:
+    sources: tuple[Iterator, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Reversed:
+    source: Iterator
+
+
+type Iterator = Elements | Range | Enumerate | Zip | Reversed
+
+
+@dataclass(frozen=True, slots=True)
+class Bind:
+    name: str
+    mutable: bool
+    span: Span | None = field(default=None, compare=False)
+
+
+type Target = Bind | None | tuple[Target, ...]      # None: `_`
+
+
+# --- right-hand sides -----------------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Load:
+    arg: Arg
+
+
+@dataclass(frozen=True, slots=True)
+class Op:
+    """A builtin operation. The last arguments belong to the keywords in `names`.
+
+    `asserts`: a failure is an obligation, not an exception that a handler can catch.
+    """
+    name: str
+    args: tuple[Arg, ...]
+    names: tuple[str, ...] = ()
+    asserts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    """A call of a module function, with one argument per parameter."""
+    function: str
+    args: tuple[Arg, ...]
+    asserts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CallValue:
+    """A call of a `Callable` parameter."""
+    name: str
+    args: tuple[Arg, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Build:
+    """A new tuple, list, dict (keys and values alternate) or record."""
+    kind: str
+    args: tuple[Arg, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Clause:
+    """`for target in source if condition...`, with the statements that compute the source and conditions."""
+    before: Block
+    target: Target
+    source: Iterator
+    conditions: tuple[tuple[Block, Arg], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Comprehension:
+    kind: Literal["list", "dict"]
+    clauses: tuple[Clause, ...]
+    body: Block
+    parts: tuple[Arg, ...]              # the element, or the key and the value
+
+
+type Value = Load | Op | Call | CallValue | Build | Comprehension
+
+
+# --- patterns -------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class AnyPattern:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class LiteralPattern:
+    value: int | bool | str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TuplePattern:
+    parts: tuple[Pattern, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ClassPattern:
+    """`whole` is matched against the value itself, as in `int(x)`."""
+    name: str
+    fields: tuple[tuple[str, Pattern], ...]
+    whole: Pattern
+
+
+@dataclass(frozen=True, slots=True)
+class BindPattern:
+    target: Bind
+    inner: Pattern
+
+
+@dataclass(frozen=True, slots=True)
+class OrPattern:
+    options: tuple[Pattern, ...]
+
+
+type Pattern = AnyPattern | LiteralPattern | TuplePattern | ClassPattern | BindPattern | OrPattern
+
+
+# --- statements -----------------------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Let:
+    """Assign to a name. None discards the value."""
+    target: str | None
+    value: Value
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Unpack:
+    targets: tuple[Target, ...]
+    arg: Arg
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Probe:
+    """Fail as an index operation does if the place does not exist."""
+    place: Place
+    asserts: bool
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Store:
+    place: Place
+    arg: Arg
+    asserts: bool
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Swap:
+    first: Place
+    second: Place
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class If:
+    condition: Arg
+    then: Block
+    orelse: Block
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class While:
+    test: Block
+    condition: Arg
+    ghost: Ghost | None
+    body: Block
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class For:
+    target: Target
+    source: Iterator
+    ghost: Ghost | None
+    body: Block
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Case:
+    pattern: Pattern
+    test: Block
+    guard: Arg | None
+    body: Block
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    subject: Arg
+    cases: tuple[Case, ...]
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Handler:
+    classes: tuple[str, ...]
+    name: str | None
+    body: Block
+
+
+@dataclass(frozen=True, slots=True)
+class Try:
+    body: Block
+    handlers: tuple[Handler, ...]
+    orelse: Block
+    final: Block
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Raise:
+    """None raises the exception being handled again."""
+    exception: str | None
+    args: tuple[Arg, ...]
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Return:
+    arg: Arg
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Assert:
+    condition: Arg
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Unreachable:
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Break:
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Continue:
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Ghost:
+    """Specification statements, kept as source. `names` maps the local names in scope to BIR names."""
+    statements: tuple[ast.stmt, ...] = field(compare=False)
+    names: tuple[tuple[str, str], ...]
+    span: Span = field(compare=False)
+
+
+type Statement = (Let | Unpack | Probe | Store | Swap | If | While | For | Match | Try | Raise | Return | Assert
+                  | Unreachable | Break | Continue | Ghost)
+type Block = tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Param:
+    name: str
+    mode: Literal["ro", "mut", "own"]
+    mutable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionBody:
+    name: str
+    params: tuple[Param, ...]
+    body: Block

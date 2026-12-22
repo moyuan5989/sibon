@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R12
 # cause: effect-order
 # stage: borrow
-# expect: reject
+# expect: S502
 # fix: spec 4.4, `return` evaluates its value before the loop borrows end
 # run: main()
 # cpython: raises RuntimeError

@@ -1,8 +1,9 @@
 """The registry of L0 rules. Codes are stable: tools and agents may key on them.
 
 Category letters follow design section 2 (P7): S soundness, C clarity, D deferred. X is for files
-the checker cannot read as Adder at all, U for parts of the edition it does not implement yet. `design` points at the section of docs/DESIGN.md that the
-rule comes from; `stage` is the first checker stage that enforces it.
+the checker cannot read as Adder at all, U for parts of the edition it does not implement yet.
+`design` points at the section of docs/DESIGN.md that the rule comes from; `stage` is the first
+checker stage that enforces it.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 type Category = Literal["S", "C", "D", "X", "U"]
-type Stage = Literal["syntax", "types"]
+type Stage = Literal["syntax", "types", "borrow"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +165,23 @@ _ALL: tuple[Rule, ...] = (
          "parameters, `done(...)` the expression the loop iterates over", stage="types"),
     Rule("S425", "S", "4.3 O8", "copy would share mutable elements", "`clone(xs)`, or build each element again; "
          "for `d.get(k)`, test `k in d` and use `d[k]`", stage="types"),
+    # --- ownership (docs/spec/m1.md, section 4.4) ----------------------------------------------------
+    Rule("S501", "S", "4.3 O2", "value used after it was handed over", "`clone(xs)` before the hand-over, or use the "
+         "value first", stage="borrow"),
+    Rule("S502", "S", "4.3 B, O6, O11", "value changed while something still refers to it", "finish the loop or the use "
+         "of the view first; loop over `tuple(xs)` to change `xs`", stage="borrow"),
+    Rule("S503", "S", "4.3 O5", "one call changes or takes over an argument and also receives it elsewhere",
+         "pass `clone(xs)` for one of them, or split the call", stage="borrow"),
+    Rule("S504", "S", "4.3 O4", "borrowed value returned, stored or handed over", "return `clone(xs)`, or take an "
+         "`Own[...]` parameter", stage="borrow"),
+    Rule("S505", "S", "4.3 O3, O7", "change through a read-only name", "take a `Mut[...]` parameter; for an element, write "
+         "the full path, such as `grid[i].append(x)`", stage="borrow"),
+    Rule("S506", "S", "4.3 O2", "element taken out of its container by plain assignment", "`xs.pop(i)`, "
+         "`xs[i], xs[j] = xs[j], xs[i]` with plain indices, or `clone(xs[i])`", stage="borrow"),
+    Rule("S507", "S", "4.3", "name owns its value on one path and borrows it on another", "use two names",
+         stage="borrow"),
+    Rule("S508", "S", "4.3 O12", "name bound to a temporary pair that refers to a mutable value",
+         "unpack it: `for k, v in d.items():`", stage="borrow"),
     # --- deferred ---------------------------------------------------------------------------------
     Rule("D301", "D", "4.4", "generators and `yield`", "build and return a list or tuple"),
     Rule("D302", "D", "4.3 O10a", "nested function or class definition", "define it at module top level"),

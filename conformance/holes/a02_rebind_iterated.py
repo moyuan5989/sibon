@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A2
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S502
 # fix: DESIGN 4.3 O11, the loop forbids modifying, moving and rebinding the iterated root
 # run: count([1, 2, 3])
 # cpython: 8

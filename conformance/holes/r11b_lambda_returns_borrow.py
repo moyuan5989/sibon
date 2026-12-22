@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R11b
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S506
 # fix: spec 4.3, the body of a lambda counts as returned
 # run: main()
 # cpython: 22

@@ -43,6 +43,7 @@ class Expressions:
         self.module = module
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
+        self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
         self.enter_function("<module>", ())
@@ -119,6 +120,7 @@ class Expressions:
             case ast.Name(id="_"):
                 return {}
             case ast.Name(id=name):
+                self.expr_types[target] = ty
                 return {name: ty}
             case ast.Tuple(elts=elts):
                 parts = self.split(target, ty, len(elts))
@@ -1029,6 +1031,9 @@ class Expressions:
                 return self._unary_function_value(expr, name, params[0], want)
             case ast.Attribute():
                 return self._bound_method_value(expr, params, want)
+            case ast.Name(id=name) if self.is_builtin(name):
+                self.report("S417", expr, f"`{name}` cannot be passed as a function value; call it in a lambda")
+                return want or UNKNOWN
             case _:
                 self.infer(expr)
         self.report("S417", expr, "expected a function: a lambda, a top-level function, or a method that changes nothing")
@@ -1112,7 +1117,10 @@ class Expressions:
             if not self.is_place(func.value) and not self.ghost:
                 self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable or "
                                           f"an element of one")
-        if method.copies:
+        if method.copies and func.attr == "get" and not table.copy_is_safe(base):
+            self.report("S425", expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
+                                      f"test `in` first and use the index form")
+        elif method.copies:
             self.require_copyable(expr, base)
         self._method_arguments(expr, method)
         if method.accepts_none and len(expr.args) == 2:

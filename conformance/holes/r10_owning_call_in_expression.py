@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R10
 # cause: effect-order
 # stage: borrow
-# expect: reject
+# expect: S501
 # fix: spec 4.3, an evaluated operand is borrowed until it is used
 # run: main()
 # cpython: (2, 0, 2, [1, 9, 1, 9])

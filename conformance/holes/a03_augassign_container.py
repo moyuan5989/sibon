@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A3
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S505
 # fix: DESIGN 4.3 O7a, x += y on list/set/dict is a mutation and needs Mut or ownership
 # run: caller()
 # cpython: (2, [5, 1])

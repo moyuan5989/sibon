@@ -4,7 +4,7 @@
 # source: docs/research/06_spec_review.md R2
 # cause: effect-order
 # stage: borrow
-# expect: reject
+# expect: S506
 # fix: spec 4.5, swap indices do not read the list
 # run: main()
 # cpython: 331
