@@ -8,7 +8,7 @@
 # fix: spec 4.4, `return` evaluates its value before the loop borrows end
 # run: main()
 # cpython: raises RuntimeError
-# model: 100, or 22 after two handled errors
+# model: 22
 from adder import SPEC, Mut, raises
 
 

@@ -8,7 +8,7 @@
 # fix: spec 3.5 S423, a check in `finally` is an obligation
 # run: main()
 # cpython: (2, 1)
-# model: (2, 2)
+# model: a violated obligation
 from adder import SPEC, decreases, ensures, requires
 
 

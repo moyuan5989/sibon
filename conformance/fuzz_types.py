@@ -1,6 +1,6 @@
 """Type soundness by mutation: programs the checker accepts must not fail with a type or name error on CPython.
 
-    python conformance/fuzz_types.py [--seed N] [--seconds N] [--mutants N]
+    python conformance/fuzz_types.py [--seed N] [--seconds N] [--programs N]
 
 Mutants of the seed programs that pass `adder check` are run on random arguments of the declared types. A
 TypeError, NameError or AttributeError, or a result outside the declared type, is a hole in the rules of
@@ -18,9 +18,11 @@ import random
 import signal
 import sys
 import time
+import traceback
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from types import FrameType, ModuleType
 from typing import Any, cast
@@ -40,11 +42,14 @@ PROGRAM_SECONDS = 1.0
 EDITION = "# adder: 2027\n"
 
 
+type Report = tuple[int, str | None]        # the number of calls, and the first failure
+
+
 class TooSlow(BaseException):
     pass
 
 
-def _alarm(_signal: int, _frame: FrameType | None) -> None:
+def on_alarm(_signal: int, _frame: FrameType | None) -> None:
     raise TooSlow
 
 
@@ -55,7 +60,7 @@ def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, 
     def sub(t: Ty) -> Any:
         return generate(t, rng, module, namespace, depth + 1)
 
-    size = rng.randrange(4 if depth < 2 else 2)
+    size = rng.randrange(4 if depth < 2 else 2 if depth < 5 else 1)
     match ty:
         case TupleOf(elem):
             return tuple(sub(elem) for _ in range(size))
@@ -71,7 +76,9 @@ def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, 
         case Record(name):
             return getattr(namespace, name)(*(sub(f.ty) for f in module.records[name].fields))
         case Union(parts):
-            return sub(rng.choice(parts))
+            # Deep inside a recursive type, prefer the members that end it.
+            simple = [p for p in parts if not isinstance(p, Record) or len(module.records[p.name].fields) < 2]
+            return sub(rng.choice(simple if depth > 2 and simple else parts))
         case _:
             if ty == INT:
                 return rng.choice((0, 1, 2, 3, -1, -2, 7, 10, 100))
@@ -173,12 +180,13 @@ def mutate(tree: ast.Module, rng: random.Random) -> None:
 
 # --- running --------------------------------------------------------------------------------------
 
-def accepted(text: str) -> tuple[str, TypedModule] | None:
+def accept(text: str) -> TypedModule | None:
     src = SourceFile("mutant.py", text)
     if check_source(src):
         return None
-    typed = check_types(src, ast.parse(text))
-    return None if typed.diagnostics else (text, typed)
+    tree = ast.parse(text)
+    typed = check_types(src, tree)
+    return None if typed.diagnostics or _outside_obligations(tree) else typed
 
 
 def _outside_obligations(tree: ast.Module) -> bool:
@@ -189,8 +197,8 @@ def _outside_obligations(tree: ast.Module) -> bool:
     return False
 
 
-def run(text: str, typed: TypedModule, seed: int) -> tuple[int, str | None]:
-    """Run one program in a child process. Returns the number of calls and the first failure.
+def in_child(work: Callable[[], Report]) -> Report:
+    """Run one program in a child process.
 
     A Python signal handler waits for the current operation, which may be building an enormous string. The
     default action of SIGPROF does not wait.
@@ -201,12 +209,12 @@ def run(text: str, typed: TypedModule, seed: int) -> tuple[int, str | None]:
         status = 1
         try:
             os.close(reader)
-            signal.signal(signal.SIGALRM, _alarm)
+            signal.signal(signal.SIGALRM, on_alarm)
             signal.signal(signal.SIGPROF, signal.SIG_DFL)
             signal.setitimer(signal.ITIMER_PROF, PROGRAM_SECONDS)
-            sys.stderr = open(os.devnull, "w")
+            sys.stdout = sys.stderr = open(os.devnull, "w")
             warnings.simplefilter("ignore")
-            os.write(writer, json.dumps(_run_here(text, typed, random.Random(seed))).encode())
+            os.write(writer, json.dumps(work()).encode())
             status = 0
         finally:
             os._exit(status)
@@ -222,17 +230,22 @@ def run(text: str, typed: TypedModule, seed: int) -> tuple[int, str | None]:
     return 0, f"the child process ended with status {status}"
 
 
-def _run_here(text: str, typed: TypedModule, rng: random.Random) -> tuple[int, str | None]:
-    """Call every function a few times."""
-    module = typed.module
+def run(text: str, typed: TypedModule, rng: random.Random) -> Report:
+    return call_functions(text, typed.module, lambda fn, namespace: _call(fn, typed.module, namespace, rng))
+
+
+def call_functions(text: str, module: Module, call: Callable[[Function, ModuleType], str | None]) -> Report:
+    """Call every function a few times. `call` returns a description of a failure."""
     namespace = ModuleType("mutant")
     sys.modules["mutant"] = namespace
     calls = 0
     try:
         exec(compile(text, "mutant.py", "exec"), namespace.__dict__)
         for fn in module.functions.values():
+            if fn.lemma or not fn.supported:
+                continue
             for _ in range(6):
-                problem = _call(fn, module, namespace, rng)
+                problem = call(fn, namespace)
                 calls += 1
                 if problem is not None:
                     return calls, problem
@@ -244,8 +257,6 @@ def _run_here(text: str, typed: TypedModule, rng: random.Random) -> tuple[int, s
 
 
 def _call(fn: Function, module: Module, namespace: ModuleType, rng: random.Random) -> str | None:
-    if fn.lemma or not fn.supported:
-        return None
     try:
         args = {p.name: generate(p.ty, rng, module, namespace) for p in fn.params}
     except NotImplementedError:
@@ -269,36 +280,50 @@ def _call(fn: Function, module: Module, namespace: ModuleType, rng: random.Rando
 def seeds() -> list[str]:
     paths = [*(ROOT / "conformance" / "seeds").glob("*.py"), *(ROOT / "examples").glob("*.py"),
              *(ROOT / "conformance" / "accept").glob("*.py")]
-    texts = [p.read_text(encoding="utf-8") for p in sorted(paths)]
-    return [t for t in texts if accepted(t) is not None]
+    return [p.read_text(encoding="utf-8") for p in sorted(paths)]
 
 
-def fuzz(texts: list[str], seed: int, seconds: float, limit: int | None = None) -> tuple[Counter[str], list[str]]:
-    rng = random.Random(seed)
+def mutants(texts: list[str]) -> Callable[[random.Random], str | None]:
     trees = [ast.parse(t) for t in texts]
-    counts: Counter[str] = Counter()
-    failures: list[str] = []
-    seen: set[str] = set()
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and (limit is None or counts["mutants"] < limit):
+
+    def produce(rng: random.Random) -> str | None:
         tree = copy.deepcopy(rng.choice(trees))
         for _ in range(rng.choice((1, 1, 2, 3))):
             mutate(tree, rng)
-        counts["mutants"] += 1
         try:
             text = EDITION + ast.unparse(tree)
             ast.parse(text)
         except (SyntaxError, ValueError, AttributeError, TypeError):
-            counts["malformed"] += 1
-            continue
-        if text in seen or _outside_obligations(tree):
+            return None
+        return text
+    return produce
+
+
+def fuzz[T](
+    produce: Callable[[random.Random], str | None], accept: Callable[[str], T | None],
+    run: Callable[[str, T, random.Random], Report], seed: int, seconds: float, limit: int | None = None,
+) -> tuple[Counter[str], list[str]]:
+    """Run the programs from `produce` that the checker accepts."""
+    rng = random.Random(seed)
+    counts: Counter[str] = Counter()
+    failures: list[str] = []
+    seen: set[str] = set()
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and (limit is None or counts["programs"] < limit):
+        text = produce(rng)
+        counts["programs"] += 1
+        if text is None or text in seen:
             continue
         seen.add(text)
-        result = accepted(text)
-        if result is None:
+        try:
+            program = accept(text)
+        except Exception:
+            failures.append(f"the checker failed: {traceback.format_exc()}\n{text}")
+            continue
+        if program is None:
             continue
         counts["accepted"] += 1
-        calls, problem = run(*result, rng.randrange(2**32))
+        calls, problem = in_child(partial(run, text, program, random.Random(rng.randrange(2**32))))
         counts["calls"] += calls
         if problem is not None:
             failures.append(f"{problem}\n{text}")
@@ -307,17 +332,25 @@ def fuzz(texts: list[str], seed: int, seconds: float, limit: int | None = None) 
     return counts, failures
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Mutation test for the soundness of the types stage.")
+def arguments(description: str) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--seconds", type=float, default=30)
-    parser.add_argument("--mutants", type=int, help="stop after this many")
-    args = parser.parse_args()
-    counts, failures = fuzz(seeds(), args.seed, args.seconds, args.mutants)
+    parser.add_argument("--programs", type=int, help="stop after this many")
+    return parser
+
+
+def report(counts: Counter[str], failures: list[str]) -> int:
     for failure in failures:
         print(failure, end="\n\n")
     print(", ".join(f"{k}: {v}" for k, v in counts.items()), f"failures: {len(failures)}", sep=", ")
     return 1 if failures else 0
+
+
+def main() -> int:
+    args = arguments("Mutation test for the soundness of the types stage.").parse_args()
+    return report(*fuzz(mutants([t for t in seeds() if accept(t) is not None]), accept, run,
+                        args.seed, args.seconds, args.programs))
 
 
 if __name__ == "__main__":

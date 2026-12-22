@@ -8,7 +8,7 @@
 # fix: spec 4.5, swap indices do not read the list
 # run: main()
 # cpython: 331
-# model: 313
+# model: 321
 
 
 def main() -> int:
