@@ -54,6 +54,10 @@ def _constructors(ty: Ty, fields: Fields) -> list[tuple[Key, tuple[Ty, ...]]] | 
             return [(("literal", None), ())] if ty == NONE else None
 
 
+def _tests(pattern: Pattern) -> bool:
+    return isinstance(pattern, Built) or (isinstance(pattern, Either) and any(_tests(o) for o in pattern.options))
+
+
 def _specialise(rows: Sequence[tuple[Pattern, ...]], key: Key, arity: int) -> list[tuple[Pattern, ...]]:
     """The rows that match a value built by `key`, with its parts in front."""
     out: list[tuple[Pattern, ...]] = []
@@ -85,22 +89,25 @@ def missing(rows: Sequence[tuple[Pattern, ...]], types: Sequence[Ty], fields: Fi
     if not types:
         return None if rows else []
     first, *rest = types
-    constructors = _constructors(first, fields)
+    # A record can contain itself, so take one apart only for a row that looks inside.
+    whole = (isinstance(first, Record) or (isinstance(first, Union) and len(rows) > 0)) \
+        and not any(_tests(row[0]) for row in rows)
+    constructors = None if whole else _constructors(first, fields)
     if constructors is None:
         tail = missing(_default(rows), rest, fields)
         return None if tail is None else ["_", *tail]
     for key, parts in constructors:
         found = missing(_specialise(rows, key, len(parts)), [*parts, *rest], fields)
         if found is not None:
-            return [_describe(key, found[:len(parts)], parts), *found[len(parts):]]
+            return [_describe(key, found[:len(parts)]), *found[len(parts):]]
     return None
 
 
-def _describe(key: Key, parts: Sequence[str], types: Sequence[Ty]) -> str:
+def _describe(key: Key, parts: Sequence[str]) -> str:
     kind, value = key
     if kind == "is":
         text = parts[0]
-        return f"{value}()" if text == "_" and not isinstance(types[0], Record) else text
+        return f"{value}()" if text == "_" else text
     if kind == "record":
         return f"{value}({', '.join(parts) if any(p != '_' for p in parts) else ''})"
     if kind == "tuple":
