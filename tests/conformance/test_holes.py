@@ -1,16 +1,9 @@
-"""The hole corpus (PLAN 9.3): every known hole and ambiguity as a program, with its witness.
+"""The hole corpus: programs on which an earlier rule set let CPython and the value model disagree.
 
-Each file in conformance/holes/ starts with the edition line and a block of `# key: value`
-comments. The tests check three things:
-
-1. Holes closed at L0 are rejected with the expected code. Holes waiting for a later stage are
-   clean at L0 today and marked as expected failures, strictly, so the day a stage starts
-   rejecting one the test turns red and the metadata has to be updated.
-2. Where a file gives `run:`, the program is executed on this CPython and the result must match
-   `cpython:`. This keeps every witness honest: the divergence is real, not remembered.
-3. Programs in conformance/accept/ pass L0, and on CPython give the result the model predicts.
-
-The checker itself never imports checked code (PLAN 9.1); only this test harness does.
+Each file starts with the edition line and `# key: value` metadata. Holes closed by the syntax
+checker must be rejected with the expected code. Holes left to a later stage are strict expected
+failures, so the metadata must be updated once that stage rejects them. Every `run:` expression is
+executed on CPython and compared with the recorded result.
 """
 from __future__ import annotations
 
@@ -34,16 +27,15 @@ ROOT = Path(__file__).resolve().parents[2]
 HOLES = ROOT / "conformance" / "holes"
 ACCEPT = ROOT / "conformance" / "accept"
 
-# Root causes, from DESIGN 14.2. A finding that fits none of them is itself a finding to report.
+# Root causes (docs/DESIGN.md, section 14.2).
 CAUSES = {
     "non-name-reference", "representation", "abort-replaced", "builtin-table", "name-binding",
     "effect-order", "outside-model", "termination", "invariant",
 }
-# Where a hole is closed: L0 syntax (WP3), types (WP6), rule B on BIR (WP7), proof obligations
-# (WP10), the semantic spec (WP1), or the async stage of M2.
+# The stage that closes a hole.
 STAGES = {"L0", "types", "borrow", "verify", "spec", "async"}
 
-# Every finding of the two reviews and the self-check (DESIGN 14.2) must have an entry.
+# Every known finding must have an entry.
 KNOWN = (
     {f"H{i}" for i in range(1, 10)}
     | {f"A{i}" for i in range(1, 12)}
