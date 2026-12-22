@@ -1,6 +1,6 @@
 """Type soundness by mutation: programs the checker accepts must not fail with a type or name error on CPython.
 
-    python conformance/fuzz_types.py [--seed N] [--seconds N]
+    python conformance/fuzz_types.py [--seed N] [--seconds N] [--mutants N]
 
 Mutants of the seed programs that pass `adder check` are run on random arguments of the declared types. A
 TypeError, NameError or AttributeError, or a result outside the declared type, is a hole in the rules of
@@ -311,8 +311,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Mutation test for the soundness of the types stage.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--seconds", type=float, default=30)
+    parser.add_argument("--mutants", type=int, help="stop after this many")
     args = parser.parse_args()
-    counts, failures = fuzz(seeds(), args.seed, args.seconds)
+    counts, failures = fuzz(seeds(), args.seed, args.seconds, args.mutants)
     for failure in failures:
         print(failure, end="\n\n")
     print(", ".join(f"{k}: {v}" for k, v in counts.items()), f"failures: {len(failures)}", sep=", ")
