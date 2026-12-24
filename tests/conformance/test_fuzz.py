@@ -19,8 +19,9 @@ def fuzz(script: str, *options: str) -> tuple[int, str, dict[str, int]]:
     return result.returncode, result.stdout + result.stderr, counts
 
 
-@pytest.mark.parametrize("command", [("fuzz_types.py",), ("fuzz_values.py",), ("fuzz_values.py", "--generate")])
+@pytest.mark.parametrize("command", [("fuzz_types.py",), ("fuzz_values.py",), ("fuzz_values.py", "--generate", "ownership"),
+                                     ("fuzz_values.py", "--generate", "names"), ("fuzz_values.py", "--generate", "flow")])
 def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None:
     code, output, counts = fuzz(*command, "--programs", "1500")
     assert code == 0, output
-    assert counts["accepted"] > 100
+    assert counts["accepted"] > (10 if "names" in command else 100)     # few programs that reuse names are well typed

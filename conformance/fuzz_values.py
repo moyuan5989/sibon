@@ -1,9 +1,10 @@
 """Agreement of the value semantics with CPython.
 
-    python conformance/fuzz_values.py [--generate] [--seed N] [--seconds N] [--programs N] [--without CODE]
+    python conformance/fuzz_values.py [--generate KIND] [--seed N] [--seconds N] [--programs N] [--without CODE]
 
-Mutants of the seed programs, or generated programs (programs.py), that pass every stage of `adder check` are lowered to BIR and interpreted with
-immutable values (adder/tool/bir/model.py). CPython must give the same result or exception and the same final
+Mutants of the seed programs, or generated programs about ownership (programs.py), names (names.py) or
+control flow (flow.py), that pass every stage of `adder check` are lowered to BIR and interpreted with immutable
+values (adder/tool/bir/model.py). CPython must give the same result or exception and the same final
 arguments, and no mutable object may be reachable twice from them. Calls that break an obligation of the
 verifier are skipped. `--without` ignores a rule of the borrow stage, which should produce failures.
 """
@@ -23,7 +24,9 @@ from types import ModuleType
 from typing import Any, cast
 
 from fuzz_types import CALL_SECONDS, Report, TooSlow, arguments, call_functions, fuzz, generate, mutants, report, seeds
-from programs import program
+import flow
+import names
+import programs
 
 from adder.tool.bir.borrow import check_borrows
 from adder.tool.bir.ir import FunctionBody
@@ -37,6 +40,7 @@ from adder.tool.types.check import check_types
 from adder.tool.types.symbols import Function, Module
 from adder.tool.types.ty import Fn
 
+GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
 FUEL = 5_000
 ABORTS = (TooSlow, RecursionError, MemoryError, OverflowError)
 
@@ -204,11 +208,11 @@ def compare(fn: Function, program: Program, namespace: ModuleType, rng: random.R
 
 def main() -> int:
     parser = arguments("Compare the value semantics of BIR with CPython.")
-    parser.add_argument("--generate", action="store_true", help="generated programs instead of mutants")
+    parser.add_argument("--generate", choices=GENERATORS, help="generated programs instead of mutants")
     parser.add_argument("--without", action="append", default=[], help="ignore a rule of the borrow stage")
     args = parser.parse_args()
     without = frozenset(cast(list[str], args.without))
-    produce = program if args.generate else mutants([t for t in seeds() if accept(t) is not None])
+    produce = GENERATORS[args.generate] if args.generate else mutants([t for t in seeds() if accept(t) is not None])
     return report(*fuzz(produce, lambda text: accept(text, without), run, args.seed, args.seconds, args.programs))
 
 
