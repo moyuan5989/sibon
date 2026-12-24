@@ -90,6 +90,7 @@ class Module:
     exceptions: dict[str, ExceptionInfo] = field(default_factory=lambda: dict(BUILTIN_EXCEPTIONS))
     constants: dict[str, Ty] = field(default_factory=dict[str, Ty])
     constant_nodes: list[ast.Assign | ast.AnnAssign] = field(default_factory=list[ast.Assign | ast.AnnAssign])
+    aliases: dict[str, ast.expr] = field(default_factory=dict[str, ast.expr])
     vocabulary: dict[str, str] = field(default_factory=dict[str, str])      # local name -> imported name
     unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
 
@@ -169,6 +170,7 @@ class Collector:
                 return (stmt.name,)
             case ast.TypeAlias():
                 self._alias_nodes[stmt.name.id] = stmt
+                module.aliases[stmt.name.id] = stmt.value
                 return (stmt.name.id,)
             case ast.Assign() | ast.AnnAssign():
                 target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target

@@ -1,0 +1,185 @@
+"""Contracts as formulas, and the conditions that annotations put on values."""
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
+from adder.tool.bir import ir
+from adder.tool.bir.lower import Lowerer
+from adder.tool.types.exprs import int_literal
+from adder.tool.types.symbols import Function, Module, contract_block
+from adder.tool.types.ty import Record, TupleFix, TupleOf, Ty, Union, element, runtime_class
+from adder.tool.vc.terms import INT, Term, and_, implies, num, quantify, var
+from adder.tool.vc.theory import Unsupported
+from adder.tool.vc.values import Val, Values, is_sequence
+
+RESULT = "%result"
+
+
+@dataclass(frozen=True, slots=True)
+class Raises:
+    exception: str
+    condition: ir.Formula | None                # None: nothing is known about when it is raised
+    then: ir.Formula | None
+
+
+@dataclass(frozen=True, slots=True)
+class Contract:
+    """In `ensures` and `then`, the name `%result` stands for the returned value or the exception."""
+    requires: tuple[ir.Formula, ...] = ()
+    ensures: tuple[ir.Formula, ...] = ()
+    raises: tuple[Raises, ...] = ()
+    decreases: tuple[ir.Formula, ...] = ()
+
+
+def clauses(statements: tuple[ast.stmt, ...] | list[ast.stmt]) -> list[tuple[str, ast.Call]]:
+    return [(s.value.func.id, s.value) for s in statements
+            if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and isinstance(s.value.func, ast.Name)]
+
+
+def contract_of(fn: Function, lowerer: Lowerer) -> Contract:
+    names = {p.name: p.name for p in fn.params}
+
+    def predicate(expr: ast.expr) -> ir.Formula:
+        if isinstance(expr, ast.Lambda):
+            args = expr.args.posonlyargs + expr.args.args
+            return lowerer.formula(expr.body, names | {args[0].arg: RESULT})
+        return lowerer.formula(expr, names)
+
+    block = contract_block(fn.node)
+    found = clauses(block.body) if block is not None else []
+    return Contract(
+        tuple(lowerer.formula(c.args[0], names) for n, c in found if n == "requires"),
+        tuple(predicate(c.args[0]) for n, c in found if n == "ensures"),
+        tuple(Raises(ast.unparse(c.args[0]), lowerer.formula(c.args[1], names) if len(c.args) > 1 else None,
+                     predicate(c.keywords[0].value) if c.keywords else None) for n, c in found if n == "raises"),
+        tuple(lowerer.formula(a, names) for n, c in found if n == "decreases" for a in c.args))
+
+
+class Refinements:
+    """`Annotated[int, Ge(0)]` and the like. `constant` gives the value of a module constant."""
+
+    def __init__(self, module: Module, values: Values, constant: Callable[[str], Term]) -> None:
+        self.module = module
+        self.values = values
+        self.constant = constant
+        self.depth = 0
+
+    def of_annotation(self, annotation: ast.expr | None, value: Val) -> Term:
+        """What the annotation says about a value beyond its type, including the fields of records."""
+        return and_((self._annotated(annotation, value), self.of_type(value))) if annotation is not None else self.of_type(value)
+
+    def _head(self, annotation: ast.expr) -> str:
+        target = annotation.value if isinstance(annotation, ast.Subscript) else annotation
+        return self.module.vocabulary.get(target.id, target.id) if isinstance(target, ast.Name) else ""
+
+    def _annotated(self, annotation: ast.expr, value: Val) -> Term:
+        match annotation:
+            case ast.Name(id=name) if name in self.module.aliases:
+                return self._annotated(self.module.aliases[name], value)
+            case ast.BinOp(left=left, right=right):
+                return and_((self._annotated(left, value), self._annotated(right, value)))
+            case ast.Subscript(slice=index):
+                parts = index.elts if isinstance(index, ast.Tuple) else [index]
+                head = self._head(annotation)
+                if head in ("Mut", "Own"):
+                    return self._annotated(index, value)
+                if head == "Annotated":
+                    member = self._member(self._class(parts[0]), value)
+                    return and_((*(implies(test, self._bound(b, v)) for test, v in member for b in parts[1:]),
+                                 self._annotated(parts[0], value)))
+                if head == "tuple":
+                    return and_(implies(test, self._elements(parts, v)) for test, v in self._member("tuple", value))
+            case _:
+                pass
+        if self.is_refined(annotation):
+            raise Unsupported(f"the refinement in `{ast.unparse(annotation)}`")
+        return and_(())
+
+    def _class(self, annotation: ast.expr) -> str:
+        while isinstance(annotation, ast.Name) and annotation.id in self.module.aliases:
+            annotation = self.module.aliases[annotation.id]
+        head = self._head(annotation)
+        return self._class(annotation.slice.elts[0]) if head == "Annotated" and isinstance(annotation, ast.Subscript) \
+            and isinstance(annotation.slice, ast.Tuple) else head
+
+    def _member(self, cls: str, value: Val) -> list[tuple[Term, Val]]:
+        return [(test, part) for test, part in self.values.cases(value) if runtime_class(part.ty) == cls]
+
+    def _elements(self, parts: list[ast.expr], value: Val) -> Term:
+        if isinstance(value.ty, TupleFix):
+            return and_(self._annotated(p, self.values.component(value, i)) for i, p in enumerate(parts))
+        return self._each(value, lambda item: self._annotated(parts[0], item))
+
+    def _each(self, value: Val, holds: Callable[[Val], Term]) -> Term:
+        elem = element(value.ty)
+        assert elem is not None
+        theory = self.values.theory
+        self.depth += 1
+        i = var(f"r@{self.depth}", INT)
+        item = theory.at(value.term, i)
+        body = holds(Val(item, elem))
+        self.depth -= 1
+        return quantify("forall", [i], implies(and_((num(0) <= i, i < theory.length(value.term))), body), [(item,)])
+
+    def _bound(self, bound: ast.expr, value: Val) -> Term:
+        assert isinstance(bound, ast.Call)
+        literal = int_literal(bound.args[0])
+        limit = num(literal) if literal is not None else self.constant(ast.unparse(bound.args[0]))
+        name = self._head(bound.func)
+        measured = value.term
+        if name in ("MinLen", "MaxLen"):
+            if value.term.sort not in self.values.theory.elements:
+                raise Unsupported(f"`{name}` on this type")
+            measured = self.values.theory.length(value.term)
+        match name:
+            case "Ge" | "MinLen":
+                return limit <= measured
+            case "Gt":
+                return limit < measured
+            case "Lt":
+                return measured < limit
+            case _:
+                return measured <= limit
+
+    def of_type(self, value: Val, inside: tuple[str, ...] = ()) -> Term:
+        """The refinements of the fields of every record in a value. They hold for every value that a program builds."""
+        ty = value.ty
+        if not self._has_refinement(ty, ()):
+            return and_(())
+        match ty:
+            case Record(name):
+                if name in inside:
+                    raise Unsupported(f"refined fields in the recursive record `{name}`")
+                fields = self.field_annotations(name)
+                parts = [(fields[f.name], self.values.field(value, f.name)) for f in self.module.records[name].fields]
+                return and_(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts)
+            case TupleFix(items):
+                return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))
+            case Union():
+                return and_(implies(test, self.of_type(part, inside)) for test, part in self.values.cases(value))
+            case _:
+                return self._each(value, lambda item: self.of_type(item, inside))
+
+    def field_annotations(self, record: str) -> Mapping[str, ast.expr]:
+        return {s.target.id: s.annotation for s in self.module.records[record].node.body
+                if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)}
+
+    def _has_refinement(self, ty: Ty, seen: tuple[str, ...]) -> bool:
+        match ty:
+            case Record(name):
+                if name in seen:
+                    return False
+                fields = self.field_annotations(name)
+                return any(self.is_refined(a) for a in fields.values()) \
+                    or any(self._has_refinement(f.ty, (*seen, name)) for f in self.module.records[name].fields)
+            case TupleFix(items) | Union(items):
+                return any(self._has_refinement(t, seen) for t in items)
+            case _:
+                elem = element(ty) if is_sequence(ty) or isinstance(ty, TupleOf) else None
+                return elem is not None and self._has_refinement(elem, seen)
+
+    def is_refined(self, annotation: ast.expr) -> bool:
+        return any(isinstance(n, ast.Name) and (self.module.vocabulary.get(n.id, n.id) == "Annotated" or (
+            n.id in self.module.aliases and self.is_refined(self.module.aliases[n.id]))) for n in ast.walk(annotation))

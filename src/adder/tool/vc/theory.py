@@ -1,0 +1,514 @@
+"""Sorts, functions and axioms for the values of the subset (docs/decisions/0008-smt-encoding.md).
+
+A sequence is an uninterpreted sort with triggered axioms; text is a sequence of code points. Every function is
+total. Outside the Python domain (an index out of range) the axioms say nothing about the result, so a proof
+cannot depend on it. `tests/vc/test_theory.py` evaluates every axiom on Python values.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from adder.tool.types.symbols import Module
+from adder.tool.types.ty import (
+    Exc, ListOf, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+)
+from adder.tool.vc.terms import (
+    BOOL, INT, TRUE, Term, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
+)
+
+TEXT = "Str"
+NONE_SORT = "None"
+CODE_POINTS = 0x110000
+# `str(n)` fails from 10**4300 on. The solver only needs to know that the limit is large.
+DIGIT_LIMIT = "digit.limit"
+DIGIT_LIMIT_AT_LEAST = 10**100
+
+
+class Unsupported(Exception):
+    """The verifier has no model of this construct yet."""
+
+
+@dataclass(frozen=True, slots=True)
+class Constructor:
+    name: str
+    fields: tuple[tuple[str, str], ...]         # selector, sort
+
+
+@dataclass(frozen=True, slots=True)
+class Axiom:
+    """`needs`: the axiom can matter only if a query contains all the symbols of one of these sets."""
+    label: str
+    formula: Term
+    needs: tuple[frozenset[str], ...]
+
+
+def symbols_of(terms: Iterable[Term]) -> frozenset[str]:
+    return frozenset(t.op for t in subterms(terms) if t.kind == "app")
+
+
+class Theory:
+    def __init__(self, module: Module) -> None:
+        self.module = module
+        self.functions: dict[str, tuple[tuple[str, ...], str]] = {}
+        self.datatypes: dict[str, tuple[Constructor, ...]] = {}
+        self.elements: dict[str, str] = {}                      # of each sequence sort
+        self.axioms: list[Axiom] = []
+        self.texts: dict[str, Term] = {}
+
+    # --- declarations -----------------------------------------------------------------------------------
+
+    def declare(self, name: str, args: Sequence[str], sort: str) -> None:
+        self.functions[name] = (tuple(args), sort)
+
+    def call(self, name: str, *args: Term) -> Term:
+        return app(name, args, self.functions[name][1])
+
+    def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
+        """Without a pattern, the axiom is about constants and matters when all its symbols occur."""
+        triggers = [p if isinstance(p, tuple) else (p,) for p in patterns]
+        needs = tuple(self.declared(symbols_of(p)) for p in triggers) or (self.declared(symbols_of([body])),)
+        self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs))
+
+    def declared(self, names: Iterable[str]) -> frozenset[str]:
+        return frozenset(n for n in names if n in self.functions)
+
+    # --- sorts --------------------------------------------------------------------------------------------
+
+    def sort(self, ty: Ty) -> str:
+        match ty:
+            case Prim("int"):
+                return INT
+            case Prim("bool"):
+                return BOOL
+            case Prim("str"):
+                if TEXT not in self.elements:
+                    self.sequence(TEXT, INT)
+                return TEXT
+            case Prim("None"):
+                self.datatypes.setdefault(NONE_SORT, (Constructor("none", ()),))
+                return NONE_SORT
+            case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+                return self.sequence_of(self.sort(elem))
+            case TupleFix(items):
+                return self.product([self.sort(t) for t in items])
+            case Record(name):
+                info = self.module.records[name]
+                return self.record(name, [(f.name, f.ty) for f in info.fields])
+            case Exc(name):
+                return self.record(name, [(f.name, f.ty) for f in self.module.exceptions[name].fields or ()])
+            case Union(parts):
+                cases = sorted((runtime_class(p), self.sort(p)) for p in parts)
+                sort = f"Union<{','.join(f'{c}:{s}' for c, s in cases)}>"
+                self.datatypes[sort] = tuple(Constructor(f"{sort}.{c}", ((f"{sort}.{c}.get", s),)) for c, s in cases)
+                return sort
+            case _:
+                raise Unsupported(f"values of type `{show(ty)}`")
+
+    def sequence_of(self, element: str) -> str:
+        sort = f"Seq<{element}>"
+        if sort not in self.elements:
+            self.sequence(sort, element)
+        return sort
+
+    def product(self, items: Sequence[str]) -> str:
+        sort = f"Tuple<{','.join(items)}>"
+        self.datatypes[sort] = (Constructor(f"{sort}.new", tuple((f"{sort}.{i}", s) for i, s in enumerate(items))),)
+        return sort
+
+    def record(self, name: str, fields: Sequence[tuple[str, Ty]]) -> str:
+        sort = f"class.{name}"
+        if sort not in self.datatypes:
+            self.datatypes[sort] = ()                                       # a field can refer to the record itself
+            self.datatypes[sort] = (Constructor(f"{sort}.new", tuple((f"{sort}.{f}", self.sort(t)) for f, t in fields)),)
+        return sort
+
+    # --- datatypes ----------------------------------------------------------------------------------------
+
+    def none(self) -> Term:
+        return app("none", (), self.sort(Prim("None")))
+
+    def new(self, sort: str, args: Sequence[Term]) -> Term:
+        return app(self.datatypes[sort][0].name, args, sort)
+
+    def part(self, value: Term, index: int) -> Term:
+        """A component of a tuple or a record."""
+        constructor = self.datatypes[value.sort][0]
+        if value.kind == "app" and value.op == constructor.name:
+            return value.args[index]
+        selector, sort = constructor.fields[index]
+        return app(selector, (value,), sort)
+
+    def inject(self, sort: str, member: str, value: Term) -> Term:
+        return app(f"{sort}.{member}", (value,), sort)
+
+    def is_member(self, value: Term, member: str) -> Term:
+        name = f"{value.sort}.{member}"
+        if value.kind == "app" and any(value.op == c.name for c in self.datatypes[value.sort]):
+            return TRUE if value.op == name else not_(TRUE)
+        return app(f"(_ is |{name}|)", (value,), BOOL)
+
+    def project(self, value: Term, member: str) -> Term:
+        name = f"{value.sort}.{member}"
+        if value.kind == "app" and value.op == name:
+            return value.args[0]
+        sort = next(c.fields[0][1] for c in self.datatypes[value.sort] if c.name == name)
+        return app(f"{name}.get", (value,), sort)
+
+    # --- integers -----------------------------------------------------------------------------------------
+
+    def division(self, a: Term, b: Term) -> tuple[Term, Term]:
+        """`a // b` and `a % b`. SMT-LIB's `div` agrees with Python for a positive divisor only."""
+        x, y = value_of(a), value_of(b)
+        if x is not None and y:
+            return num(x // y), num(x % y)
+        if y is not None and y > 0:
+            return app("div", (a, b), INT), app("mod", (a, b), INT)
+        if "floordiv" not in self.functions:
+            self.declare("floordiv", (INT, INT), INT)
+            self.declare("floormod", (INT, INT), INT)
+            n, d, zero = var("n", INT), var("d", INT), num(0)
+            quotient, remainder = self.call("floordiv", n, d), self.call("floormod", n, d)
+            law = implies(not_(eq(d, zero)), and_((
+                eq(n, mul(quotient, d) + remainder), implies(zero < d, and_((zero <= remainder, remainder < d))),
+                implies(d < zero, and_((d < remainder, remainder <= zero))))))
+            self.axiom("division", [n, d], law, quotient, remainder)
+        return self.call("floordiv", a, b), self.call("floormod", a, b)
+
+    # --- operations on sequences --------------------------------------------------------------------------
+
+    def on(self, op: str, s: Term, *rest: Term) -> Term:
+        return self.call(f"{op}.{s.sort}", s, *rest)
+
+    def nil(self, sort: str) -> Term:
+        return self.call(f"nil.{sort}")
+
+    def length(self, s: Term) -> Term:
+        return num(0) if s.op == f"nil.{s.sort}" else self.on("len", s)
+
+    def at(self, s: Term, i: Term) -> Term:
+        return self.on("at", s, i)
+
+    def append(self, s: Term, x: Term) -> Term:
+        return self.on("append", s, x)
+
+    def concat(self, s: Term, t: Term) -> Term:
+        return self.on("concat", s, t)
+
+    def take(self, s: Term, n: Term) -> Term:
+        return self.on("take", s, n)
+
+    def drop(self, s: Term, n: Term) -> Term:
+        return self.on("drop", s, n)
+
+    def update(self, s: Term, i: Term, x: Term) -> Term:
+        return self.on("update", s, i, x)
+
+    def equal(self, s: Term, t: Term) -> Term:
+        return TRUE if s == t else self.on("equal", s, t)
+
+    def contains(self, s: Term, x: Term) -> Term:
+        return self.on("contains", s, x)
+
+    def step(self, s: Term, i: Term) -> Term:
+        """What a loop learns when it consumes element `i`. As an axiom it would unfold without end."""
+        return eq(self.take(s, i + 1), self.append(self.take(s, i), self.at(s, i)))
+
+    def sequence(self, sort: str, element: str) -> None:
+        """Declare a sequence sort. An axiom about `op` has a trigger that contains `op`."""
+        self.elements[sort] = element
+        signatures: dict[str, tuple[tuple[str, ...], str]] = {
+            "nil": ((), sort), "len": ((sort,), INT), "at": ((sort, INT), element), "append": ((sort, element), sort),
+            "concat": ((sort, sort), sort), "take": ((sort, INT), sort), "drop": ((sort, INT), sort),
+            "equal": ((sort, sort), BOOL), "reversed": ((sort,), sort),
+        }
+        if sort == TEXT:
+            signatures |= {"within": ((sort, sort), BOOL), "lt": ((sort, sort), BOOL)}
+        else:
+            signatures |= {"update": ((sort, INT, element), sort), "contains": ((sort, element), BOOL),
+                           "count": ((sort, element), INT)}
+        if element == INT and sort != TEXT:
+            signatures["sum"] = ((sort,), INT)
+        for op, (args, result) in signatures.items():
+            self.declare(f"{op}.{sort}", args, result)
+        self.sequence_axioms(sort, element)
+        if "sum" in signatures:
+            self.sum_axioms(sort)
+        if sort == TEXT:
+            self.text_axioms()
+
+    def sequence_axioms(self, sort: str, element: str) -> None:
+        """`append` on text takes any integer. For one that is not a code point, only the length of the result is known."""
+        s, t = var("s", sort), var("t", sort)
+        x, y = var("x", element), var("y", element)
+        i, n = var("i", INT), var("n", INT)
+        size, at, append, concat = self.length, self.at, self.append, self.concat
+        take, drop, update, contains = self.take, self.drop, self.update, self.contains
+        nil = self.nil(sort)
+        zero = num(0)
+        inside = and_((zero <= i, i < size(s)))
+        within = and_((zero <= n, n <= size(s)))
+
+        def rule(label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
+            self.axiom(f"{label}.{sort}", bound, body, *patterns)
+
+        rule("len_nonneg", [s], zero <= size(s), size(s))
+        rule("len_nil", [], eq(self.on("len", nil), zero))
+        rule("nil_unique", [s], implies(eq(size(s), zero), eq(s, nil)), size(s))
+        rule("len_append", [s, x], eq(size(append(s, x)), size(s) + 1), append(s, x))
+        fits = and_((zero <= x, x < num(CODE_POINTS))) if sort == TEXT else TRUE
+        rule("at_append_last", [s, x], implies(fits, eq(at(append(s, x), size(s)), x)), append(s, x))
+        rule("at_append", [s, x, i], implies(inside, eq(at(append(s, x), i), at(s, i))), at(append(s, x), i))
+        rule("len_concat", [s, t], eq(size(concat(s, t)), size(s) + size(t)), concat(s, t))
+        rule("at_concat", [s, t, i],
+             and_((implies(inside, eq(at(concat(s, t), i), at(s, i))),
+                   implies(and_((size(s) <= i, i < size(s) + size(t))), eq(at(concat(s, t), i), at(t, i - size(s)))))),
+             at(concat(s, t), i))
+        rule("concat_nil", [s], and_((eq(concat(s, nil), s), eq(concat(nil, s), s))), concat(s, nil), concat(nil, s))
+        rule("concat_append", [s, t, x], eq(concat(s, append(t, x)), append(concat(s, t), x)), concat(s, append(t, x)))
+        rule("len_take", [s, n], implies(within, eq(size(take(s, n)), n)), take(s, n))
+        rule("at_take", [s, n, i], implies(and_((within, zero <= i, i < n)), eq(at(take(s, n), i), at(s, i))),
+             at(take(s, n), i), (at(s, i), take(s, n)))
+        rule("take_ends", [s, n], and_((implies(eq(n, size(s)), eq(take(s, n), s)), implies(eq(n, zero), eq(take(s, n), nil)))),
+             take(s, n))
+        rule("len_drop", [s, n], implies(within, eq(size(drop(s, n)), size(s) - n)), drop(s, n))
+        rule("at_drop", [s, n, i], implies(and_((within, zero <= i, i < size(s) - n)), eq(at(drop(s, n), i), at(s, i + n))),
+             at(drop(s, n), i))
+        rule("at_drop_back", [s, n, i], implies(and_((within, n <= i, i < size(s))), eq(at(drop(s, n), i - n), at(s, i))),
+             (at(s, i), drop(s, n)))
+        rule("drop_ends", [s, n], and_((implies(eq(n, size(s)), eq(drop(s, n), nil)), implies(eq(n, zero), eq(drop(s, n), s)))),
+             drop(s, n))
+        equal = self.on("equal", s, t)
+        same = quantify("forall", [i], implies(inside, eq(at(s, i), at(t, i))), [(at(s, i),), (at(t, i),)])
+        rule("equal", [s, t], eq(equal, and_((eq(size(s), size(t)), same))), equal)
+        rule("extensional", [s, t], implies(equal, eq(s, t)), equal)
+
+        back = self.on("reversed", s)
+        rule("split", [s, n], implies(within, eq(concat(take(s, n), drop(s, n)), s)), (take(s, n), drop(s, n)))
+        rule("len_reversed", [s], eq(size(back), size(s)), back)
+        rule("at_reversed", [s, i], implies(inside, eq(at(back, i), at(s, size(s) - 1 - i))), at(back, i))
+        if sort == TEXT:
+            return
+
+        rule("len_update", [s, i, x], eq(size(update(s, i, x)), size(s)), update(s, i, x))
+        rule("at_update", [s, i, x, n],
+             implies(and_((inside, zero <= n, n < size(s))), eq(at(update(s, i, x), n), ite(eq(n, i), x, at(s, n)))),
+             at(update(s, i, x), n), (at(s, n), update(s, i, x)))
+        rule("at_updated", [s, i, x], implies(inside, eq(at(update(s, i, x), i), x)), update(s, i, x))
+
+        some = quantify("exists", [i], and_((inside, eq(at(s, i), x))), [(at(s, i),)])
+        rule("contains", [s, x], eq(contains(s, x), some), contains(s, x))
+        rule("contains_at", [s, x, i], implies(and_((inside, eq(at(s, i), x))), contains(s, x)), (contains(s, x), at(s, i)))
+        rule("contains_append", [s, x, y], eq(contains(append(s, x), y), or_((contains(s, y), eq(x, y)))),
+             contains(append(s, x), y))
+        rule("contains_concat", [s, t, x], eq(contains(concat(s, t), x), or_((contains(s, x), contains(t, x)))),
+             contains(concat(s, t), x))
+
+        def count(u: Term, z: Term) -> Term:
+            return self.on("count", u, z)
+
+        def one(a: Term, b: Term) -> Term:
+            return ite(eq(a, b), num(1), zero)
+
+        rule("count_bounds", [s, x], and_((zero <= count(s, x), count(s, x) <= size(s))), count(s, x))
+        rule("count_contains", [s, x], eq(contains(s, x), num(1) <= count(s, x)), (count(s, x), contains(s, x)))
+        rule("count_nil", [x], eq(count(nil, x), zero), count(nil, x))
+        rule("count_append", [s, x, y], eq(count(append(s, x), y), count(s, y) + one(x, y)), count(append(s, x), y))
+        rule("count_concat", [s, t, x], eq(count(concat(s, t), x), count(s, x) + count(t, x)), count(concat(s, t), x))
+        rule("count_update", [s, i, x, y],
+             implies(inside, eq(count(update(s, i, x), y), count(s, y) - one(at(s, i), y) + one(x, y))),
+             count(update(s, i, x), y))
+
+    def sum_axioms(self, sort: str) -> None:
+        s, t, x, i = var("s", sort), var("t", sort), var("x", INT), var("i", INT)
+
+        def total(u: Term) -> Term:
+            return self.on("sum", u)
+
+        self.axiom(f"sum_nil.{sort}", [], eq(total(self.nil(sort)), num(0)))
+        self.axiom(f"sum_append.{sort}", [s, x], eq(total(self.append(s, x)), total(s) + x), total(self.append(s, x)))
+        self.axiom(f"sum_concat.{sort}", [s, t], eq(total(self.concat(s, t)), total(s) + total(t)), total(self.concat(s, t)))
+        negative = quantify("exists", [i], and_((num(0) <= i, i < self.length(s), self.at(s, i) < 0)), [(self.at(s, i),)])
+        self.axiom(f"sum_nonneg.{sort}", [s], or_((num(0) <= total(s), negative)), total(s))
+        self.axiom(f"sum_update.{sort}", [s, i, x],
+                   implies(and_((num(0) <= i, i < self.length(s))),
+                           eq(total(self.update(s, i, x)), total(s) - self.at(s, i) + x)), total(self.update(s, i, x)))
+
+    def text_axioms(self) -> None:
+        s, t, u, i = var("s", TEXT), var("t", TEXT), var("u", TEXT), var("i", INT)
+
+        def less(a: Term, b: Term) -> Term:
+            return self.on("lt", a, b)
+
+        def within(a: Term, b: Term) -> Term:
+            return self.on("within", a, b)
+
+        point = self.at(s, i)
+        self.axiom("code_point", [s, i], implies(and_((num(0) <= i, i < self.length(s))),
+                                                 and_((num(0) <= point, point < num(CODE_POINTS)))), point)
+        self.axiom("lt_total", [s, t], and_((or_((less(s, t), eq(s, t), less(t, s))),
+                                             not_(and_((less(s, t), less(t, s)))))), less(s, t))
+        self.axiom("lt_irreflexive", [s], not_(less(s, s)), less(s, s))
+        self.axiom("lt_transitive", [s, t, u], implies(and_((less(s, t), less(t, u))), less(s, u)), (less(s, t), less(t, u)))
+        self.axiom("within_reflexive", [s], within(s, s), within(s, s))
+        self.axiom("within_concat", [s, t, u], implies(or_((within(u, s), within(u, t))), within(u, self.concat(s, t))),
+                   within(u, self.concat(s, t)))
+        self.axiom("within_len", [s, t], implies(within(s, t), self.length(s) <= self.length(t)), within(s, t))
+
+    # --- text ----------------------------------------------------------------------------------------------
+
+    def text(self, value: str) -> Term:
+        """A literal is a constant with known length, content and order among the literals."""
+        sort = self.sort(Prim("str"))
+        if not value:
+            return self.nil(sort)
+        if value not in self.texts:
+            name = f"text.{len(self.texts)}"
+            self.declare(name, (), sort)
+            new = self.call(name)
+            needs = (frozenset({name}),)
+            content = [eq(self.length(new), num(len(value))), *(eq(self.at(new, num(i)), num(ord(c))) for i, c in enumerate(value))]
+            self.axioms.append(Axiom(f"literal {value!r}", and_(content), needs))
+            for other, term in self.texts.items():
+                low, high = (term, new) if other < value else (new, term)
+                order = and_((not_(eq(low, high)), self.on("lt", low, high)))
+                self.axioms.append(Axiom("literal order", order, (frozenset({name, term.op}),)))
+            self.texts[value] = new
+        return self.texts[value]
+
+    def digits(self, n: Term) -> Term:
+        """`str(n)`"""
+        sort = self.sort(Prim("str"))
+        if "digits" not in self.functions:
+            self.declare("digits", (INT,), sort)
+            self.declare(DIGIT_LIMIT, (), INT)
+            m, k = var("n", INT), var("m", INT)
+            text = self.call("digits", m)
+            self.axiom("digits_len", [m], num(1) <= self.length(text), text)
+            self.axiom("digits_injective", [m, k], implies(eq(text, self.call("digits", k)), eq(m, k)), (text, self.call("digits", k)))
+            self.axiom("digit_limit", [], num(DIGIT_LIMIT_AT_LEAST) <= self.call(DIGIT_LIMIT))
+        return self.call("digits", n)
+
+    # --- iterators as sequences ----------------------------------------------------------------------------
+
+    def range(self, low: Term, high: Term) -> Term:
+        """`range(low, high)`"""
+        sort = self.sequence_of(INT)
+        if "range" not in self.functions:
+            self.declare("range", (INT, INT), sort)
+            a, b, i, n = var("a", INT), var("b", INT), var("i", INT), var("n", INT)
+            whole = self.call("range", a, b)
+            size = self.length(whole)
+            self.axiom("len_range", [a, b], eq(size, ite(a <= b, b - a, num(0))), whole)
+            self.axiom("at_range", [a, b, i], implies(and_((num(0) <= i, i < b - a)), eq(self.at(whole, i), a + i)), self.at(whole, i))
+            self.axiom("take_range", [a, b, n], implies(and_((num(0) <= n, n <= b - a)),
+                                                        eq(self.take(whole, n), self.call("range", a, a + n))), self.take(whole, n))
+        return self.call("range", low, high)
+
+    def paired(self, first: Term, second: Term) -> Term:
+        """`zip(first, second)` for sequences of equal length."""
+        left, right = self.elements[first.sort], self.elements[second.sort]
+        pair = self.product((left, right))
+        sort = self.sequence_of(pair)
+        name = f"zip<{first.sort},{second.sort}>"
+        if name not in self.functions:
+            self.declare(name, (first.sort, second.sort), sort)
+            s, t, i, n = var("s", first.sort), var("t", second.sort), var("i", INT), var("n", INT)
+            whole = self.call(name, s, t)
+            level = eq(self.length(s), self.length(t))
+            self.axiom(f"len_{name}", [s, t], implies(level, eq(self.length(whole), self.length(s))), whole)
+            self.axiom(f"at_{name}", [s, t, i], implies(and_((level, num(0) <= i, i < self.length(s))),
+                                                        eq(self.at(whole, i), self.new(pair, (self.at(s, i), self.at(t, i))))),
+                       self.at(whole, i))
+            self.axiom(f"take_{name}", [s, t, n],
+                       implies(and_((level, num(0) <= n, n <= self.length(s))),
+                               eq(self.take(whole, n), self.call(name, self.take(s, n), self.take(t, n)))), self.take(whole, n))
+        return self.call(name, first, second)
+
+    # --- further functions, declared when first used -----------------------------------------------------------
+
+    def filled(self, sort: str, x: Term, n: Term) -> Term:
+        """`[x] * n`"""
+        name = f"filled.{sort}"
+        if name not in self.functions:
+            self.declare(name, (x.sort, INT), sort)
+            y, m, i = var("x", x.sort), var("n", INT), var("i", INT)
+            whole = self.call(name, y, m)
+            self.axiom(f"len_{name}", [y, m], eq(self.length(whole), ite(num(0) <= m, m, num(0))), whole)
+            self.axiom(f"at_{name}", [y, m, i], implies(and_((num(0) <= i, i < m)), eq(self.at(whole, i), y)), self.at(whole, i))
+        return self.call(name, x, n)
+
+    def sorted(self, s: Term) -> Term:
+        """`sorted(s)` for integers and text."""
+        name = f"sorted.{s.sort}"
+        element = self.elements[s.sort]
+        if element not in (INT, TEXT):
+            raise Unsupported("sorting anything but integers and text")
+        if name not in self.functions:
+            self.declare(name, (s.sort,), s.sort)
+            t, x, i, j = var("s", s.sort), var("x", element), var("i", INT), var("j", INT)
+            whole = self.call(name, t)
+            low, high = self.at(whole, i), self.at(whole, j)
+            ordered = low <= high if element == INT else not_(self.on("lt", high, low))
+            self.axiom(f"len_{name}", [t], eq(self.length(whole), self.length(t)), whole)
+            self.axiom(f"count_{name}", [t, x], eq(self.on("count", whole, x), self.on("count", t, x)), self.on("count", whole, x))
+            self.axiom(f"contains_{name}", [t, x], eq(self.contains(whole, x), self.contains(t, x)), self.contains(whole, x))
+            self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
+        return self.call(name, s)
+
+    def extremum(self, which: str, s: Term) -> Term:
+        """`min(s)` or `max(s)` for a sequence of integers that is not empty."""
+        name = f"{which}.{s.sort}"
+        if self.elements[s.sort] != INT or s.sort == TEXT:
+            raise Unsupported(f"`{which}` of anything but integers")
+        if name not in self.functions:
+            self.declare(name, (s.sort,), INT)
+            t, i = var("s", s.sort), var("i", INT)
+            best, x = self.call(name, t), self.at(t, i)
+            self.axiom(f"{name}.element", [t], implies(num(0) < self.length(t), self.contains(t, best)), best)
+            self.axiom(f"{name}.bound", [t, i], implies(and_((num(0) <= i, i < self.length(t))), best <= x if which == "min" else x <= best),
+                       (best, x))
+        return self.call(name, s)
+
+    def number(self, text: Term) -> tuple[Term, Term]:
+        """`int(text)`: whether it succeeds, and the result."""
+        if "number" not in self.functions:
+            self.declare("number", (TEXT,), INT)
+            self.declare("numeric", (TEXT,), BOOL)
+            n = var("n", INT)
+            shown = self.digits(n)
+            limit = self.call(DIGIT_LIMIT)
+            self.axiom("number_digits", [n], implies(and_((num(0) - limit < n, n < limit)), and_((
+                self.call("numeric", shown), eq(self.call("number", shown), n)))), shown)
+        return self.call("numeric", text), self.call("number", text)
+
+    def opaque(self, name: str, args: Sequence[Term], sort: str) -> Term:
+        """A deterministic function about which nothing is known."""
+        full = f"{name}({','.join(a.sort for a in args)})"
+        if full not in self.functions:
+            self.declare(full, [a.sort for a in args], sort)
+        return self.call(full, *args)
+
+    # --- queries -------------------------------------------------------------------------------------------
+
+    def relevant(self, terms: Iterable[Term], extra: Sequence[Axiom] = ()) -> tuple[list[Axiom], frozenset[str]]:
+        """The axioms whose triggers can match, and every symbol used. The order is that of declaration."""
+        known = set(symbols_of(terms))
+        waiting = [*self.axioms, *extra]
+        chosen: set[int] = set()
+        while True:
+            added = [i for i, a in enumerate(waiting) if i not in chosen and any(n <= known for n in a.needs)]
+            if not added:
+                return [waiting[i] for i in sorted(chosen)], frozenset(known)
+            chosen.update(added)
+            for i in added:
+                known |= symbols_of([waiting[i].formula])
+
+
+def lexicographic(left: Sequence[Term], right: Sequence[Term]) -> Term:
+    """The measure `left` is smaller than `right`, which is not negative."""
+    result = not_(TRUE)
+    for a, b in reversed(list(zip(left, right, strict=True))):
+        result = or_((and_((num(0) <= b, compare("<", a, b))), and_((eq(a, b), result))))
+    return result
+

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from adder.tool.source import Span
+from adder.tool.types.ty import UNKNOWN, Ty
 
 # --- places and operands ----------------------------------------------------------------------------
 
@@ -63,9 +64,11 @@ class Global:
 
 @dataclass(frozen=True, slots=True)
 class Use:
+    """`ty` is what the checker knows about the value here. It can be narrower than the type of the place."""
     place: Place
     mode: Mode = "copy"
     span: Span | None = field(default=None, compare=False)
+    ty: Ty = field(default=UNKNOWN, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +201,14 @@ class Comprehension:
     parts: tuple[Arg, ...]              # the element, or the key and the value
 
 
-type Value = Load | Op | Call | CallValue | Build | Comprehension
+@dataclass(frozen=True, slots=True)
+class Old:
+    """`old(...)`: the statements and the operand are evaluated in the state at the entry of the function."""
+    before: Block
+    arg: Arg
+
+
+type Value = Load | Op | Call | CallValue | Build | Comprehension | Old
 
 
 # --- patterns -------------------------------------------------------------------------------------------
@@ -248,6 +258,7 @@ class Let:
     target: str | None
     value: Value
     span: Span = field(compare=False)
+    ty: Ty = field(default=UNKNOWN, compare=False)      # the type of the value
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,11 +310,13 @@ class While:
 
 @dataclass(frozen=True, slots=True)
 class For:
+    """`done` is the name under which specifications see the elements already consumed."""
     target: Target
     source: Iterator
     ghost: Ghost | None
     body: Block
     span: Span = field(compare=False)
+    done: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,3 +410,12 @@ class FunctionBody:
     name: str
     params: tuple[Param, ...]
     body: Block
+
+
+@dataclass(frozen=True, slots=True)
+class Formula:
+    """A specification expression."""
+    before: Block
+    arg: Arg
+    text: str
+    span: Span = field(compare=False)

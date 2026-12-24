@@ -1,0 +1,1332 @@
+"""Symbolic execution of BIR by value. It mirrors `bir/model.py`, and turns every check into a goal or an exit.
+
+In the ordinary mode, variables become constants with an equation, joins are guarded facts, and goals are recorded.
+In the pure mode, which gives the meaning of specifications and definitions, everything is one term and there are
+no goals. A specification is executed in both: once for the goals that make it well defined, once for its term.
+"""
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
+
+from adder.tool.bir import ir
+from adder.tool.source import Span
+from adder.tool.types import table
+from adder.tool.types.ty import (
+    BOOL, INT, NEVER, NONE, STR, Exc, ListOf, Record, TupleFix, TupleOf, Ty, Union, Unknown, element, members,
+    runtime_class, show,
+)
+from adder.tool.vc.contracts import RESULT, Raises, clauses
+from adder.tool.vc.state import Exit, Order, State, assigned, path_condition
+from adder.tool.vc.terms import BOOL as BOOL_SORT
+from adder.tool.vc.terms import (
+    FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var, variables,
+)
+from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, Unsupported, lexicographic
+from adder.tool.vc.values import Binding, Lazy, Val, View, is_sequence, joined
+
+if TYPE_CHECKING:
+    from adder.tool.vc.module import Context
+
+INDEX_LIMIT = 2**63
+MAX_POWER = 4
+_TOTAL_TEXT_METHODS = frozenset({
+    "startswith", "endswith", "find", "rfind", "count", "removeprefix", "removesuffix", "strip", "lstrip", "rstrip",
+    "upper", "lower", "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
+})
+
+
+@dataclass(frozen=True, slots=True)
+class Goal:
+    kind: str
+    span: Span
+    text: str
+    facts: tuple[Term, ...]
+    claim: Term
+
+
+class Executor:
+    """`unfolding`: functions whose applications must not be unfolded again, because their definition is being built."""
+
+    def __init__(self, context: Context, function: str, pure: bool = False, unfolding: frozenset[str] = frozenset()) -> None:
+        self.context = context
+        self.theory = context.theory
+        self.values = context.values
+        self.function = function
+        self.goals: list[Goal] = []
+        self.assumed: list[Span] = []
+        self.state: State | None = State({})
+        self.entry: Mapping[str, Binding] = {}
+        self.sinks: list[list[Exit]] = []
+        self.catching: list[frozenset[str]] = []
+        self.handling: list[Exit] = []
+        self.measure: tuple[Term, ...] | None = None
+        self.pure = pure
+        self.unfolding = unfolding
+        self.depth = 0
+
+    # --- the current state --------------------------------------------------------------------------------
+
+    @property
+    def now(self) -> State:
+        assert self.state is not None
+        return self.state
+
+    @property
+    def reachable(self) -> bool:
+        return self.state is not None
+
+    def assume(self, *facts: Term) -> None:
+        self.state = self.now.knowing(*facts)
+
+    def prove(self, kind: str, claim: Term, span: Span, text: str) -> None:
+        """Record a goal, and rely on it from here on."""
+        if self.pure:
+            return
+        if claim not in (TRUE, *self.now.facts):
+            self.goals.append(Goal(kind, span, text, self.now.facts, claim))
+        self.assume(claim)
+
+    def leave(self, kind: str, value: Val | None = None, exception: str = "") -> None:
+        self.sinks[-1].append(Exit(kind, self.now, value, exception))
+        self.state = None
+
+    def succeeds(self, holds: Term, error: str, asserts: bool, span: Span, text: str) -> None:
+        """An operation that raises `error` unless `holds`."""
+        if self.pure:
+            return
+        if asserts or not any(error in names for names in self.catching):
+            self.prove(f"no {error}", holds, span, text)
+            return
+        before = self.now
+        self.state = before.branch(not_(holds))
+        if self.state is not None:
+            self.leave("raise", Val(self.exception(error, ()), Exc(error)), error)
+        self.state = before.branch(holds) or before.knowing(FALSE)
+
+    def exception(self, name: str, args: Sequence[Term]) -> Term:
+        return self.theory.new(self.theory.sort(Exc(name)), args)
+
+    @contextmanager
+    def sink(self) -> Generator[list[Exit]]:
+        found: list[Exit] = []
+        self.sinks.append(found)
+        try:
+            yield found
+        finally:
+            self.sinks.pop()
+
+    @contextmanager
+    def aside(self, state: State, pure: bool) -> Generator[None]:
+        """Execute from another state and come back. Goals are kept unless `pure`."""
+        saved = self.state, self.pure, self.catching
+        self.state, self.pure, self.catching = state, pure, []
+        try:
+            yield
+        finally:
+            self.state, self.pure, self.catching = saved
+
+    def fresh(self, name: str, ty: Ty) -> Val:
+        return Val(self.context.fresh(name, self.theory.sort(ty)), ty)
+
+    def unknown(self, name: str, ty: Ty) -> Val:
+        """A new value of which only the type is known."""
+        value = self.fresh(name, ty)
+        self.assume(self.context.refinements.of_type(value))
+        return value
+
+    # --- joins ----------------------------------------------------------------------------------------------
+
+    def join(self, condition: Term, before: State, then: State | None, orelse: State | None) -> State | None:
+        if then is None or orelse is None:
+            return then or orelse
+        known = len(before.facts)
+        facts = list(before.facts)
+        for guard, side in ((condition, then), (not_(condition), orelse)):
+            facts += [f if f in self.context.definitions else implies(guard, f) for f in side.facts[known:]]
+        env: dict[str, Binding] = {}
+        self.state = State({}, tuple(dict.fromkeys(f for f in facts if f != TRUE)), before.path)
+        for name, a in then.env.items():
+            b = orelse.env.get(name)
+            if b is None:
+                continue
+            if a is b or a == b:
+                env[name] = a
+            elif isinstance(a, Val) and isinstance(b, Val):
+                try:
+                    want = joined(a.ty, b.ty)
+                    left, right = self.values.coerce(a, want), self.values.coerce(b, want)
+                except Unsupported:
+                    continue                                                    # reported if the variable is used
+                env[name] = self.named(name, Val(ite(condition, left.term, right.term), want))
+        return replace(self.now, env=env)
+
+    def merge(self, states: Sequence[State], before: State) -> State | None:
+        """Join states that no single condition tells apart, each under a flag of its own."""
+        if len(states) < 2:
+            return states[0] if states else None
+        first, *rest = states
+        flag = self.context.fresh("way", BOOL_SORT)
+        shared = 0
+        while all(shared < len(s.facts) for s in (first, before)) and first.facts[shared] == before.facts[shared]:
+            shared += 1
+        start = replace(before, facts=before.facts[:shared])
+        return self.join(flag, start, first, self.merge(rest, before))
+
+    def named(self, name: str, value: Val) -> Val:
+        """Give a compound value a name, so that terms stay small."""
+        if self.pure or name.startswith("%") or not value.term.args or value.term.sort == BOOL_SORT:
+            return value
+        new = self.fresh(name, value.ty)
+        definition = eq(new.term, value.term)
+        self.context.definitions.add(definition)
+        self.assume(definition)
+        return new
+
+    # --- operands ---------------------------------------------------------------------------------------------
+
+    def binding(self, arg: ir.Arg) -> Binding:
+        match arg:
+            case ir.Const(value):
+                return self.values.constant(value)
+            case ir.Global(name):
+                return self.context.constant(name)
+            case ir.Use(place, _, _, ty):
+                found = self.lookup(place.root) if not place.path else self.load(place)
+                if isinstance(found, Lazy) or isinstance(ty, Unknown) or found.ty == ty:
+                    return found
+                return self.values.coerce(found, ty)
+            case ir.Iterate(source):
+                return self.whole(self.view(source))
+            case _:
+                raise Unsupported("functions as values")
+
+    def value(self, arg: ir.Arg) -> Val:
+        found = self.binding(arg)
+        return self.image(found) if isinstance(found, Lazy) else found
+
+    def truth(self, arg: ir.Arg) -> Term:
+        return self.values.coerce(self.value(arg), BOOL).term
+
+    def integer(self, arg: ir.Arg) -> Term:
+        return self.values.coerce(self.value(arg), INT).term
+
+    def lookup(self, name: str) -> Binding:
+        if name not in self.now.env:
+            raise Unsupported(f"the value of `{name.partition('%')[0] or 'a temporary'}` here")
+        return self.now.env[name]
+
+    def root(self, name: str) -> Val:
+        found = self.lookup(name)
+        return self.image(found) if isinstance(found, Lazy) else found
+
+    def load(self, place: ir.Place) -> Val:
+        value = self.root(place.root)
+        for projection in place.path:
+            value = self.project(value, projection)
+        return value
+
+    def project(self, value: Val, projection: ir.Projection) -> Val:
+        match projection:
+            case ir.Field(name):
+                return self.values.field(value, name)
+            case ir.Item(position):
+                return self.values.over(value, lambda t: isinstance(t, TupleFix) and position < len(t.items),
+                                        lambda v: self.values.component(v, position))
+            case ir.At(index):
+                assert index is not None
+                return self.element(value, self.integer(index))
+
+    def indexable(self, value: Val) -> Val:
+        """A value whose elements have positions; a fixed tuple becomes a sequence."""
+        ty = value.ty
+        if isinstance(ty, Union):
+            fitting = [m for m in ty.members if is_sequence(m) or m == STR]
+            if len(fitting) == 1:
+                return self.values.coerce(value, fitting[0])
+        if isinstance(ty, TupleFix):
+            elem = element(ty)
+            if elem is not None:
+                return self.values.coerce(value, TupleOf(elem))
+        if is_sequence(ty) or ty == STR:
+            return value
+        raise Unsupported(f"elements of `{show(ty)}`")
+
+    def position(self, index: Term, length: Term) -> Term:
+        """An index counted from the end if negative."""
+        known = value_of(index)
+        if known is not None:
+            return index if known >= 0 else length + index
+        if Order(self.now.facts).nonnegative(index):
+            return index
+        return ite(compare("<", index, num(0)), length + index, index)
+
+    def element(self, value: Val, index: Term) -> Val:
+        base = self.indexable(value)
+        item = self.theory.at(base.term, self.position(index, self.theory.length(base.term)))
+        if base.ty == STR:
+            return self.values.character(item)
+        elem = element(base.ty)
+        assert elem is not None
+        return Val(item, elem)
+
+    def in_range(self, value: Val, index: Term) -> Term:
+        length = self.theory.length(self.indexable(value).term)
+        return and_((num(0) - length <= index, index < length))
+
+    def check_place(self, place: ir.Place, asserts: bool, span: Span) -> None:
+        value = self.root(place.root)
+        for projection in place.path:
+            if isinstance(projection, ir.At):
+                assert projection.index is not None
+                index = self.integer(projection.index)
+                self.succeeds(self.in_range(value, index), "IndexError", asserts, span, self.context.source(span))
+            value = self.project(value, projection)
+
+    def update(self, place: ir.Place, new: Val) -> None:
+        name = place.root
+        old = self.root(name)
+        value = self.named(name, self.replaced(old, place.path, new))
+        self.state = self.now.bind(name, value)
+
+    def replaced(self, value: Val, path: tuple[ir.Projection, ...], new: Val) -> Val:
+        if not path:
+            return self.values.coerce(new, value.ty)
+        first, *rest = path
+        if isinstance(first, ir.Item) and isinstance(value.ty, TupleFix):
+            parts = [self.values.component(value, i) for i in range(len(value.ty.items))]
+            parts[first.index] = self.replaced(parts[first.index], tuple(rest), new)
+            return self.values.tuple(parts)
+        if isinstance(first, ir.At) and isinstance(value.ty, ListOf) and first.index is not None:
+            index = self.position(self.integer(first.index), self.theory.length(value.term))
+            inner = self.replaced(Val(self.theory.at(value.term, index), value.ty.elem), tuple(rest), new)
+            return Val(self.theory.update(value.term, index, inner.term), value.ty)
+        raise Unsupported(f"changing a part of `{show(value.ty)}`")
+
+    def separate(self, args: Sequence[ir.Arg], span: Span) -> None:
+        """The obligation that rule S503 leaves: borrowed places with unknown indices do not overlap."""
+        uses = [a for a in args if isinstance(a, ir.Use) and a.mode != "copy"]
+        for i, first in enumerate(uses):
+            for second in uses[i + 1:]:
+                if "mut" in (first.mode, second.mode) and first.place.root == second.place.root:
+                    self.prove("disjoint", self.apart(first.place, second.place), span, self.context.source(span))
+
+    def apart(self, first: ir.Place, second: ir.Place) -> Term:
+        value = self.root(first.root)
+        differences: list[Term] = []
+        for a, b in zip(first.path, second.path, strict=False):
+            if isinstance(a, ir.At) and isinstance(b, ir.At) and a.index is not None and b.index is not None:
+                length = self.theory.length(self.indexable(value).term)
+                left, right = (self.position(self.integer(i), length) for i in (a.index, b.index))
+                differences.append(not_(eq(left, right)))
+            elif a != b:
+                return TRUE
+            value = self.project(value, a)
+        return or_(differences)
+
+    # --- iterators ----------------------------------------------------------------------------------------------
+
+    def view(self, source: ir.Iterator) -> View:
+        match source:
+            case ir.Elements(of, "elements"):
+                return self.view_of(self.value(of))
+            case ir.Range(args):
+                return self.view_of_range([self.integer(a) for a in args])
+            case ir.Enumerate(inner, start):
+                view, first = self.view(inner), self.integer(start)
+                numbers = View(view.count, lambda i: Val(first + i, INT), lambda: self.theory.range(first, first + view.count),
+                               lambda raw: Val(raw, INT))
+                return self.paired([numbers, view])
+            case ir.Zip(sources):
+                return self.paired([self.view(s) for s in sources])
+            case ir.Reversed(inner):
+                view = self.view(inner)
+                return View(view.count, lambda i: view.item(view.count - 1 - i),
+                            lambda: self.theory.on("reversed", view.whole()), view.wrap)
+            case _:
+                raise Unsupported("iterating over a dictionary")
+
+    def view_of(self, value: Val) -> View:
+        base = self.indexable(value)
+        elem = element(base.ty)
+        assert elem is not None
+
+        def wrap(raw: Term) -> Val:
+            return self.values.character(raw) if base.ty == STR else Val(raw, elem)
+
+        return View(self.theory.length(base.term), lambda i: wrap(self.theory.at(base.term, i)), lambda: base.term, wrap)
+
+    def view_of_range(self, args: Sequence[Term]) -> View:
+        low, high = (num(0), args[0]) if len(args) == 1 else (args[0], args[1])
+        if len(args) == 3 and args[2] != num(1):
+            raise Unsupported("`range` with a step")
+        count = high - low if Order(self.now.facts).at_most(low, high) else ite(low <= high, high - low, num(0))
+        return View(count, lambda i: Val(low + i, INT), lambda: self.theory.range(low, high), lambda raw: Val(raw, INT))
+
+    def paired(self, views: Sequence[View]) -> View:
+        if len(views) != 2:
+            raise Unsupported("`zip` of more than two iterables")
+        first, second = views
+
+        def wrap(raw: Term) -> Val:
+            parts = [view.wrap(self.theory.part(raw, i)) for i, view in enumerate(views)]
+            if all(p.term == self.theory.part(raw, i) for i, p in enumerate(parts)):
+                return Val(raw, TupleFix(tuple(p.ty for p in parts)))
+            return self.values.tuple(parts)
+
+        return View(first.count, lambda i: self.values.tuple((first.item(i), second.item(i))),
+                    lambda: self.theory.paired(first.whole(), second.whole()), wrap)
+
+    def check_iterator(self, source: ir.Iterator, span: Span) -> None:
+        """The obligations of an iterator: `zip` with `strict=True` needs equal lengths."""
+        if isinstance(source, ir.Zip):
+            counts = [self.view(s).count for s in source.sources]
+            self.prove("equal lengths", and_(eq(counts[0], c) for c in counts[1:]), span, self.context.source(span))
+        inner = source.sources if isinstance(source, ir.Zip) else \
+            (source.source,) if isinstance(source, (ir.Enumerate, ir.Reversed)) else ()
+        for part in inner:
+            self.check_iterator(part, span)
+
+    def whole(self, view: View) -> Val:
+        """The elements of an iterator as a sequence."""
+        return self.collect(view, lambda item: (TRUE, item), None)
+
+    def bind_target(self, target: ir.Target, value: Val) -> None:
+        match target:
+            case None:
+                pass
+            case ir.Bind(name):
+                self.state = self.now.bind(name, value)
+            case _:
+                for i, part in enumerate(target):
+                    if part is not None:
+                        self.bind_target(part, self.project(value, ir.Item(i)))
+
+    # --- comprehensions ---------------------------------------------------------------------------------------------
+
+    def image(self, lazy: Lazy, want: Ty | None = None) -> Val:
+        """The sequence that a comprehension builds."""
+        comprehension = lazy.comprehension
+        if comprehension.kind != "list":
+            raise Unsupported("dictionary comprehensions")
+        if len(comprehension.clauses) != 1:
+            raise Unsupported("a sequence built by a comprehension with more than one `for`")
+        clause = comprehension.clauses[0]
+
+        def make(item: Val) -> tuple[Term, Val]:
+            self.bind_target(clause.target, item)
+            condition = self.conditions(clause)
+            self.block(comprehension.body)
+            return condition, self.value(comprehension.parts[0])
+
+        with self.aside(replace(self.now, env=lazy.env), pure=True):
+            self.block(clause.before)
+            return self.collect(self.view(clause.source), make, want)
+
+    def conditions(self, clause: ir.Clause) -> Term:
+        found: list[Term] = []
+        for before, condition in clause.conditions:
+            self.block(before)
+            test = self.truth(condition)
+            found.append(test)
+            self.state = self.now.branch(test) or self.now.knowing(FALSE)
+        return and_(found)
+
+    def collect(self, view: View, make: Callable[[Val], tuple[Term, Val]], want: Ty | None) -> Val:
+        """`[e for x in view if p]`, where `make` gives `p` and `e` for an element."""
+        raw = view.whole()
+        self.depth += 1
+        x = var(f"x@{self.depth}", self.theory.elements[raw.sort])
+        with self.aside(self.now, pure=True):
+            condition, item = make(view.wrap(x))
+        self.depth -= 1
+        if want is not None:
+            item = self.values.coerce(item, want)
+        ty = ListOf(item.ty)
+        if condition == TRUE and item.term == x:
+            return Val(raw, ty)
+        return Val(self.context.image(raw, x, condition, item.term, self.theory.sort(ty)), ty)
+
+    def quantified(self, kind: Literal["forall", "exists"], lazy: Lazy) -> Term:
+        """`all(...)` or `any(...)` over a comprehension."""
+        comprehension = lazy.comprehension
+        bound: list[Term] = []
+        guards: list[Term] = []
+
+        def limit(*facts: Term) -> None:
+            guards.extend(facts)
+            self.assume(*facts)
+
+        def clause(rest: Sequence[ir.Clause]) -> Term:
+            if not rest:
+                self.block(comprehension.body)
+                return self.truth(comprehension.parts[0])
+            first, *others = rest
+            self.block(first.before)
+            self.depth += 1
+            k = var(f"k@{self.depth}", "Int")
+            bound.append(k)
+            if isinstance(first.source, ir.Range) and len(first.source.args) < 3:
+                args = [self.integer(a) for a in first.source.args]
+                low, high = (num(0), args[0]) if len(args) == 1 else args
+                limit(low <= k, k < high)
+                item = Val(k, INT)
+            else:
+                view = self.view(first.source)
+                limit(num(0) <= k, k < view.count)
+                item = view.item(k)
+            self.bind_target(first.target, item)
+            guards.append(self.conditions(first))
+            result = clause(others)
+            self.depth -= 1
+            return result
+
+        with self.aside(replace(self.now, env=lazy.env), pure=True):
+            body = clause(comprehension.clauses)
+            guard = and_(guards)
+        inner = implies(guard, body) if kind == "forall" else and_((guard, body))
+        return quantify(kind, bound, inner, self.triggers(bound, inner))
+
+    def triggers(self, bound: Sequence[Term], body: Term) -> list[tuple[Term, ...]]:
+        """Patterns: applications of declared functions that together contain every bound variable."""
+        wanted = frozenset(bound)
+        candidates: list[tuple[Term, frozenset[Term]]] = []
+        for term in subterms([body]):
+            if term.op not in self.theory.functions or term.sort == BOOL_SORT and term.op.startswith("equal."):
+                continue
+            inside = frozenset(variables(term)) & wanted
+            if inside and all(t.op in self.theory.functions or t.kind == "var" or not frozenset(variables(t)) & wanted
+                              for t in subterms([term])):
+                candidates.append((term, inside))
+        candidates.sort(key=lambda c: (len(list(subterms([c[0]]))), repr(c[0])))
+        single = [t for t, inside in candidates if inside == wanted]
+        if single:
+            smallest = [t for t in single if not any(o != t and o in set(subterms([t])) for o in single)]
+            return [(t,) for t in smallest]
+        chosen: list[Term] = []
+        missing = set(wanted)
+        for term, inside in candidates:
+            if inside & missing:
+                chosen.append(term)
+                missing -= inside
+        return [] if missing else [tuple(chosen)]
+
+    def check_comprehension(self, comprehension: ir.Comprehension, span: Span) -> None:
+        """The body must be defined for an arbitrary element."""
+        if self.pure:
+            return
+
+        def clause(rest: Sequence[ir.Clause]) -> None:
+            if not rest:
+                self.block(comprehension.body)
+                return
+            first, *others = rest
+            self.block(first.before)
+            self.check_iterator(first.source, span)
+            view = self.view(first.source)
+            k = self.context.fresh("k", "Int")
+            self.assume(num(0) <= k, k < view.count)
+            item = view.item(k)
+            self.assume(self.context.refinements.of_type(item))
+            self.bind_target(first.target, item)
+            for before, condition in first.conditions:
+                self.block(before)
+                self.state = self.now.branch(self.truth(condition))
+                if self.state is None:
+                    return
+            clause(others)
+
+        with self.aside(self.now, pure=False):
+            clause(comprehension.clauses)
+
+    # --- specifications ------------------------------------------------------------------------------------------------
+
+    def formula(self, formula: ir.Formula, env: Mapping[str, Binding], entry: Mapping[str, Binding] | None = None) -> Term:
+        """The meaning of a specification expression in `env`. `old(...)` refers to `entry`."""
+        return self.meaning(formula, env, entry).term
+
+    def meaning(self, formula: ir.Formula, env: Mapping[str, Binding], entry: Mapping[str, Binding] | None = None) -> Val:
+        saved, self.entry = self.entry, self.entry if entry is None else entry
+        with self.aside(State(env, self.now.facts), pure=True):
+            self.block(formula.before)
+            result = self.value(formula.arg)
+        self.entry = saved
+        return result
+
+    def defined(self, formula: ir.Formula, env: Mapping[str, Binding]) -> None:
+        """Goals for the operations inside a specification expression."""
+        if not self.pure:
+            with self.aside(State(env, self.now.facts), pure=False):
+                self.block(formula.before)
+
+    def establish(self, kind: str, formula: ir.Formula, env: Mapping[str, Binding]) -> None:
+        self.defined(formula, env)
+        self.prove(kind, self.formula(formula, env), formula.span, formula.text)
+
+    # --- right-hand sides -------------------------------------------------------------------------------------------------
+
+    def evaluate(self, value: ir.Value, ty: Ty, span: Span) -> Binding:
+        match value:
+            case ir.Load(arg):
+                return self.binding(arg)
+            case ir.Op():
+                return self.operation(value, ty, span)
+            case ir.Call(function, args, asserts):
+                return self.call(function, args, asserts, span)
+            case ir.Build(kind, args):
+                return self.build(kind, [self.value(a) for a in args], ty, span)
+            case ir.Comprehension():
+                self.check_comprehension(value, span)
+                return Lazy(value, self.now.env)
+            case ir.Old(before, arg):
+                with self.aside(replace(self.now, env={**self.now.env, **self.entry}), self.pure):
+                    self.block(before)
+                    return self.binding(arg)
+            case ir.CallValue():
+                raise Unsupported("functions as values")
+
+    def build(self, kind: str, args: Sequence[Val], ty: Ty, span: Span) -> Val:
+        if kind == "tuple":
+            wanted = next((m for m in members(ty) if isinstance(m, TupleOf)), None)
+            made = self.values.tuple(args) if args else Val(self.theory.nil(self.theory.sort(TupleOf(INT))), TupleOf(NEVER))
+            return made if wanted is None or isinstance(wanted.elem, Unknown) else self.values.coerce(made, wanted)
+        if kind == "list":
+            wanted_list = next((m for m in members(ty) if isinstance(m, ListOf)), None)
+            if wanted_list is None:
+                raise Unsupported("a list of unknown type")
+            return self.values.sequence([self.values.coerce(a, wanted_list.elem) for a in args], wanted_list)
+        if kind == "dict":
+            raise Unsupported("dictionaries")
+        fields = self.context.module.records[kind].fields
+        parts = [self.values.coerce(a, f.ty) for f, a in zip(fields, args, strict=True)]
+        annotations = self.context.refinements.field_annotations(kind)
+        for field, part in zip(fields, parts, strict=True):
+            self.prove("refinement", self.context.refinements.of_annotation(annotations[field.name], part), span,
+                       f"{field.name}: {self.context.shown(annotations[field.name])}")
+        return Val(self.theory.new(self.theory.sort(Record(kind)), [p.term for p in parts]), Record(kind))
+
+    # --- calls --------------------------------------------------------------------------------------------------------------
+
+    def call(self, name: str, args: Sequence[ir.Arg], asserts: bool, span: Span) -> Val:
+        fn = self.context.functions[name]
+        contract = self.context.contract(name)
+        plain = not fn.procedure and not fn.lemma
+        if self.pure and not plain:
+            raise Unsupported(f"a call of `{name}` in a definition")
+        self.separate(args, span)
+        given = {p.name: self.values.coerce(self.value(a), p.ty) for p, a in zip(fn.params, args, strict=True)}
+        text = self.context.source(span)
+        for param in fn.params:
+            self.prove("refinement", self.context.parameter_condition(fn, param.name, given[param.name]), span, text)
+        if not self.pure:
+            for clause in contract.requires:
+                self.prove("precondition", self.formula(clause, given, given), span, f"{name} requires {clause.text}")
+            self.check_decrease(name, given, span, text)
+        after = dict(given)
+        for param in fn.params:
+            if param.mode == "mut":
+                after[param.name] = self.unknown(param.name, param.ty)
+                self.assume(self.context.parameter_condition(fn, param.name, after[param.name]))
+        changed = [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
+        if not self.pure:
+            self.raised(name, given, after, changed, asserts, span, text)
+        if plain:
+            terms = [given[p.name].term for p in fn.params]
+            result = Val(self.context.apply(name, terms, name in self.unfolding), fn.result)
+        else:
+            result = self.unknown(name, fn.result)
+            self.assume(self.context.result_condition(fn, result))
+            env = {**after, RESULT: result}
+            for clause in contract.ensures:
+                self.assume(self.formula(clause, env, given))
+        for place, changed_name in changed:
+            self.update(place, after[changed_name])
+        return result
+
+    def raised(self, name: str, given: Mapping[str, Val], after: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]],
+               asserts: bool, span: Span, text: str) -> None:
+        """The exits of a call by a declared exception. Afterwards, none of the conditions holds.
+
+        Several conditions can hold at once, and then any of the exceptions can be the one that is raised.
+        """
+        caught: list[tuple[Raises, Term]] = []
+        for clause in self.context.contract(name).raises:
+            condition = self.context.raise_condition(self, name, clause, given)
+            if asserts or not any(clause.exception in names for names in self.catching):
+                self.prove(f"no {clause.exception}", not_(condition), span, text)
+            else:
+                caught.append((clause, condition))
+        before = self.now
+        for clause, condition in caught:
+            self.state = before.branch(condition)
+            if self.state is not None:
+                error = self.unknown("error", Exc(clause.exception))
+                if clause.then is not None:
+                    self.assume(self.formula(clause.then, {**after, RESULT: error}, given))
+                for place, param in changed:
+                    self.update(place, after[param])
+                self.leave("raise", error, clause.exception)
+        self.state = before
+        for _, condition in caught:
+            self.state = self.now.branch(not_(condition)) or self.now.knowing(FALSE)
+
+    def check_decrease(self, name: str, given: Mapping[str, Val], span: Span, text: str) -> None:
+        if not self.context.recursive(self.function, name):
+            return
+        smaller = self.context.measure(self, name, given)
+        if smaller is None or self.measure is None or len(smaller) != len(self.measure):
+            self.prove("termination", FALSE, span, f"{text}: a recursive function needs `decreases(...)`")
+            return
+        self.prove("termination", lexicographic(smaller, self.measure), span, text)
+
+    # --- operations -----------------------------------------------------------------------------------------------------------
+
+    def operation(self, op: ir.Op, ty: Ty, span: Span) -> Binding:
+        first = op.args[0] if op.args else None
+        if op.name in ("all", "any"):
+            return Val(self.quantifier(op), BOOL)
+        if op.name == "trace":
+            return self.values.constant(None)
+        if op.name == "assume":
+            if not self.pure:
+                self.assumed.append(span)
+                self.assume(self.truth(op.args[0]))
+            return self.values.constant(None)
+        self.separate(op.args, span)
+        args = [self.value(a) for a in op.args]
+        for arg in op.args:
+            if isinstance(arg, ir.Iterate):
+                self.check_iterator(arg.source, span)
+        if op.name == "isinstance":
+            return Val(self.is_instance(args[0], op.names), BOOL)
+        count = len(args) - len(op.names)
+        keywords = dict(zip(op.names, args[count:], strict=True))
+        if isinstance(first, ir.Use) and first.mode == "mut":
+            result, new = self.procedure(op, args[0], args[1:count], keywords, span)
+            self.update(first.place, new)
+            return result
+        return self.compute(op, args[:count], keywords, ty, span)
+
+    def quantifier(self, op: ir.Op) -> Term:
+        kind: Literal["forall", "exists"] = "forall" if op.name == "all" else "exists"
+        found = self.binding(op.args[0])
+        if isinstance(found, Lazy):
+            return self.quantified(kind, found)
+        view = self.view_of(found)
+        self.depth += 1
+        k = var(f"k@{self.depth}", "Int")
+        self.depth -= 1
+        inside, body = and_((num(0) <= k, k < view.count)), view.item(k).term
+        inner = implies(inside, body) if kind == "forall" else and_((inside, body))
+        return quantify(kind, [k], inner, self.triggers([k], inner))
+
+    def is_instance(self, value: Val, names: Sequence[str]) -> Term:
+        return or_(test for test, part in self.values.cases(value) if runtime_class(part.ty) in names)
+
+    def includes(self, item: Val, container: Val) -> Term:
+        """`item in container`"""
+        if container.ty == STR:
+            return self.theory.on("within", self.values.coerce(item, STR).term, container.term)
+        base = self.indexable(container)
+        elem = element(base.ty)
+        assert elem is not None
+        classes = {runtime_class(m) for m in members(elem)}
+        return or_(and_((test, self.theory.contains(base.term, self.values.coerce(part, elem).term)))
+                   for test, part in self.values.cases(item) if runtime_class(part.ty) in classes)
+
+    def compute(self, op: ir.Op, args: list[Val], keywords: dict[str, Val], ty: Ty, span: Span) -> Val:
+        """An operation without effects (spec 7)."""
+        name, theory, values = op.name, self.theory, self.values
+        text = self.context.source(span)
+
+        def integers() -> list[Term]:
+            return [values.coerce(a, INT).term for a in args]
+
+        match name:
+            case "add" | "sub" | "mul" if all(a.ty == INT for a in args):
+                a, b = integers()
+                return Val(a + b if name == "add" else a - b if name == "sub" else mul(a, b), INT)
+            case "add":
+                want = STR if args[0].ty == STR else joined(self.indexable(args[0]).ty, self.indexable(args[1]).ty)
+                left, right = (values.coerce(a, want).term for a in args)
+                return Val(theory.concat(left, right), want)
+            case "mul":
+                return self.repeated(args, span, text)
+            case "floordiv" | "mod" | "divmod":
+                a, b = integers()
+                self.succeeds(not_(eq(b, num(0))), "ZeroDivisionError", op.asserts, span, text)
+                quotient, remainder = (Val(t, INT) for t in self.theory.division(a, b))
+                return quotient if name == "floordiv" else remainder if name == "mod" else values.tuple((quotient, remainder))
+            case "pow":
+                a, b = integers()
+                self.prove("exponent is not negative", num(0) <= b, span, text)
+                exponent = value_of(b)
+                if exponent is None or exponent > MAX_POWER:
+                    return Val(theory.opaque("pow", (a, b), "Int"), INT)
+                result = num(1)
+                for _ in range(exponent):
+                    result = mul(result, a)
+                return Val(result, INT)
+            case "neg" | "pos" | "abs":
+                (a,) = integers()
+                negated = num(0) - a
+                return Val(a if name == "pos" else negated if name == "neg" else ite(num(0) <= a, a, negated), INT)
+            case "not":
+                return Val(not_(values.coerce(args[0], BOOL).term), BOOL)
+            case "eq" | "ne":
+                same = values.equal(args[0], args[1])
+                return Val(same if name == "eq" else not_(same), BOOL)
+            case "lt" | "le":
+                return Val(values.less(args[0], args[1], name == "lt"), BOOL)
+            case "gt" | "ge":
+                return Val(values.less(args[1], args[0], name == "gt"), BOOL)
+            case "among":
+                return Val(or_(values.equal(args[0], x) for x in args[1:]), BOOL)
+            case "contains":
+                return Val(self.includes(args[0], args[1]), BOOL)
+            case "slice":
+                return self.sliced(args)
+            case "index":
+                index = values.coerce(args[1], INT).term
+                self.succeeds(self.in_range(args[0], index), "IndexError", op.asserts, span, text)
+                return self.element(args[0], index)
+            case "format" | "str":
+                return self.shown(args, op.asserts, span, text)
+            case "concat":
+                result = theory.nil(theory.sort(STR))
+                for i, part in enumerate(args):
+                    result = part.term if i == 0 else theory.concat(result, part.term)
+                return Val(result, STR)
+            case "len":
+                if isinstance(args[0].ty, TupleFix):
+                    return Val(num(len(args[0].ty.items)), INT)
+                return Val(theory.length(self.indexable(args[0]).term), INT)
+            case "min" | "max":
+                return self.extremum(name, args, keywords, op.asserts, span, text)
+            case "sum":
+                total = theory.on("sum", values.coerce(self.indexable(args[0]), TupleOf(INT)).term)
+                start = args[1] if len(args) > 1 else keywords.get("start")
+                return Val(total if start is None else start.term + total, INT)
+            case "sorted" if not keywords:
+                base = self.indexable(args[0])
+                elem = element(base.ty)
+                assert elem is not None
+                return Val(theory.sorted(base.term), ListOf(elem))
+            case "list" | "tuple":
+                return self.converted(name, args, ty)
+            case "int":
+                return self.to_integer(args[0], op.asserts, span, text)
+            case "ord":
+                self.prove("one character", eq(theory.length(args[0].term), num(1)), span, text)
+                return Val(theory.at(args[0].term, num(0)), INT)
+            case "chr":
+                (a,) = integers()
+                self.succeeds(and_((num(0) <= a, a < num(CODE_POINTS))), "ValueError", op.asserts, span, text)
+                theory.sort(STR)
+                return values.character(a)
+            case "clone" | "list.copy":
+                return args[0]
+            case "replace":
+                return self.changed(args[0], keywords, span)
+            case "list.count" | "tuple.count":
+                base = self.indexable(args[0])
+                elem = element(base.ty)
+                assert elem is not None
+                return Val(theory.on("count", base.term, values.coerce(args[1], elem).term), INT)
+            case _ if name.startswith("str."):
+                return self.text_method(name.removeprefix("str."), args)
+            case _:
+                raise Unsupported(f"`{name}`")
+
+    def repeated(self, args: Sequence[Val], span: Span, text: str) -> Val:
+        """`xs * n` for a sequence that is one element long by syntax."""
+        sequence, times = (args[1], args[0]) if args[0].ty == INT else (args[0], args[1])
+        n = times.term
+        self.prove("repetition fits", and_((num(-INDEX_LIMIT) <= n, n < num(INDEX_LIMIT))), span, text)
+        base = self.indexable(sequence)
+        nil = self.theory.nil(base.term.sort)
+        definition = base.term
+        if definition.op != f"append.{base.term.sort}" or definition.args[0] != nil:
+            raise Unsupported("repeating a sequence of more than one element")
+        return Val(self.theory.filled(base.term.sort, definition.args[1], n), base.ty)
+
+    def sliced(self, args: Sequence[Val]) -> Val:
+        base = self.indexable(args[0])
+        theory = self.theory
+        length = theory.length(base.term)
+        order = Order(self.now.facts)
+
+        def clamp(bound: Val) -> Term:
+            index = self.values.coerce(bound, INT).term
+            low = index if order.nonnegative(index) else self.position(index, length)
+            if low != index or not order.nonnegative(index):
+                low = ite(compare("<", low, num(0)), num(0), low)
+            return low if order.at_most(low, length) else ite(compare("<", length, low), length, low)
+
+        result = base.term
+        high = length
+        if args[2].ty != NONE:
+            high = clamp(args[2])
+            result = theory.take(result, high)
+        if args[1].ty != NONE:
+            low = clamp(args[1])
+            if high != length and not order.at_most(low, high):
+                low = ite(compare("<", high, low), high, low)
+            result = theory.drop(result, low)
+        return Val(result, base.ty)
+
+    def shown(self, args: Sequence[Val], asserts: bool, span: Span, text: str) -> Val:
+        """`str(x)`"""
+        theory, values = self.theory, self.values
+        if not args:
+            return values.constant("")
+        value = args[0]
+        if value.ty == STR:
+            return value
+        if value.ty == BOOL:
+            return Val(ite(value.term, theory.text("True"), theory.text("False")), STR)
+        if value.ty != INT:
+            raise Unsupported(f"`str` of `{show(value.ty)}`")
+        result = theory.digits(value.term)
+        limit = theory.call(DIGIT_LIMIT)
+        self.succeeds(and_((num(0) - limit < value.term, value.term < limit)), "ValueError", asserts, span,
+                      f"{text}: str(n) needs abs(n) < 10**4300")
+        return Val(result, STR)
+
+    def to_integer(self, value: Val, asserts: bool, span: Span, text: str) -> Val:
+        if value.ty == INT:
+            return value
+        if value.ty == BOOL:
+            return Val(ite(value.term, num(1), num(0)), INT)
+        if value.ty != STR:
+            raise Unsupported(f"`int` of `{show(value.ty)}`")
+        valid, result = self.theory.number(value.term)
+        self.succeeds(valid, "ValueError", asserts, span, text)
+        return Val(result, INT)
+
+    def extremum(self, name: str, args: Sequence[Val], keywords: dict[str, Val], asserts: bool, span: Span, text: str) -> Val:
+        if "key" in keywords:
+            raise Unsupported(f"`{name}` with `key`")
+        if len(args) > 1:
+            best = args[0]
+            for other in args[1:]:
+                better = self.values.less(other, best, True) if name == "min" else self.values.less(best, other, True)
+                best = Val(ite(better, other.term, best.term), best.ty)
+            return best
+        base = self.indexable(args[0])
+        filled = num(0) < self.theory.length(base.term)
+        result = Val(self.theory.extremum(name, base.term), INT)
+        default = keywords.get("default")
+        if default is not None:
+            want = joined(INT, default.ty)
+            return Val(ite(filled, self.values.coerce(result, want).term, self.values.coerce(default, want).term), want)
+        self.succeeds(filled, "ValueError", asserts, span, text)
+        return result
+
+    def converted(self, name: str, args: Sequence[Val], ty: Ty) -> Val:
+        wanted = next((m for m in members(ty) if isinstance(m, ListOf if name == "list" else TupleOf)), None)
+        if not args:
+            if wanted is None:
+                raise Unsupported(f"an empty `{name}` of unknown type")
+            return self.values.sequence((), wanted)
+        if args[0].ty == STR:
+            base = self.whole(self.view_of(args[0]))
+        else:
+            base = self.indexable(args[0])
+        elem = element(base.ty)
+        assert elem is not None
+        return Val(base.term, ListOf(elem) if name == "list" else TupleOf(elem))
+
+    def changed(self, value: Val, keywords: dict[str, Val], span: Span) -> Val:
+        """`replace(record, field=...)`"""
+        record = next((m for m in members(value.ty) if isinstance(m, Record)), None)
+        if record is None or not isinstance(value.ty, Record):
+            raise Unsupported("`replace` on a union of records")
+        fields = self.context.module.records[record.name].fields
+        return self.build(record.name, [keywords.get(f.name) or self.values.field(value, f.name) for f in fields], record, span)
+
+    def text_method(self, name: str, args: Sequence[Val]) -> Val:
+        theory = self.theory
+        if name == "startswith" and len(args) == 2:
+            text, prefix = args[0].term, args[1].term
+            size = theory.length(prefix)
+            return Val(and_((size <= theory.length(text), theory.equal(theory.take(text, size), prefix))), BOOL)
+        if name not in _TOTAL_TEXT_METHODS and name != "join":
+            raise Unsupported(f"`str.{name}`")
+        result = table.STR_METHODS[name].result
+        return Val(theory.opaque(f"str.{name}", [a.term for a in args], theory.sort(result)), result)
+
+    # --- operations that change their first argument ---------------------------------------------------------------------------
+
+    def procedure(self, op: ir.Op, target: Val, args: Sequence[Val], keywords: dict[str, Val], span: Span) -> tuple[Val, Val]:
+        """The result, and the new value of the target."""
+        theory, values = self.theory, self.values
+        base = self.indexable(target)
+        if not isinstance(base.ty, ListOf):
+            raise Unsupported(f"changing `{show(target.ty)}`")
+        xs, elem = base.term, base.ty.elem
+        size = theory.length(xs)
+        text = self.context.source(span)
+        done = values.constant(None)
+        self.assume(size < num(INDEX_LIMIT))
+        match op.name:
+            case "list.append":
+                return done, Val(theory.append(xs, values.coerce(args[0], elem).term), base.ty)
+            case "list.extend" | "iadd":
+                return done, Val(theory.concat(xs, values.coerce(self.indexable(args[0]), base.ty).term), base.ty)
+            case "list.clear":
+                return done, values.sequence((), base.ty)
+            case "list.reverse":
+                return done, Val(theory.on("reversed", xs), base.ty)
+            case "list.sort" if not keywords:
+                return done, Val(theory.sorted(xs), base.ty)
+            case "list.pop":
+                index = values.coerce(args[0], INT).term if args else num(-1)
+                self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)
+                self.succeeds(self.in_range(base, index), "IndexError", op.asserts, span, text)
+                where = self.position(index, size)
+                rest = theory.take(xs, where)
+                if args:
+                    rest = theory.concat(rest, theory.drop(xs, where + 1))
+                return Val(theory.at(xs, where), elem), Val(rest, base.ty)
+            case "list.insert":
+                index = values.coerce(args[0], INT).term
+                self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)
+                low = self.position(index, size)
+                low = low if Order(self.now.facts).nonnegative(low) else ite(low < num(0), num(0), low)
+                where = low if Order(self.now.facts).at_most(low, size) else ite(size < low, size, low)
+                front = theory.append(theory.take(xs, where), values.coerce(args[1], elem).term)
+                return done, Val(theory.concat(front, theory.drop(xs, where)), base.ty)
+            case _:
+                raise Unsupported(f"`{op.name}`")
+
+    # --- statements ---------------------------------------------------------------------------------------------------------------
+
+    def block(self, body: ir.Block) -> None:
+        for stmt in body:
+            if self.state is None:
+                return
+            self.statement(stmt)
+
+    def statement(self, stmt: ir.Statement) -> None:
+        match stmt:
+            case ir.Let(target, value, span, ty):
+                result = self.evaluate(value, ty, span)
+                if target is None:
+                    return
+                if isinstance(result, Lazy) and not target.startswith("%"):
+                    wanted = next((m.elem for m in members(ty) if isinstance(m, ListOf)), None)
+                    result = self.image(result, None if isinstance(wanted, Unknown) else wanted)
+                elif isinstance(result, Val):
+                    result = self.named(target, result)
+                self.state = self.now.bind(target, result)
+            case ir.Unpack(targets, arg):
+                self.bind_target(targets, self.value(arg))
+            case ir.Probe(place, asserts, span):
+                self.check_place(place, asserts, span)
+            case ir.Store(place, arg, asserts, span):
+                new = self.value(arg)
+                self.check_place(place, asserts, span)
+                self.update(place, new)
+            case ir.Swap(first, second):
+                a, b = self.load(first), self.load(second)
+                self.update(first, b)
+                self.update(second, a)
+            case ir.If(condition, then, orelse):
+                test, before = self.truth(condition), self.now
+                ends: list[State | None] = []
+                for guard, branch in ((test, then), (not_(test), orelse)):
+                    self.state = before.branch(guard)
+                    self.block(branch)
+                    ends.append(self.state)
+                self.state = self.join(test, before, ends[0], ends[1])
+            case ir.While():
+                self.while_loop(stmt)
+            case ir.For():
+                self.for_loop(stmt)
+            case ir.Match(subject, cases):
+                self.match(self.value(subject), cases)
+            case ir.Try():
+                self.try_statement(stmt)
+            case ir.Raise(exception, args):
+                self.raise_statement(exception, args)
+            case ir.Return(arg):
+                self.leave("return", self.value(arg))
+            case ir.Assert(condition, span):
+                self.prove("assertion", self.truth(condition), span, self.context.source(span))
+            case ir.Unreachable(span):
+                self.prove("unreachable", FALSE, span, self.context.source(span))
+                self.state = None
+            case ir.Break():
+                self.leave("break")
+            case ir.Continue():
+                self.leave("continue")
+            case ir.Ghost():
+                if not self.pure:
+                    self.block(self.context.lowerer.proof(stmt))
+
+    def raise_statement(self, exception: str | None, args: Sequence[ir.Arg]) -> None:
+        if self.pure:
+            self.state = None
+        elif exception is None:
+            again = self.handling[-1]
+            self.leave("raise", again.value, again.exception)
+        else:
+            fields = self.context.module.exceptions[exception].fields or ()
+            parts = [self.values.coerce(self.value(a), f.ty).term for f, a in zip(fields, args, strict=False)]
+            self.leave("raise", Val(self.exception(exception, parts), Exc(exception)), exception)
+
+    # --- loops ----------------------------------------------------------------------------------------------------------------------
+
+    def forget(self, names: set[str]) -> None:
+        """Replace the variables that a loop changes by unknown values of their declared types."""
+        declared = self.context.local_types(self.function)
+        live = [n for n in sorted(names) if n in self.now.env]
+        state = self.now
+        self.state = state.without(live)
+        for name in live:
+            if name in declared:
+                value = self.unknown(name, declared[name])
+                self.state = self.now.bind(name, value)
+
+    def loop_formulas(self, ghost: ir.Ghost | None) -> tuple[list[ir.Formula], list[ir.Formula], ir.Block]:
+        """The invariants, the measure, and the other statements of the block at the loop head."""
+        if ghost is None:
+            return [], [], ()
+        names = dict(ghost.names)
+        found = [(n, c) for n, c in clauses(ghost.statements) if n in ("invariant", "decreases")]
+        calls = {id(c) for _, c in found}
+        rest = tuple(s for s in ghost.statements if not (isinstance(s, ast.Expr) and id(s.value) in calls))
+        lower = self.context.lowerer.formula
+        return [lower(c.args[0], names) for n, c in found if n == "invariant"], \
+            [lower(a, names) for n, c in found if n == "decreases" for a in c.args], \
+            (replace(ghost, statements=rest),) if rest else ()
+
+    def loop(self, invariants: Sequence[ir.Formula], changed: set[str], round_: Callable[[], State | None],
+             at: Callable[[State, str], State]) -> None:
+        """Prove the invariants on entry, execute one arbitrary round, and continue from its exits.
+
+        `round_` runs the test and the body from the head and returns the state after the last round. `at` gives the
+        environment of the invariants at a point: "entry", "head" or "end".
+        """
+        if self.pure:
+            raise Unsupported("a loop in a definition")
+        entry = self.now
+        for invariant in invariants:
+            self.establish("invariant on entry", invariant, at(self.now, "entry").env)
+        self.forget(changed)
+        self.state = at(self.now, "head")
+        for invariant in invariants:
+            self.assume(self.formula(invariant, self.now.env))
+        with self.sink() as exits:
+            after = round_()
+            ends = [self.now] if self.reachable else []
+        for exit_ in exits:
+            if exit_.kind == "continue":
+                ends.append(exit_.state)
+        leaving = [after] if after is not None else []
+        leaving += [e.state for e in exits if e.kind == "break"]
+        self.sinks[-1].extend(e for e in exits if e.kind in ("return", "raise"))
+        for end in ends:
+            self.state = at(end, "end")
+            for invariant in invariants:
+                self.establish("invariant preserved", invariant, self.now.env)
+        self.state = self.merge(leaving, entry)
+
+    def while_loop(self, stmt: ir.While) -> None:
+        invariants, measure, proof = self.loop_formulas(stmt.ghost)
+        started: list[Term] = []
+
+        def round_() -> State | None:
+            self.block(stmt.test)
+            if self.state is None:
+                return None
+            test, head = self.truth(stmt.condition), self.now
+            self.state = head.branch(test)
+            if self.state is not None:
+                for formula in measure:
+                    self.defined(formula, self.now.env)
+                started.extend(self.formula(f, self.now.env) for f in measure)
+                self.block(proof)
+                self.block(stmt.body)
+            return head.branch(not_(test))
+
+        def at(state: State, point: str) -> State:
+            if point == "end":
+                with self.aside(state, pure=False):
+                    ended = [self.formula(f, self.now.env) for f in measure]
+                    claim = lexicographic(ended, started) if measure else FALSE
+                    self.prove("termination", claim, stmt.span, "the loop ends: `decreases(...)` gets smaller"
+                               if measure else "the loop needs `decreases(...)`")
+            return state
+
+        self.loop(invariants, assigned((stmt,)), round_, at)
+
+    def for_loop(self, stmt: ir.For) -> None:
+        invariants, _, proof = self.loop_formulas(stmt.ghost)
+        self.check_iterator(stmt.source, stmt.span)
+        view = self.view(stmt.source)
+        k = self.context.fresh("k", "Int")
+        raw = view.whole()
+        x = var("x", self.theory.elements[raw.sort])
+        same = view.wrap(x)
+        outer = self.now.env.get(stmt.done)
+
+        def consumed(state: State, n: Term) -> State:
+            """With the meaning of `done(...)` after `n` rounds."""
+            return state.bind(stmt.done, Val(self.theory.take(raw, n), TupleOf(same.ty))) if same.term == x \
+                else state.without((stmt.done,))
+
+        def at(state: State, point: str) -> State:
+            if point == "entry":
+                return consumed(state, num(0))
+            if point == "head":
+                return consumed(state.knowing(num(0) <= k, k <= view.count), k)
+            return consumed(state, k + 1)
+
+        def round_() -> State | None:
+            head = self.now
+            self.assume(k < view.count, self.theory.step(raw, k))
+            item = view.item(k)
+            self.assume(self.context.refinements.of_type(item))
+            self.assume(*self.steps(item, raw))
+            self.bind_target(stmt.target, item)
+            self.block(proof)
+            self.block(stmt.body)
+            return consumed(head.knowing(eq(k, view.count)), view.count)
+
+        self.loop(invariants, assigned((stmt,)), round_, at)
+        if self.state is not None:
+            self.state = self.state.without((stmt.done,)) if outer is None else self.state.bind(stmt.done, outer)
+
+    def steps(self, item: Val, raw: Term) -> list[Term]:
+        """If the loop counts, the step of every sequence at the counter."""
+        index = item if item.ty == INT else None
+        if isinstance(item.ty, TupleFix) and item.ty.items[0] == INT:
+            index = self.values.component(item, 0)
+        if index is None or not (raw.op == "range" or raw.op.startswith("zip<") and raw.args[0].op == "range"):
+            return []
+        found: list[Term] = []
+        for value in dict.fromkeys(v.term for v in self.now.env.values() if isinstance(v, Val)):
+            if value.sort in self.theory.elements and value != raw:
+                found.append(implies(and_((num(0) <= index.term, index.term < self.theory.length(value))),
+                                     self.theory.step(value, index.term)))
+        return found
+
+    # --- match and try -----------------------------------------------------------------------------------------------------------------
+
+    def match(self, subject: Val, cases: Sequence[ir.Case]) -> None:
+        if not cases:
+            self.state = None
+            return
+        first, *rest = cases
+        before = self.now
+        bound: dict[str, Val] = {}
+        matched = self.matches(first.pattern, subject, bound)
+        self.state = before.branch(matched)
+        if self.state is None:
+            self.state = before
+            self.match(subject, rest)
+            return
+        for name, value in bound.items():
+            self.state = self.now.bind(name, value)
+        chosen = matched
+        if first.guard is not None:
+            self.block(first.test)
+            if not self.reachable:                                              # the guard always raises
+                self.state = before.branch(not_(matched))
+                if self.state is not None:
+                    self.match(subject, rest)
+                return
+            guard = self.truth(first.guard)
+            chosen = and_((matched, guard))
+            learned = self.now.facts[len(before.facts):]
+            before = before.knowing(*(f if f in self.context.definitions else implies(matched, f) for f in learned))
+            self.state = replace(before.knowing(*learned), env=self.now.env).branch(chosen)
+        self.block(first.body)
+        end = self.state
+        self.state = before.branch(not_(chosen))
+        if self.state is not None:
+            self.match(subject, rest)
+        self.state = self.join(chosen, before, end, self.state)
+
+    def matches(self, pattern: ir.Pattern, value: Val, bound: dict[str, Val]) -> Term:
+        match pattern:
+            case ir.AnyPattern():
+                return TRUE
+            case ir.LiteralPattern(literal):
+                wanted = self.values.constant(literal)
+                return or_(and_((test, self.values.equal(part, wanted))) for test, part in self.values.cases(value)
+                           if part.ty == wanted.ty)
+            case ir.TuplePattern(parts):
+                return or_(and_((test, *(self.matches(p, self.values.component(part, i), bound) for i, p in enumerate(parts))))
+                           for test, part in self.values.cases(value)
+                           if isinstance(part.ty, TupleFix) and len(part.ty.items) == len(parts))
+            case ir.ClassPattern(name, fields, whole):
+                return or_(and_((test, self.matches(whole, part, bound),
+                                 *(self.matches(p, self.values.field(part, f), bound) for f, p in fields)))
+                           for test, part in self.values.cases(value) if runtime_class(part.ty) == name)
+            case ir.BindPattern(target, inner):
+                test = self.matches(inner, value, bound)
+                bound[target.name] = self.narrowed(value, inner)
+                return test
+            case ir.OrPattern(options):
+                return or_(self.matches(p, value, bound) for p in options)
+
+    def narrowed(self, value: Val, pattern: ir.Pattern) -> Val:
+        """The value under the type that a pattern leaves possible."""
+        if isinstance(pattern, ir.ClassPattern) and isinstance(value.ty, Union):
+            member = next((m for m in value.ty.members if runtime_class(m) == pattern.name), None)
+            return value if member is None else self.values.coerce(value, member)
+        return value
+
+    def try_statement(self, stmt: ir.Try) -> None:
+        if self.pure:
+            raise Unsupported("`try` in a definition")
+        before = self.now
+        with self.sink() as outer:
+            ends: list[State] = []
+            with self.sink() as inner:
+                self.catching.append(frozenset(c for h in stmt.handlers for c in h.classes))
+                self.block(stmt.body)
+                self.catching.pop()
+            self.block(stmt.orelse)
+            if self.reachable:
+                ends.append(self.now)
+            for exit_ in inner:
+                handler = next((h for h in stmt.handlers if exit_.exception in h.classes), None)
+                if exit_.kind != "raise" or handler is None:
+                    outer.append(exit_)
+                    continue
+                self.state = exit_.state
+                if handler.name is not None and exit_.value is not None:
+                    self.state = self.now.bind(handler.name, exit_.value)
+                self.handling.append(exit_)
+                self.block(handler.body)
+                self.handling.pop()
+                if self.reachable:
+                    ends.append(self.now)
+        for exit_ in outer:
+            self.state = exit_.state
+            self.block(stmt.final)
+            if self.reachable:
+                self.sinks[-1].append(replace(exit_, state=self.now))
+        self.state = self.merge(ends, before)
+        if self.state is not None:
+            self.block(stmt.final)
+
+    # --- pure functions ------------------------------------------------------------------------------------------------------------------
+
+    def result_term(self, body: ir.Block, ty: Ty) -> Term:
+        """The value that a block returns, as one term. Where it raises, the term means nothing in particular."""
+        with self.sink() as exits:
+            self.block(body)
+        returned = [(path_condition(e.state), e.value) for e in exits if e.kind == "return" and e.value is not None]
+        if self.state is not None and ty == NONE:
+            returned.append((path_condition(self.state), self.values.constant(None)))
+        if not returned:
+            raise Unsupported("a function that never returns")
+        return self.values.choose(returned, ty).term

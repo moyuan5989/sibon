@@ -450,6 +450,8 @@ class BorrowChecker:
                 self.activate(args, span)
             case ir.Comprehension():
                 self.comprehension(value, 0, span)
+            case ir.Old():
+                raise AssertionError("specifications are not lowered with the program")
         return OWNED
 
     def comprehension(self, value: ir.Comprehension, depth: int, span: Span) -> None:

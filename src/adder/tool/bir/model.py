@@ -305,6 +305,8 @@ class Interpreter:
                 if value.kind == "list":
                     return ListValue(tuple(v for (v,) in out))
                 return DictValue({k: v for k, v in out})
+            case ir.Old():
+                raise AssertionError("specifications do not run")
 
     def comprehension(self, value: ir.Comprehension, depth: int, env: Env, out: list[tuple[Value, ...]]) -> None:
         if depth == len(value.clauses):

@@ -1,0 +1,279 @@
+"""What the functions of a module mean to each other: contracts, definitions and constants."""
+from __future__ import annotations
+
+import ast
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from adder.tool.bir.lower import Lowerer
+from adder.tool.source import SourceFile, Span
+from adder.tool.types.check import TypedModule, components
+from adder.tool.types.symbols import Function
+from adder.tool.types.ty import Ty
+from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
+from adder.tool.vc.execute import Executor
+from adder.tool.vc.state import State
+from adder.tool.vc.terms import (
+    BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
+)
+from adder.tool.vc.theory import Axiom, Theory, Unsupported, lexicographic
+from adder.tool.vc.values import Val, Values
+
+MODULE = "<module>"
+
+
+@dataclass(frozen=True, slots=True)
+class Image:
+    """The function `[item for x in source if condition]` of the source and the captured values."""
+    x: Term
+    condition: Term
+    item: Term
+    captured: tuple[Term, ...]
+
+
+class Context:
+    def __init__(self, src: SourceFile, typed: TypedModule) -> None:
+        self.src = src
+        self.typed = typed
+        self.module = typed.module
+        self.theory = Theory(typed.module)
+        self.values = Values(self.theory)
+        self.lowerer = Lowerer(src, typed)
+        self.functions = {fn.name: fn for fn in (
+            *typed.module.functions.values(), *(m for r in typed.module.records.values() for m in r.methods.values()))}
+        self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term)
+        self.components = components(typed.calls)
+        self.definitions: set[Term] = set()             # equations that define a new constant
+        self.counter = 0
+        self._contracts: dict[str, Contract] = {}
+        self._constants: dict[str, Val] = {}
+        self.images: dict[str, Image] = {}
+        self._images: dict[tuple[str, Term, Term], str] = {}
+        self._axioms: dict[str, tuple[Axiom, ...]] = {}
+
+    def fresh(self, name: str, sort: str) -> Term:
+        self.counter += 1
+        return app(f"{name}!{self.counter}", (), sort)
+
+    def source(self, span: Span) -> str:
+        """The first line of the source text of a span."""
+        lines = self.src.lines[span.line - 1:span.end_line]
+        if len(lines) == 1:
+            return lines[0][span.col - 1:span.end_col - 1]
+        return lines[0][span.col - 1:].strip() + " ..."
+
+    @staticmethod
+    def shown(annotation: ast.expr) -> str:
+        return ast.unparse(annotation)
+
+    def local_types(self, function: str) -> Mapping[str, Ty]:
+        params = {p.name: p.ty for p in self.functions[function].params}
+        return params | dict(self.typed.local_types.get(function, {}))
+
+    # --- contracts --------------------------------------------------------------------------------------
+
+    def contract(self, name: str) -> Contract:
+        if name not in self._contracts:
+            self._contracts[name] = contract_of(self.functions[name], self.lowerer)
+        return self._contracts[name]
+
+    def parameter_condition(self, fn: Function, name: str, value: Val) -> Term:
+        """What the annotation of a parameter says about its value."""
+        args = fn.node.args
+        annotation = next(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs) if a.arg == name)
+        return self.refinements.of_annotation(annotation, value)
+
+    def result_condition(self, fn: Function, value: Val) -> Term:
+        return self.refinements.of_annotation(fn.node.returns, value)
+
+    def raise_condition(self, executor: Executor, name: str, clause: Raises, given: Mapping[str, Val]) -> Term:
+        if clause.condition is not None:
+            return executor.formula(clause.condition, given, given)
+        return self.theory.opaque(f"raises.{name}.{clause.exception}", [v.term for v in given.values()], BOOL)
+
+    def recursive(self, caller: str, callee: str) -> bool:
+        """Whether a call of `callee` in `caller` can lead back to `caller`."""
+        mine = self.components.get(caller)
+        return mine is not None and mine == self.components.get(callee) and (
+            caller != callee or caller in self.typed.calls.get(caller, ()))
+
+    def measure(self, executor: Executor, name: str, given: Mapping[str, Val]) -> tuple[Term, ...] | None:
+        measure = self.contract(name).decreases
+        return tuple(executor.formula(f, given, given) for f in measure) or None
+
+    # --- constants ----------------------------------------------------------------------------------------
+
+    def constant(self, name: str) -> Val:
+        """A module constant. A literal stands for itself, anything else gets a name and an equation."""
+        if name not in self._constants:
+            ty = self.module.constants[name]
+            executor = Executor(self, MODULE, pure=True)
+            value = self.values.coerce(executor.meaning(self.lowerer.formula(self.constant_source(name), {}), {}), ty)
+            if value_of(value.term) is None and value.term.args:
+                symbol = f"const.{name}"
+                self.theory.declare(symbol, (), value.term.sort)
+                named = self.theory.call(symbol)
+                self.theory.axiom(symbol, [], eq(named, value.term))
+                value = Val(named, ty)
+            self._constants[name] = value
+        return self._constants[name]
+
+    def constant_source(self, name: str) -> ast.expr:
+        for node in self.module.constant_nodes:
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if isinstance(target, ast.Name) and target.id == name and node.value is not None:
+                return node.value
+        raise KeyError(name)
+
+    # --- functions as symbols --------------------------------------------------------------------------------
+
+    def apply(self, name: str, args: Sequence[Term], folded: bool = False) -> Term:
+        """The result of a function without effects. A folded application does not trigger its definition."""
+        symbol = f"fn.{name}.folded" if folded else f"fn.{name}"
+        if symbol not in self.theory.functions:
+            fn = self.functions[name]
+            self.theory.declare(symbol, [self.theory.sort(p.ty) for p in fn.params], self.theory.sort(fn.result))
+        return self.theory.call(symbol, *args)
+
+    def reached(self, function: str) -> set[str]:
+        """The functions that `function` can call, itself included if it is recursive. Constants can call some too."""
+        found: set[str] = set()
+        waiting = [n for caller in (function, MODULE, "") for n in self.typed.calls.get(caller, ())]
+        while waiting:
+            name = waiting.pop()
+            if name not in found:
+                found.add(name)
+                waiting.extend(self.typed.calls.get(name, ()))
+        return found & self.functions.keys()
+
+    def axioms_for(self, function: str, measure: tuple[Term, ...] | None) -> list[Axiom]:
+        """Contracts and definitions of everything that `function` can reach.
+
+        A function that can call `function` back is known only where its measure is smaller than `measure`:
+        there, induction gives its contract, and its definition terminates.
+        """
+        found: list[Axiom] = []
+        for name in sorted(self.reached(function)):
+            if self.recursive(function, name):
+                found += self._describe(name, measure) if measure is not None else ()
+            else:
+                if name not in self._axioms:
+                    self._axioms[name] = tuple(self._describe(name, None))
+                found += self._axioms[name]
+        return found
+
+    def _describe(self, name: str, below: tuple[Term, ...] | None) -> list[Axiom]:
+        fn = self.functions[name]
+        if fn.procedure or fn.lemma or not fn.supported:
+            return []
+        try:
+            bound = {p.name: Val(var(f"p.{p.name}", self.theory.sort(p.ty)), p.ty) for p in fn.params}
+            args = [v.term for v in bound.values()]
+            applied = Val(self.apply(name, args), fn.result)
+            executor = Executor(self, name, pure=True)
+            executor.entry = bound
+            guard = self._normal(executor, fn, bound)
+            if below is not None:
+                measure = self.measure(executor, name, bound)
+                if measure is None or len(measure) != len(below):
+                    return []
+                guard = and_((guard, lexicographic(measure, below)))
+            executor.state = State(bound).knowing(guard)
+            env = {**bound, RESULT: applied}
+            promised = and_((self.result_condition(fn, applied),
+                             *(executor.formula(c, env, bound) for c in self.contract(name).ensures)))
+        except Unsupported:
+            return []                                                   # a caller finds out by itself
+        needs = (frozenset({f"fn.{name}"}),)
+        variables_ = [v for v in args if v.kind == "var"]
+        found: list[Axiom] = []
+
+        def add(label: str, body: Term) -> None:
+            if body != TRUE:
+                found.append(Axiom(f"{label} {name}", quantify("forall", variables_, body, [(applied.term,)]), needs))
+
+        add("contract", implies(guard, promised))
+        value = self._definition(fn, bound, guard)
+        if value is not None:
+            add("definition", implies(guard, eq(applied.term, value)))
+            if self.recursive(name, name):
+                add("folding", eq(applied.term, self.apply(name, args, folded=True)))
+        return found
+
+    def _normal(self, executor: Executor, fn: Function, given: Mapping[str, Val]) -> Term:
+        """The arguments are allowed, and the function returns."""
+        executor.state = State(given)
+        contract = self.contract(fn.name)
+        for param in fn.params:
+            executor.assume(self.parameter_condition(fn, param.name, given[param.name]))
+        for clause in contract.requires:
+            executor.assume(executor.formula(clause, given, given))
+        for declared in contract.raises:
+            executor.assume(not_(self.raise_condition(executor, fn.name, declared, given)))
+        return and_(executor.now.facts)
+
+    def _definition(self, fn: Function, given: Mapping[str, Val], guard: Term) -> Term | None:
+        """The body as a term, if it has no loops."""
+        group = frozenset(n for n in self.functions if self.recursive(fn.name, n))
+        executor = Executor(self, fn.name, pure=True, unfolding=group)
+        executor.state = State(given).knowing(guard)
+        try:
+            return executor.result_term(self.lowerer.function(fn).body, fn.result)
+        except Unsupported:
+            return None
+
+    # --- comprehensions as functions ------------------------------------------------------------------------------
+
+    def image(self, source: Term, x: Term, condition: Term, item: Term, sort: str) -> Term:
+        """`[item for x in source if condition]`, as a function of the source and of the values that it captures."""
+        theory = self.theory
+        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(unknowns((condition, item))) if t != x}
+        element = var("x", x.sort)
+        condition, item = (substitute(t, captured | {x: element}) for t in (condition, item))
+        key = (source.sort, condition, item)
+        name = self._images.get(key)
+        if name is None:
+            name = self._images[key] = f"image.{len(self._images)}"
+            self.images[name] = Image(element, condition, item, tuple(captured.values()))
+            theory.declare(name, (source.sort, *(t.sort for t in captured)), sort)
+            self._image_axioms(name, source.sort, sort, element, condition, item, list(captured.values()))
+        return theory.call(name, source, *captured)
+
+    def _image_axioms(self, name: str, source: str, sort: str, x: Term, condition: Term, item: Term,
+                      captured: list[Term]) -> None:
+        theory = self.theory
+        s, t, i, j, n = var("s", source), var("t", source), var("i", INT), var("j", INT), var("n", INT)
+        size, at = theory.length, theory.at
+
+        def image(term: Term) -> Term:
+            return theory.call(name, term, *captured)
+
+        def of(term: Term, value: Term) -> Term:
+            return substitute(term, {x: value})
+
+        def within(index: Term, sequence: Term) -> Term:
+            return and_((num(0) <= index, index < size(sequence)))
+
+        def rule(label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
+            theory.axiom(f"{label} {name}", [*bound, *captured], body, *patterns)
+
+        whole = image(s)
+        rule("nil", [], eq(image(theory.nil(source)), theory.nil(sort)), image(theory.nil(source)))
+        longer = theory.append(whole, item)
+        if source != "Str":                             # text drops what is not a code point
+            rule("append", [s, x], eq(image(theory.append(s, x)), ite(condition, longer, whole)), image(theory.append(s, x)))
+        rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
+        if condition == TRUE:
+            rule("len", [s], eq(size(whole), size(s)), whole)
+            rule("at", [s, i], implies(within(i, s), eq(at(whole, i), of(item, at(s, i)))), at(whole, i))
+            rule("take", [s, n], implies(and_((num(0) <= n, n <= size(s))), eq(theory.take(whole, n), image(theory.take(s, n)))),
+                 theory.take(whole, n))
+            return
+        rule("len", [s], size(whole) <= size(s), whole)
+        origin = and_((within(j, s), of(condition, at(s, j)), eq(at(whole, i), of(item, at(s, j)))))
+        rule("origin", [s, i], implies(within(i, whole), quantify("exists", [j], origin, [(at(s, j),)])), at(whole, i))
+        rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
+             (whole, at(s, j)))
+
+
+

@@ -1,0 +1,197 @@
+"""Verification of a module: the obligations of every function, and what the solver says about them."""
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from adder.tool.bir.lower import defaults_of, field_defaults
+from adder.tool.source import SourceFile, Span
+from adder.tool.types.check import TypedModule
+from adder.tool.types.symbols import Function
+from adder.tool.types.ty import NONE
+from adder.tool.vc.contracts import RESULT
+from adder.tool.vc.execute import Executor, Goal
+from adder.tool.vc.module import MODULE, Context
+from adder.tool.vc.solver import Answer, query, solve_all
+from adder.tool.vc.state import Exit, State
+from adder.tool.vc.terms import FALSE, not_, or_
+from adder.tool.vc.theory import Axiom, Unsupported
+from adder.tool.vc.values import Binding, Val
+
+# unproved: some goal is not proved. unknown: only because the solver ran out of resources.
+type Verdict = Literal["proved", "unproved", "unknown", "contradictory", "unsupported"]
+
+
+@dataclass(frozen=True, slots=True)
+class Obligations:
+    function: str
+    span: Span
+    goals: tuple[Goal, ...] = ()
+    axioms: tuple[Axiom, ...] = ()
+    consistent: Goal | None = None          # the solver must not prove it: it says that no argument is allowed
+    assumed: tuple[Span, ...] = ()
+    unsupported: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    function: str
+    span: Span
+    verdict: Verdict
+    open: tuple[tuple[str, Goal, Answer], ...] = () # goals without a proof, with their names
+    goals: int = 0
+    assumed: tuple[Span, ...] = ()                  # `assume(...)` statements that the proof relies on
+    relies_on: tuple[str, ...] = ()                 # functions whose contracts it uses, and that are not proved here
+    reason: str = ""
+
+
+def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
+    found = [_module_obligations(context)] if only is None else []
+    for name, fn in context.functions.items():
+        if only is None or name in only:
+            found.append(_function_obligations(context, fn))
+    return found
+
+
+def _module_obligations(context: Context) -> Obligations:
+    """Constants and defaults are evaluated when the module is imported."""
+    module = context.module
+    expressions = [context.constant_source(n) for n in module.constants]
+    expressions += [d for fn in context.functions.values() for d in defaults_of(fn).values()]
+    expressions += [d for r in module.records.values() for d in field_defaults(r.node).values()]
+    executor = Executor(context, MODULE)
+    span = Span(context.src.path, 1, 1, 1, 1)
+    try:
+        for node in module.constant_nodes:
+            if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
+                raise Unsupported("a refined annotation on a constant")
+        for expression in expressions:
+            executor.defined(context.lowerer.formula(expression, {}), {})
+        return Obligations(MODULE, span, tuple(executor.goals), tuple(context.axioms_for(MODULE, None)))
+    except Unsupported as error:
+        return Obligations(MODULE, span, unsupported=str(error))
+
+
+def _function_obligations(context: Context, fn: Function) -> Obligations:
+    context.counter = 0
+    span = context.src.span(fn.node)
+    span = Span(span.file, span.line, span.col, span.line, len(context.src.lines[span.line - 1].rstrip()) + 1)
+    try:
+        if not fn.supported or isinstance(fn.node, ast.AsyncFunctionDef):
+            raise Unsupported("this kind of function")
+        for node in ast.walk(fn.node):
+            if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
+                raise Unsupported("a refined annotation on a local variable")
+        executor = Executor(context, fn.name)
+        start = _enter(context, executor, fn)
+        consistent = Goal("consistent", span, fn.name, start.facts, FALSE)
+        with executor.sink() as exits:
+            executor.block(context.lowerer.function(fn).body)
+        if executor.state is not None:
+            exits.append(Exit("return", executor.state, context.values.constant(None)))
+        for exit_ in exits:
+            _leave(context, executor, fn, exit_, span)
+        axioms = context.axioms_for(fn.name, executor.measure)
+        return Obligations(fn.name, span, tuple(executor.goals), tuple(axioms), consistent, tuple(executor.assumed))
+    except Unsupported as error:
+        return Obligations(fn.name, span, unsupported=str(error))
+
+
+def _enter(context: Context, executor: Executor, fn: Function) -> State:
+    """Any arguments that the contract allows."""
+    contract = context.contract(fn.name)
+    given: dict[str, Val] = {p.name: executor.fresh(p.name, p.ty) for p in fn.params}
+    executor.entry = given
+    executor.state = State(given)
+    for param in fn.params:
+        executor.assume(context.parameter_condition(fn, param.name, given[param.name]))
+    for clause in contract.requires:
+        executor.defined(clause, given)
+        executor.assume(executor.formula(clause, given))
+    for declared in contract.raises:
+        if declared.condition is not None:
+            executor.defined(declared.condition, given)
+    for clause in contract.decreases:
+        executor.defined(clause, given)
+    executor.measure = context.measure(executor, fn.name, given)
+    executor.catching = [frozenset(r.exception for r in contract.raises)]
+    return executor.now
+
+
+def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span: Span) -> None:
+    """What the contract says about one way out."""
+    contract = context.contract(fn.name)
+    executor.catching = []
+    executor.state = exit_.state
+    entry = executor.entry
+    env: dict[str, Binding] = dict(entry)
+    for param in fn.params:
+        if param.mode == "mut":
+            env[param.name] = executor.root(param.name)
+            executor.prove("refinement", context.parameter_condition(fn, param.name, executor.root(param.name)), span, param.name)
+    given = {n: v for n, v in entry.items() if isinstance(v, Val)}
+    conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
+    if exit_.kind == "raise":
+        declared = [(c, holds) for c, holds in conditions if c.exception == exit_.exception]
+        text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
+        if not declared or all(c.condition is not None for c, _ in declared):
+            executor.prove("raises", or_(holds for _, holds in declared), span, text)
+        assert exit_.value is not None
+        for chosen, holds in declared:
+            if chosen.then is not None:
+                before = executor.now
+                executor.state = before.branch(holds) if chosen.condition is not None else before
+                if executor.state is not None:
+                    executor.establish("raises", chosen.then, {**env, RESULT: exit_.value})
+                executor.state = before
+        return
+    for missed, holds in conditions:
+        if missed.condition is not None:
+            executor.prove("raises", not_(holds), missed.condition.span, f"{missed.exception} is raised if {missed.condition.text}")
+    assert exit_.value is not None
+    result = context.values.coerce(exit_.value, fn.result) if fn.result != NONE else exit_.value
+    executor.prove("refinement", context.result_condition(fn, result), span, "the returned value")
+    for clause in contract.ensures:
+        executor.establish("postcondition", clause, {**env, RESULT: result})
+
+
+def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None) -> list[Report]:
+    """Verify a module that the earlier stages accept."""
+    context = Context(src, typed)
+    found = obligations(context, only)
+    texts: list[str] = []
+    for item in found:
+        checked = (*item.goals, *((item.consistent,) if item.consistent is not None else ()))
+        texts += [query(context.theory, g.facts, g.claim, item.axioms) for g in checked]
+    answers = iter(solve_all(texts))
+    reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
+               for item in found]
+    proved = {r.function for r in reports if r.verdict == "proved"}
+    return [replace(r, relies_on=tuple(sorted(context.reached(r.function) - proved - {r.function}))) for r in reports]
+
+
+def goal_names(goals: Sequence[Goal]) -> list[str]:
+    """Names that stay the same when other kinds of goals come and go: `postcondition#2`."""
+    counts: Counter[str] = Counter()
+    names: list[str] = []
+    for goal in goals:
+        kind = goal.kind.replace(" ", "-")
+        counts[kind] += 1
+        names.append(f"{kind}#{counts[kind]}")
+    return names
+
+
+def _report(item: Obligations, answers: Sequence[Answer], consistent: Answer | None) -> Report:
+    if item.unsupported:
+        return Report(item.function, item.span, "unsupported", reason=item.unsupported)
+    left: tuple[tuple[str, Goal, Answer], ...] = tuple(
+        (n, g, a) for n, g, a in zip(goal_names(item.goals), item.goals, answers, strict=True) if a != "proved")
+    verdict: Verdict = "contradictory" if consistent == "proved" else "proved" if not left else \
+        "unproved" if any(a == "unproved" for _, _, a in left) else "unknown"
+    return Report(item.function, item.span, verdict, left, len(item.goals), item.assumed)
+
+
+

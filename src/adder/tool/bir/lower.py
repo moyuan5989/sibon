@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Literal
 
@@ -31,7 +31,7 @@ _TAKES_OWNERSHIP = frozenset({"list.append", "list.insert", "dict.pop"})
 def lower_module(src: SourceFile, typed: TypedModule) -> dict[str, ir.FunctionBody]:
     functions = [*typed.module.functions.values(),
                  *(m for r in typed.module.records.values() for m in r.methods.values())]
-    return {fn.name: Lowerer(src, typed, fn).lower() for fn in functions if fn.supported and not fn.lemma}
+    return {fn.name: Lowerer(src, typed).function(fn) for fn in functions if fn.supported and not fn.lemma}
 
 
 def is_mutable(ty: Ty) -> bool:
@@ -40,24 +40,36 @@ def is_mutable(ty: Ty) -> bool:
 
 
 class Lowerer:
-    def __init__(self, src: SourceFile, typed: TypedModule, fn: Function) -> None:
+    def __init__(self, src: SourceFile, typed: TypedModule) -> None:
         self.src = src
         self.module = typed.module
         self.types = typed.expr_types
         self.captures = typed.capture_types
-        self.fn = fn
         self.out: list[ir.Statement] = []
         self.asserts = False                # a failing operation is an obligation here
         self.counter = 0
         self.names: dict[str, str] = {}     # local names, and what they are called in BIR
 
-    def lower(self) -> ir.FunctionBody:
-        body = body_after_docstring(self.fn.node.body)
-        if contract_block(self.fn.node) is not None:
+    def function(self, fn: Function) -> ir.FunctionBody:
+        body = body_after_docstring(fn.node.body)
+        if contract_block(fn.node) is not None:
             body = body[1:]
-        self.names = {n: n for n in (*(p.name for p in self.fn.params), *bound_names(body))}
-        params = tuple(ir.Param(p.name, p.mode, is_mutable(p.ty)) for p in self.fn.params)
-        return ir.FunctionBody(self.fn.name, params, self.block(body))
+        self.names = {n: n for n in (*(p.name for p in fn.params), *bound_names(body))}
+        params = tuple(ir.Param(p.name, p.mode, is_mutable(p.ty)) for p in fn.params)
+        return ir.FunctionBody(fn.name, params, self.block(body))
+
+    def formula(self, expr: ast.expr, names: Mapping[str, str]) -> ir.Formula:
+        """A specification expression, in which every failure is an obligation."""
+        self.names = dict(names)
+        with self.obligations(), self.collecting() as out:
+            arg = self.value(expr)
+        return ir.Formula(tuple(out), arg, self.src.segment(expr), self.span(expr))
+
+    def proof(self, stmt: ir.Ghost) -> ir.Block:
+        """The statements of a proof block."""
+        self.names = dict(stmt.names)
+        with self.obligations():
+            return self.block(stmt.statements)
 
     # --- helpers --------------------------------------------------------------------------------------
 
@@ -103,7 +115,8 @@ class Lowerer:
 
     def bind(self, value: ir.Value, node: ast.AST) -> str:
         name = self.temp()
-        self.out.append(ir.Let(name, value, self.span(node)))
+        ty = self.type_of(node) if isinstance(node, ast.expr) else UNKNOWN
+        self.out.append(ir.Let(name, value, self.span(node), ty))
         return name
 
     def type_of(self, expr: ast.expr) -> Ty:
@@ -139,36 +152,36 @@ class Lowerer:
         match expr:
             case ast.Name(id=name):
                 if name in self.names:
-                    return ir.Use(ir.Place(self.names[name]), "copy", self.span(expr))
+                    return ir.Use(ir.Place(self.names[name]), "copy", self.span(expr), self.type_of(expr))
                 return ir.Global(name)
             case ast.Attribute():
                 base = self.value(expr.value)
                 place = base.place if isinstance(base, ir.Use) else ir.Place(self.bind(ir.Load(base), expr.value))
-                return ir.Use(place.then(ir.Field(expr.attr)), "copy", self.span(expr))
+                return ir.Use(place.then(ir.Field(expr.attr)), "copy", self.span(expr), self.type_of(expr))
             case ast.Subscript() if (index := self.static_index(expr)) is not None:
-                return ir.Use(self.place(expr.value).then(ir.Item(index)), "copy", self.span(expr))
+                return ir.Use(self.place(expr.value).then(ir.Item(index)), "copy", self.span(expr), self.type_of(expr))
             case _:
-                return ir.Use(ir.Place(self.bind(self.compute(expr), expr)), "copy", self.span(expr))
+                return ir.Use(ir.Place(self.bind(self.compute(expr), expr)), "copy", self.span(expr), self.type_of(expr))
 
     def reference(self, expr: ast.expr, reading: Reading) -> ir.Use:
         """An operand for a mutable value: a place of the program, or a temporary that holds a new value."""
-        span = self.span(expr)
+        span, ty = self.span(expr), self.type_of(expr)
         match expr:
             case ast.Name() | ast.Subscript() if not _is_slice(expr):
-                return ir.Use(self.place(expr), reading, span)
+                return ir.Use(self.place(expr), reading, span, ty)
             case ast.IfExp():
                 name = self.temp()
                 self.choose(name, expr, reading)
-                return ir.Use(ir.Place(name), reading, span)
+                return ir.Use(ir.Place(name), reading, span, ty)
             case _:
-                return ir.Use(ir.Place(self.bind(self.compute(expr), expr)), "ro" if reading == "ro" else "move", span)
+                return ir.Use(ir.Place(self.bind(self.compute(expr), expr)), "ro" if reading == "ro" else "move", span, ty)
 
     def choose(self, name: str, expr: ast.IfExp, reading: Reading) -> None:
         condition = self.value(expr.test)
         branches: list[ir.Block] = []
         for branch in (expr.body, expr.orelse):
             with self.collecting() as out:
-                out.append(ir.Let(name, self.assigned(branch, reading), self.span(branch)))
+                out.append(ir.Let(name, self.assigned(branch, reading), self.span(branch), self.type_of(branch)))
             branches.append(tuple(out))
         self.out.append(ir.If(condition, branches[0], branches[1], self.span(expr)))
 
@@ -397,7 +410,7 @@ class Lowerer:
             return ir.CallValue(self.names[name], tuple(self.value(a) for a in expr.args))
         if name in self.module.functions:
             fn = self.module.functions[name]
-            return ir.Call(name, self.arguments(expr, fn.params, _defaults(fn)), self.asserts)
+            return ir.Call(name, self.arguments(expr, fn.params, defaults_of(fn)), self.asserts)
         if name in self.module.records:
             return self.construct(expr, name)
         return self.builtin_call(expr, self.module.vocabulary.get(name, name))
@@ -427,7 +440,7 @@ class Lowerer:
 
     def construct(self, expr: ast.Call, name: str) -> ir.Value:
         info = self.module.records[name]
-        return ir.Build(name, self.arguments(expr, info.fields, _field_defaults(info.node)))
+        return ir.Build(name, self.arguments(expr, info.fields, field_defaults(info.node)))
 
     def function_value(self, expr: ast.expr) -> ir.Arg:
         match expr:
@@ -464,7 +477,7 @@ class Lowerer:
         if isinstance(base, Record):
             fn = self.module.records[base.name].methods[func.attr]
             receiver = self.value(func.value)
-            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], _defaults(fn))), self.asserts)
+            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts)
         method = table.methods(base)[func.attr]
         receiver = ir.Use(self.place(func.value), "mut", self.span(func.value)) if method.procedure \
             else self.value(func.value)
@@ -479,7 +492,24 @@ class Lowerer:
         args += [self.function_value(kw.value) if kw.arg == "key" else self.value(kw.value) for kw in keywords]
         return self.operation(name, *args, names=names)
 
+    def implication(self, premise: ast.expr, conclusion: ast.expr) -> ir.Value:
+        name = self.temp()
+        self.out.append(ir.Let(name, ir.Load(ir.Const(True)), self.span(premise)))
+        condition = self.value(premise)
+        with self.collecting() as out:
+            out.append(ir.Let(name, self.assigned(conclusion, "ro"), self.span(conclusion)))
+        self.out.append(ir.If(condition, tuple(out), (), self.span(premise)))
+        return ir.Load(ir.Use(ir.Place(name)))
+
     def builtin_call(self, expr: ast.Call, name: str) -> ir.Value:
+        if name == "implies":
+            return self.implication(*expr.args)
+        if name == "done":
+            return ir.Load(ir.Use(ir.Place(_done(expr.args[0])), "ro"))
+        if name == "old":
+            with self.collecting() as out:
+                arg = self.value(expr.args[0])
+            return ir.Old(tuple(out), arg)
         if name == "isinstance":
             subject, classes = expr.args
             chosen = classes.elts if isinstance(classes, ast.Tuple) else [classes]
@@ -543,7 +573,7 @@ class Lowerer:
                 source = self.iterator(stmt.iter)
                 target = self.target(stmt.target)
                 ghost, body = self.loop_body(stmt.body)
-                self.out.append(ir.For(target, source, ghost, body, span))
+                self.out.append(ir.For(target, source, ghost, body, span, _done(stmt.iter)))
             case ast.Match():
                 self.match_statement(stmt, span)
             case ast.Try():
@@ -565,7 +595,7 @@ class Lowerer:
         if self.builtin(expr.func) == "assert_never":
             self.out.append(ir.Unreachable(span))
         else:
-            self.out.append(ir.Let(None, self.compute(expr), span))
+            self.out.append(ir.Let(None, self.compute(expr), span, self.type_of(expr)))
 
     def raise_statement(self, stmt: ast.Raise, span: Span) -> None:
         if stmt.exc is None:
@@ -578,7 +608,7 @@ class Lowerer:
         args: tuple[ir.Arg, ...] = ()
         if info.node is not None and info.fields:
             shape = call if call is not None else ast.Call(cls, [], [])
-            args = self.arguments(shape, info.fields, _field_defaults(info.node))
+            args = self.arguments(shape, info.fields, field_defaults(info.node))
         elif call is not None:
             args = tuple(self.value(a) for a in call.args)
         self.out.append(ir.Raise(cls.id, args, span))
@@ -600,9 +630,9 @@ class Lowerer:
     def assign(self, target: ast.expr, value: ast.expr, span: Span) -> None:
         if isinstance(target, ast.Name):
             if target.id == "_":
-                self.out.append(ir.Let(None, self.assigned(value, "ro"), span))
+                self.out.append(ir.Let(None, self.assigned(value, "ro"), span, self.type_of(value)))
             else:
-                self.out.append(ir.Let(self.names[target.id], self.assigned(value, "take"), span))
+                self.out.append(ir.Let(self.names[target.id], self.assigned(value, "take"), span, self.type_of(value)))
         elif isinstance(target, ast.Subscript):
             self.store(target, self.value(value, "move"), span)
         else:
@@ -750,6 +780,10 @@ class Lowerer:
                 raise AssertionError(f"not a pattern of the subset: {ast.dump(node)}")
 
 
+def _done(source: ast.expr) -> str:
+    return f"done {ast.unparse(source)}"
+
+
 def _is_slice(expr: ast.expr) -> bool:
     return isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice)
 
@@ -784,14 +818,14 @@ def _target_names(target: ast.expr) -> list[str]:
     return [n.id for n in ast.walk(target) if isinstance(n, ast.Name) and n.id != "_"]
 
 
-def _defaults(fn: Function) -> dict[str, ast.expr]:
+def defaults_of(fn: Function) -> dict[str, ast.expr]:
     args = fn.node.args
     positional = args.posonlyargs + args.args
     found = dict(zip((a.arg for a in positional[len(positional) - len(args.defaults):]), args.defaults, strict=True))
     return found | {a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None}
 
 
-def _field_defaults(node: ast.ClassDef) -> dict[str, ast.expr]:
+def field_defaults(node: ast.ClassDef) -> dict[str, ast.expr]:
     return {s.target.id: s.value for s in node.body
             if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.value is not None}
 

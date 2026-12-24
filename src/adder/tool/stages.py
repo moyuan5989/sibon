@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ast
 import sys
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 
 from adder.tool.bir.borrow import check_borrows
@@ -12,6 +12,7 @@ from adder.tool.diag import Diagnostic
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
+from adder.tool.vc.verify import Report, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
@@ -44,3 +45,9 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
     if typed.diagnostics:
         return list(typed.diagnostics)
     return check_borrows(src, lower_module(src, typed).values())[0]
+
+
+def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
+    """Verify the functions of a file in which `check` finds nothing."""
+    with deep_recursion():
+        return verify(src, check_types(src, ast.parse(src.text, filename=src.path)), only)

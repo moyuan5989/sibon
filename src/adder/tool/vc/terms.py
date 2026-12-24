@@ -1,0 +1,266 @@
+"""Terms of first-order logic, and their SMT-LIB text."""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import Literal
+
+type Kind = Literal["app", "var", "forall", "exists"]
+
+BOOL, INT = "Bool", "Int"
+_SIMPLE = re.compile(r"[A-Za-z~!@$%^&*_+=<>.?/-][0-9A-Za-z~!@$%^&*_+=<>.?/-]*")
+
+
+class Term:
+    """An application of `op`, a variable, or a quantifier over `bound` with the body as its only argument.
+
+    The hash is computed once, so that large terms with shared parts can be dictionary keys.
+    """
+    __slots__ = ("_hash", "args", "bound", "kind", "op", "patterns", "sort")
+    kind: Kind
+
+    def __init__(self, op: str, args: tuple[Term, ...], sort: str, kind: Kind = "app", bound: tuple[Term, ...] = (),
+                 patterns: tuple[tuple[Term, ...], ...] = ()) -> None:
+        self.op, self.args, self.sort, self.kind, self.bound, self.patterns = op, args, sort, kind, bound, patterns
+        self._hash = hash((op, args, sort, kind, bound))
+
+    def __hash__(self) -> int:
+        return self._hash
+
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        return isinstance(other, Term) and self._hash == other._hash and self.op == other.op \
+            and self.sort == other.sort and self.kind == other.kind and self.args == other.args \
+            and self.bound == other.bound
+
+    def __repr__(self) -> str:
+        return smt(self)
+
+    def __add__(self, other: Term | int) -> Term:
+        return add(self, _term(other))
+
+    def __sub__(self, other: Term | int) -> Term:
+        return sub(self, _term(other))
+
+    def __le__(self, other: Term | int) -> Term:
+        return compare("<=", self, _term(other))
+
+    def __lt__(self, other: Term | int) -> Term:
+        return compare("<", self, _term(other))
+
+
+def _term(value: Term | int) -> Term:
+    return num(value) if isinstance(value, int) else value
+
+
+# --- constructors, which simplify where that is cheap ----------------------------------------------------
+
+def app(op: str, args: Sequence[Term], sort: str) -> Term:
+    return Term(op, tuple(args), sort)
+
+
+def var(name: str, sort: str) -> Term:
+    return Term(name, (), sort, "var")
+
+
+def num(value: int) -> Term:
+    return Term(str(value), (), INT)
+
+
+TRUE, FALSE = Term("true", (), BOOL), Term("false", (), BOOL)
+
+
+def truth(value: bool) -> Term:
+    return TRUE if value else FALSE
+
+
+def value_of(term: Term) -> int | None:
+    """The value of an integer literal."""
+    if term.kind != "app" or term.args or term.sort != INT or not term.op.lstrip("-").isdigit():
+        return None
+    return int(term.op)
+
+
+def add(a: Term, b: Term) -> Term:
+    x, y = value_of(a), value_of(b)
+    if x is not None and y is not None:
+        return num(x + y)
+    if x == 0 or y == 0:
+        return b if x == 0 else a
+    if y is not None and a.op == "+" and len(a.args) == 2 and (z := value_of(a.args[1])) is not None:
+        return add(a.args[0], num(y + z))
+    return app("+", (a, b), INT)
+
+
+def sub(a: Term, b: Term) -> Term:
+    y = value_of(b)
+    if a == b:
+        return num(0)
+    return add(a, num(-y)) if y is not None else app("-", (a, b), INT)
+
+
+def mul(a: Term, b: Term) -> Term:
+    x, y = value_of(a), value_of(b)
+    if x is not None and y is not None:
+        return num(x * y)
+    if x == 1 or y == 1:
+        return b if x == 1 else a
+    return app("*", (a, b), INT)
+
+
+def compare(op: str, a: Term, b: Term) -> Term:
+    x, y = value_of(a), value_of(b)
+    if x is not None and y is not None:
+        return truth(x <= y if op == "<=" else x < y)
+    if a == b:
+        return truth(op == "<=")
+    return app(op, (a, b), BOOL)
+
+
+def eq(a: Term, b: Term) -> Term:
+    if a == b:
+        return TRUE
+    x, y = value_of(a), value_of(b)
+    if x is not None and y is not None:
+        return FALSE
+    if TRUE in (a, b):
+        return b if a == TRUE else a
+    if FALSE in (a, b):
+        return not_(b if a == FALSE else a)
+    return app("=", (a, b), BOOL)
+
+
+def not_(a: Term) -> Term:
+    if a in (TRUE, FALSE):
+        return truth(a == FALSE)
+    return a.args[0] if a.op == "not" and a.kind == "app" else app("not", (a,), BOOL)
+
+
+def conjuncts(term: Term) -> tuple[Term, ...]:
+    return term.args if term.op == "and" and term.kind == "app" else (term,)
+
+
+def and_(parts: Iterable[Term]) -> Term:
+    flat = tuple(dict.fromkeys(p for part in parts for p in conjuncts(part) if p != TRUE))
+    if FALSE in flat:
+        return FALSE
+    return TRUE if not flat else flat[0] if len(flat) == 1 else app("and", flat, BOOL)
+
+
+def or_(parts: Iterable[Term]) -> Term:
+    flat = tuple(dict.fromkeys(q for p in parts for q in (p.args if p.op == "or" and p.kind == "app" else (p,))
+                               if q != FALSE))
+    if TRUE in flat:
+        return TRUE
+    return FALSE if not flat else flat[0] if len(flat) == 1 else app("or", flat, BOOL)
+
+
+def implies(a: Term, b: Term) -> Term:
+    if a == TRUE or b == TRUE:
+        return b
+    if a == FALSE:
+        return TRUE
+    return not_(a) if b == FALSE else app("=>", (a, b), BOOL)
+
+
+def ite(condition: Term, a: Term, b: Term) -> Term:
+    if a == b or condition == TRUE:
+        return a
+    if condition == FALSE:
+        return b
+    if a.sort == BOOL:
+        if a in (TRUE, condition):
+            return or_((condition, b))
+        if b in (FALSE, condition):
+            return and_((condition, a))
+        if a == FALSE:
+            return and_((not_(condition), b))
+        if b == TRUE:
+            return implies(condition, a)
+    return app("ite", (condition, a, b), a.sort)
+
+
+def quantify(kind: Literal["forall", "exists"], bound: Sequence[Term], body: Term,
+             patterns: Sequence[tuple[Term, ...]] = ()) -> Term:
+    if not bound or body in (TRUE, FALSE):
+        return body
+    return Term(kind, (body,), BOOL, kind, tuple(bound), tuple(patterns))
+
+
+# --- traversal --------------------------------------------------------------------------------------------
+
+def subterms(roots: Iterable[Term]) -> Iterator[Term]:
+    """Every distinct subterm, including those of patterns."""
+    seen: set[Term] = set()
+    stack = list(roots)
+    while stack:
+        term = stack.pop()
+        if term in seen:
+            continue
+        seen.add(term)
+        yield term
+        stack.extend(term.args)
+        for pattern in term.patterns:
+            stack.extend(pattern)
+
+
+def variables(term: Term) -> tuple[Term, ...]:
+    """The free variables, in the order of their first use."""
+    return tuple(t for t in unknowns((term,)) if t.kind == "var")
+
+
+def unknowns(terms: Iterable[Term]) -> tuple[Term, ...]:
+    """The free variables and the constants `name!number` of a proof, in the order of their first use."""
+    found: dict[Term, None] = {}
+
+    def visit(t: Term, hidden: frozenset[Term]) -> None:
+        if t.kind == "var":
+            if t not in hidden:
+                found.setdefault(t)
+            return
+        if not t.args and "!" in t.op:
+            found.setdefault(t)
+        inner = hidden | frozenset(t.bound) if t.bound else hidden
+        for arg in t.args:
+            visit(arg, inner)
+
+    for term in terms:
+        visit(term, frozenset())
+    return tuple(found)
+
+
+def substitute(term: Term, mapping: dict[Term, Term]) -> Term:
+    """Replace variables and constants. Bound names are unique in this package, so nothing can be captured."""
+    done: dict[Term, Term] = {}
+
+    def visit(t: Term) -> Term:
+        if not t.args:
+            return mapping.get(t, t)
+        if t not in done:
+            patterns = tuple(tuple(visit(p) for p in pattern) for pattern in t.patterns)
+            done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, patterns)
+        return done[t]
+
+    return visit(term)
+
+
+# --- text -------------------------------------------------------------------------------------------------
+
+def symbol(name: str) -> str:
+    return name if _SIMPLE.fullmatch(name) or name.startswith("(_ ") else f"|{name}|"
+
+
+def smt(term: Term, rename: Callable[[str], str] = symbol) -> str:
+    if term.bound:
+        bound = " ".join(f"({rename(v.op)} {symbol(v.sort)})" for v in term.bound)
+        body = smt(term.args[0], rename)
+        if term.patterns:
+            body = f"(! {body} {' '.join(f':pattern ({' '.join(smt(t, rename) for t in p)})' for p in term.patterns)})"
+        return f"({term.kind} ({bound}) {body})"
+    if not term.args:
+        value = value_of(term)
+        if value is None:
+            return rename(term.op)
+        return str(value) if value >= 0 else f"(- {-value})"
+    return f"({rename(term.op)} {' '.join(smt(a, rename) for a in term.args)})"

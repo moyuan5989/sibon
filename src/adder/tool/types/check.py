@@ -30,6 +30,8 @@ class TypedModule:
     module: Module
     expr_types: Mapping[ast.expr, Ty]
     capture_types: Mapping[ast.MatchAs, Ty]                         # of the names that patterns bind
+    local_types: Mapping[str, Mapping[str, Ty]]                     # declared types of the variables of each function
+    calls: Mapping[str, set[str]]                                   # call graph, with mentions as a value
     diagnostics: tuple[Diagnostic, ...]
 
 
@@ -51,7 +53,8 @@ def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
     checker = Checker(src, collector, reporter)
     checker.check_module()
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
-    return TypedModule(module, checker.expr_types, checker.capture_types, tuple(ordered))
+    return TypedModule(module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
+                       tuple(ordered))
 
 
 def bound_names(stmts: Iterable[ast.stmt]) -> frozenset[str]:
@@ -82,6 +85,7 @@ class Checker(Expressions):
         super().__init__(src, collector.module, reporter)
         self.annotations = collector
         self.loops: list[_Loop] = []
+        self.local_types: dict[str, dict[str, Ty]] = {}
         self.result: Ty = NONE
         self.node: FunctionNode
 
@@ -153,13 +157,15 @@ class Checker(Expressions):
             body = body[1:]
         self.ghost = fn.lemma
         self.old_allowed = fn.lemma
-        if self.block(body) and fn.result not in (NONE, UNKNOWN):
+        falls_through = self.block(body)
+        self.local_types[fn.name] = self.declared
+        if falls_through and fn.result not in (NONE, UNKNOWN):
             last = body[-1] if body else fn.node
             self.report("S421", last, f"`{fn.node.name}` can reach its end without returning a `{show(fn.result)}`")
 
     def _check_function_value_cycles(self) -> None:
         """S418: passing a function as a value inside its own call-graph component hides a recursion."""
-        component = _components(self.calls)
+        component = components(self.calls)
         for function, target, node in self.mentions:
             if component.get(function) == component.get(target):
                 self.report("S418", node, f"`{target}` is passed as a value inside a function it can reach, so this "
@@ -834,7 +840,7 @@ def _clauses(block: ast.If) -> Iterator[ast.Call]:
             yield stmt.value
 
 
-def _components(graph: Mapping[str, set[str]]) -> dict[str, int]:
+def components(graph: Mapping[str, set[str]]) -> dict[str, int]:
     """Strongly connected components (Tarjan), as a component number per node."""
     index: dict[str, int] = {}
     low: dict[str, int] = {}
