@@ -28,6 +28,12 @@ class State:
         gone = frozenset(names)
         return State(self.assigned - gone, self.forget(gone).narrowed)
 
+    def through(self, names: Iterable[str], end: State) -> State:
+        """The state after a `finally` block that stores to `names` and ends in the state `end`."""
+        gone = frozenset(names)
+        kept = {p: t for p, t in self.narrowed.items() if p[0] not in gone}
+        return State(self.assigned | end.assigned, kept | {p: t for p, t in end.narrowed.items() if p[0] in gone})
+
     def narrow(self, path: Path, ty: Ty) -> State:
         return State(self.assigned, {**self.narrowed, path: ty})
 

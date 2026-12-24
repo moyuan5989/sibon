@@ -78,6 +78,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 |---|---|---|---|---|---|
 | X001 | X | the file does not parse as Python | fix the syntax error |  | 4.1 |
 | X002 | X | unknown edition | use `# adder: 2027` as the first line |  | 4.1 |
+| X003 | X | the code is nested too deeply to check | split the expression or the function; a long `elif` chain can be a `match` or a dictionary |  | 4.1 |
 | S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and immutable constants at top level |  | 4.1 |
 | S102 | S | import of a module outside the whitelist | import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; reach the outside world through a capability parameter |  | 4.1 |
 | S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  | 4.1 |

@@ -13,11 +13,12 @@ from adder.tool.types.exprs import Expressions, int_literal, is_none
 from adder.tool.types.flow import State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing
 from adder.tool.types.symbols import (
-    Collector, ExceptionInfo, Function, FunctionNode, Module, Reporter, body_after_docstring, contract_block, is_spec_block,
+    Collector, ExceptionInfo, Function, FunctionNode, Module, Reporter, RecordInfo, body_after_docstring, contract_block,
+    is_spec_block,
 )
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
-    Unknown, is_subtype, members, runtime_class, show, union, without,
+    Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
 
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -90,9 +91,9 @@ class Checker(Expressions):
         for node in self.module.constant_nodes:
             self._constant_definition(node)
         for info in self.module.records.values():
-            self._check_defaults([(s.value, info.field_type(s.target.id)) for s in info.node.body
-                                  if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                                  and s.value is not None and not isinstance(s.value, ast.Call)])
+            self._check_defaults(info.node, [(s.value, info.field_type(s.target.id)) for s in info.node.body
+                                             if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                                             and s.value is not None and not isinstance(s.value, ast.Call)], info)
         functions = [*self.module.functions.values(),
                      *(m for info in self.module.records.values() for m in info.methods.values())]
         for fn in functions:
@@ -105,14 +106,29 @@ class Checker(Expressions):
         assert isinstance(target, ast.Name) and node.value is not None
         if isinstance(node, ast.AnnAssign):
             ty = self.annotations.value_type(node.annotation)
+            if not is_value(ty):
+                self.report("S407", node.annotation, f"the constant `{target.id}` has the mutable type `{show(ty)}`")
+                ty = UNKNOWN
             self.check(node.value, ty)
         else:
             ty = self.storable(node.value, self.infer(node.value))
         self.module.constants[target.id] = ty
 
-    def _check_defaults(self, defaults: Iterable[tuple[ast.expr, Ty | None]]) -> None:
+    def _check_defaults(self, definition: ast.stmt, defaults: Iterable[tuple[ast.expr, Ty | None]],
+                        owner: RecordInfo | None) -> None:
+        """Defaults are evaluated by the definition, so they see earlier constants and, in a class, its members."""
         self.enter_function("<module>", ())
+        targets = ((n.targets[0] if isinstance(n, ast.Assign) else n.target) for n in self.module.constant_nodes
+                   if n.lineno > definition.lineno)
+        later = {t.id for t in targets if isinstance(t, ast.Name)}
         for value, ty in defaults:
+            for name in (n for n in ast.walk(value) if isinstance(n, ast.Name)):
+                if owner is not None and (owner.field_type(name.id) is not None or name.id in owner.methods):
+                    self.report("S403", name, f"in the body of `{owner.name}`, `{name.id}` can mean the member of the "
+                                              f"class or the module-level name; use a different name")
+                elif name.id in later:
+                    self.report("S402", name, f"`{name.id}` has no value yet when this default is evaluated; define it "
+                                              f"above")
             if ty is not None:
                 self.check(value, ty)
 
@@ -122,7 +138,8 @@ class Checker(Expressions):
         positional = args.posonlyargs + args.args
         pairs = list(zip(positional[len(positional) - len(args.defaults):], args.defaults, strict=True))
         pairs += [(a, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None]
-        self._check_defaults((d, by_name.get(a.arg)) for a, d in pairs)
+        self._check_defaults(fn.node, ((d, by_name.get(a.arg)) for a, d in pairs),
+                             self.module.records.get(fn.name.partition(".")[0]) if "." in fn.name else None)
 
         body = body_after_docstring(fn.node.body)
         self.enter_function(fn.name, fn.params, bound_names(body))
@@ -527,9 +544,13 @@ class Checker(Expressions):
             result: Ty = current
         else:
             result = self.operator(stmt, stmt.op, current, self.infer(value), target, value)
-        if isinstance(target, ast.Name):
-            self.state = self.state.bind((target.id,))
-            if target.id in self.declared and not is_subtype(result, self.declared[target.id]):
+        if isinstance(target, ast.Name) and target.id in self.declared:
+            if self.modes.get(target.id) == "mut":
+                self.report("S139", target, f"`{target.id}` is not a list or a dict here, so this rebinds the local name; "
+                                            f"the caller keeps the old value")
+            if is_subtype(result, self.declared[target.id]):
+                self._bind(target.id, result)
+            else:
                 self.report("S403", stmt, f"`{target.id}` has type `{show(self.declared[target.id])}` and receives "
                                           f"`{show(result)}`")
 
@@ -606,6 +627,8 @@ class Checker(Expressions):
 
     def _try(self, stmt: ast.Try) -> bool:
         before = self.state
+        breaks = self.loops[-1].breaks if self.loops else []
+        earlier = len(breaks)
         # A handler can start after any prefix of the body.
         interrupted = before.forget(bound_names(stmt.body))
         exits = [self._branch(before, stmt.body)]
@@ -627,10 +650,12 @@ class Checker(Expressions):
         if stmt.finalbody:
             touched = bound_names([*stmt.body, *stmt.orelse, *(s for h in stmt.handlers for s in h.body)])
             saved, self.in_finally = self.in_finally, True
-            self._branch(before.forget(touched), stmt.finalbody)
+            end = self._branch(before.forget(touched), stmt.finalbody)
             self.in_finally = saved
-            if after is not None:
-                after = after.bind(bound_names(stmt.finalbody))
+            stored = bound_names(stmt.finalbody)
+            after = after.through(stored, end) if after is not None and end is not None else None
+            # A `break` in the statement also runs the block on its way out.
+            breaks[earlier:] = [s.through(stored, end) if s is not None and end is not None else None for s in breaks[earlier:]]
         return self._continue(after)
 
     # --- match ----------------------------------------------------------------------------------------
@@ -689,7 +714,7 @@ class Checker(Expressions):
             case ast.MatchAs(pattern=inner, name=name):
                 result = WILD if inner is None else self.pattern(inner, ty, names)
                 if name is not None:
-                    self._capture(node, name, ty, names)
+                    self._capture(node, name, union(m for m in members(ty) if _may_match(result, m, ty)), names)
                 return result
             case ast.MatchOr(patterns=options):
                 bound: dict[str, Ty] = {}

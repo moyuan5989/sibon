@@ -55,7 +55,7 @@ class Expressions:
         self.local_names = local_names | frozenset(self.declared)
         self.state = State(frozenset(self.declared))
         self.entry_state = self.state
-        self.scopes: list[dict[str, Ty]] = []
+        self.scopes: list[dict[str, Ty | None]] = []
         self.iterated: list[ast.expr] = []                          # what the enclosing `for` loops iterate over
         self.ghost = False
         self.old_allowed = False
@@ -91,8 +91,8 @@ class Expressions:
             self.state = saved
 
     @contextmanager
-    def scope(self, names: dict[str, Ty]) -> Generator[None]:
-        """Names bound by a lambda or a comprehension."""
+    def scope(self, names: dict[str, Ty | None]) -> Generator[None]:
+        """Names bound by a lambda or a comprehension. None marks a name that a later clause will bind."""
         with self.under(self.state.forget(names)):
             self.scopes.append(names)
             try:
@@ -107,7 +107,13 @@ class Expressions:
             return
         first, *rest = generators
         names = self.bind_target(first.target, self.iterable(first.iter))
-        with self.scope(names):
+        later: dict[str, Ty | None] = {}
+        for name in (n for g in rest for n in ast.walk(g.target) if isinstance(n, ast.Name) and n.id != "_"):
+            if name.id in names:
+                self.report("S403", name, f"`{name.id}` is bound twice by one comprehension")
+            else:
+                later[name.id] = None
+        with self.scope({**names, **later}):
             for test in first.ifs:
                 holds, _ = self.condition(test)
                 self.state = holds or self.state
@@ -282,9 +288,16 @@ class Expressions:
 
     def _name(self, expr: ast.Name) -> Ty:
         name = expr.id
+        if name == "_":
+            self.report("S401", expr, "`_` can only be assigned; give the value a name to use it")
+            return UNKNOWN
         for scope in reversed(self.scopes):
             if name in scope:
-                return self.state.narrowed.get((name,), scope[name])
+                bound = scope[name]
+                if bound is None:
+                    self.report("S402", expr, f"`{name}` is bound by a later clause of this comprehension")
+                    return UNKNOWN
+                return self.state.narrowed.get((name,), bound)
         if name in self.local_names:
             return self._local(expr)
         module = self.module
@@ -298,8 +311,6 @@ class Expressions:
             self.report("S417", expr, f"the class `{name}` is not a value")
         elif name in UNSUPPORTED_TYPES:
             self.report("U001", expr, f"`{name}`")
-        elif name == "_":
-            self.report("S401", expr, "`_` can only be assigned; give the value a name to use it")
         elif name in BUILTIN_NAMES or name in module.vocabulary:
             self.report("S414", expr, f"`{name}` is not an operation of the subset")
         else:
@@ -594,7 +605,7 @@ class Expressions:
 
     def _membership(self, node: ast.expr, item: ast.expr, container: ast.expr) -> None:
         left = self.infer(item)
-        hashed = False
+        hashed = text = False
         if isinstance(container, (ast.Tuple, ast.List)) and container.elts:
             elem = union(self.infer(e) for e in container.elts)
         elif isinstance(container, ast.Call) and self._is_iterator_call(container):
@@ -603,6 +614,7 @@ class Expressions:
         else:
             ty = self.infer(container)
             hashed = isinstance(ty, (DictOf, MapView))
+            text = ty == STR
             found = element(ty)
             if found is None and isinstance(ty, TupleFix):
                 found = union(ty.items)
@@ -610,7 +622,10 @@ class Expressions:
                 self.report("S419", node, f"`in` is not defined on `{show(ty)}`")
                 return
             elem = found
-        if not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
+        if elem == STR and text and not isinstance(left, Unknown) and left != STR:
+            advice = "; test `is not None` first" if NONE in members(left) else ""
+            self.report("S411", node, f"`in` on a `str` looks for a `str`, not `{show(left)}`{advice}")
+        elif not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
             self.report("S411", node, f"`{show(left)}` can never be an element of a container of `{show(elem)}`")
         elif hashed and not is_value(left):
             self.report("S411", node, f"a `{show(left)}` may be mutable, and looking up a mutable value as a key fails")
@@ -778,7 +793,7 @@ class Expressions:
     def peek(self, expr: ast.Name) -> Ty:
         for scope in reversed(self.scopes):
             if expr.id in scope:
-                return scope[expr.id]
+                return scope[expr.id] or UNKNOWN
         return self.declared.get(expr.id, UNKNOWN)
 
     def iterable(self, expr: ast.expr) -> Ty:
@@ -878,12 +893,12 @@ class Expressions:
             self._infer_arguments(expr)
             return UNKNOWN
         name = func.id
-        if self.is_variable(name):
+        if self.is_variable(name) or name in self.module.constants:
             ty = self.infer(func)
             if isinstance(ty, Fn):
                 return self._call_function_value(expr, ty)
             if not isinstance(ty, Unknown):
-                self.report("S417", expr, f"`{name}` is a `{show(ty)}`, not a function")
+                self.report("S417", expr, f"`{name}` has type `{show(ty)}`, not a function type")
         elif name in self.module.functions:
             return self.call_function(expr, self.module.functions[name], statement)
         elif name in self.module.records:

@@ -29,6 +29,8 @@ _ALL: tuple[Rule, ...] = (
     # --- files ---------------------------------------------------------------------------------
     Rule("X001", "X", "4.1", "the file does not parse as Python", "fix the syntax error"),
     Rule("X002", "X", "4.1", "unknown edition", "use `# adder: 2027` as the first line"),
+    Rule("X003", "X", "4.1", "the code is nested too deeply to check",
+         "split the expression or the function; a long `elif` chain can be a `match` or a dictionary"),
     # --- module structure and imports (4.1) -----------------------------------------------------
     Rule("S101", "S", "4.1", "module top level runs code",
          "keep only imports, type aliases, classes, functions and immutable constants at top level"),

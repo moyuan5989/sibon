@@ -2,16 +2,41 @@
 from __future__ import annotations
 
 import ast
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 
 from adder.tool.bir.borrow import check_borrows
 from adder.tool.bir.lower import lower_module
 from adder.tool.diag import Diagnostic
-from adder.tool.source import SourceFile
+from adder.tool.source import SourceFile, Span
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
 
 
+# Enough for an expression with thousands of operands; the default of 1000 is not.
+RECURSION_LIMIT = 50_000
+
+
+@contextmanager
+def deep_recursion() -> Generator[None]:
+    saved = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(saved, RECURSION_LIMIT))
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(saved)
+
+
 def check(src: SourceFile, syntax_only: bool = False) -> list[Diagnostic]:
+    try:
+        with deep_recursion():
+            return _check(src, syntax_only)
+    except RecursionError, MemoryError:             # the parser raises MemoryError for the same reason
+        return [Diagnostic("X003", Span(src.path, 1, 1, 1, 1), "the code is nested too deeply to check")]
+
+
+def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
     diagnostics = check_source(src)
     if diagnostics or syntax_only:
         return diagnostics

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 EDITION_RE = re.compile(r"#\s*adder:\s*(\S+)\s*$")
+LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n|$)")
 KNOWN_EDITIONS = frozenset({"2027"})
 
 
@@ -32,7 +33,8 @@ class SourceFile:
 
     @cached_property
     def lines(self) -> list[str]:
-        return self.text.splitlines(keepends=True)
+        """Lines as Python counts them: `str.splitlines` would also split at a form feed or U+2028."""
+        return [line for line in LINE_RE.findall(self.text) if line]
 
     @cached_property
     def line_starts(self) -> list[int]:

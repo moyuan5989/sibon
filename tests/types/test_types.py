@@ -97,6 +97,10 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S401", "def f() -> int:\n    return missing", "MISSING = 1\ndef f() -> int:\n    return MISSING"),
     ("S401", "def f(xs: list[int]) -> int:\n    for _ in xs:\n        return _\n    return 0",
      "def f(xs: list[int]) -> int:\n    for x in xs:\n        return x\n    return 0"),
+    ("S401", "def f(_: int) -> int:\n    return _", "def f(_: int) -> int:\n    return 0"),
+    ("S402", "def f(x: int = LIMIT) -> int:\n    return x\nLIMIT = 3", "LIMIT = 3\ndef f(x: int = LIMIT) -> int:\n    return x"),
+    ("S402", "def f(xs: list[int], z: int) -> list[int]:\n    return [x for x in xs if x > z for z in xs]",
+     "def f(xs: list[int], z: int) -> list[int]:\n    return [x for x in xs if x > z for y in xs]"),
     ("S402", "def f(c: bool) -> int:\n    if c:\n        x = 1\n    return x",
      "def f(c: bool) -> int:\n    if c:\n        x = 1\n    else:\n        x = 2\n    return x"),
     ("S402", "def f(xs: list[int]) -> int:\n    for x in xs:\n        y = x\n    return y",
@@ -106,6 +110,11 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S403", "def f() -> int:\n    x: int = 1\n    x: int = 2\n    return x", "def f() -> int:\n    x: int = 1\n    x = 2\n    return x"),
     ("S403", "def f() -> int:\n    return 1\ndef f() -> int:\n    return 2",
      "def f() -> int:\n    return 1\ndef g() -> int:\n    return 2"),
+    ("S403", "from dataclasses import field\ndef field(x: int) -> int:\n    return x", "def field(x: int) -> int:\n    return x"),
+    ("S403", "def f(xs: list[int]) -> list[int]:\n    return [x for x in xs for x in range(x)]",
+     "def f(xs: list[int]) -> list[int]:\n    return [y for x in xs for y in range(x)]"),
+    ("S139", "def f(p: Mut[int | list[int]]) -> None:\n    if isinstance(p, int):\n        p += 1",
+     "def f(p: Mut[int | list[int]]) -> None:\n    if isinstance(p, list):\n        p += [1]"),
     ("S404", "def f(x) -> int:\n    return 0", "def f(x: int) -> int:\n    return 0"),
     ("S404", "def f(x: int):\n    return None", "def f(x: int) -> None:\n    return None"),
     ("S404", "def f(xs: list) -> int:\n    return 0", "def f(xs: list[str]) -> int:\n    return 0"),
@@ -122,6 +131,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S407", "def f(d: dict[list[int], int]) -> int:\n    return 0", "def f(d: dict[tuple[int, ...], int]) -> int:\n    return 0"),
     ("S407", "@dataclass(frozen=True, slots=True)\nclass R:\n    xs: list[int]",
      "@dataclass(frozen=True, slots=True)\nclass R:\n    xs: tuple[int, ...]"),
+    ("S407", "NOTHING: list[int] | None = None", "NOTHING: tuple[int, ...] | None = None"),
     ("C408", "def f() -> int:\n    best = None\n    return 0", "def f() -> int:\n    best: int | None = None\n    return 0"),
     ("C408", "def f() -> int:\n    xs = []\n    return len(xs)", "def f() -> int:\n    xs: list[int] = []\n    return len(xs)"),
     ("C409", "def f(xs: list[int]) -> int:\n    sorted(xs)\n    return 0", "def f(xs: Mut[list[int]]) -> int:\n    xs.sort()\n    return 0"),
@@ -160,6 +170,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S416", "def f(xs: Mut[list[int]]) -> int:\n    assert push(xs, 1) > 0\n    return 0",
      "def f(xs: Mut[list[int]]) -> int:\n    n = push(xs, 1)\n    assert n > 0\n    return 0"),
     ("S417", "def f(xs: list[int]) -> int:\n    g = xs.count\n    return g(1)", "def f(xs: list[int]) -> int:\n    n = xs.count(1)\n    return n"),
+    ("S417", "LIMIT = 3\ndef f() -> int:\n    return LIMIT()", "LIMIT = 3\ndef f() -> int:\n    return LIMIT"),
     ("S417", "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(checked)",
      "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(abs)"),
     ("S418", "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
@@ -238,6 +249,16 @@ PAIRS: list[tuple[str, str, str]] = [
              "        x = 1\n    return x",
      "def f(x: int) -> int:\n    try:\n        x = x // 2\n    except ValueError:\n        x = 0\n    else:\n        x = 1\n    return x"),
 ]
+
+
+@pytest.mark.parametrize("body", [
+    "@dataclass(frozen=True, slots=True)\nclass R:\n    x: int",
+    "def f(xs: Mut[list[int]]) -> None:\n    xs.append(1)",
+    "from adder import requires\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x",
+])
+def test_vocabulary_must_be_imported(body: str) -> None:
+    found = [d.message for d in check(SourceFile("t.py", f"# adder: 2027\n{body}\n")) if d.code == "S401"]
+    assert len(found) == 1 and "add `from " in found[0], found
 
 
 @pytest.mark.parametrize(("code", "bad", "good"), PAIRS, ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(PAIRS)])

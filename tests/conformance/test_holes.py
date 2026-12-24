@@ -31,7 +31,7 @@ ACCEPT = ROOT / "conformance" / "accept"
 # Root causes (docs/DESIGN.md, section 14.2).
 CAUSES = {
     "non-name-reference", "representation", "abort-replaced", "builtin-table", "name-binding",
-    "effect-order", "outside-model", "termination", "invariant",
+    "effect-order", "outside-model", "termination", "invariant", "flow-state",
 }
 # The stage that closes a hole.
 STAGES = {"L0", "types", "borrow", "verify", "spec", "async"}
@@ -43,6 +43,7 @@ KNOWN = (
     | {f"SC{i}" for i in range(1, 6)}
     | {f"AH{i}" for i in range(1, 6)}
     | {f"R{i}" for i in range(1, 14)}
+    | {f"V{i}" for i in range(1, 9)}
     | {"A1b", "AA1", "AA2", "AA3", "AA4", "AA4b", "R6b", "R11b"}
 )
 

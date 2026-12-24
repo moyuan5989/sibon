@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
 from adder.tool.diag import Fix
+from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Fn, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
     indistinguishable, is_value, members, runtime_class, show, union,
@@ -133,11 +134,11 @@ class Collector:
         functions: list[FunctionNode] = []
         defined: dict[str, ast.AST] = {}
         for stmt in self.tree.body:
-            name = self._declare(stmt, classes, functions)
-            if name is not None:
+            for name in self._declare(stmt, classes, functions):
                 if name in defined:
                     self.report("S403", stmt, f"`{name}` is already defined at module level")
                 defined[name] = stmt
+        self._check_names()
         for name in self._alias_nodes:
             self._alias(name)
         for cls in classes:
@@ -150,34 +151,35 @@ class Collector:
                 self._collect_methods(info)
         return self.module
 
-    def _declare(self, stmt: ast.stmt, classes: list[ast.ClassDef], functions: list[FunctionNode]) -> str | None:
+    def _declare(self, stmt: ast.stmt, classes: list[ast.ClassDef], functions: list[FunctionNode]) -> Sequence[str]:
+        """Record a top-level statement, and return the names it defines."""
         module = self.module
         match stmt:
             case ast.ImportFrom():
-                self._import(stmt)
+                return self._import(stmt)
             case ast.Import():
                 for alias in stmt.names:
                     module.unsupported.add(alias.asname or alias.name.split(".")[0])
                     self.report("U001", stmt, f"`import {alias.name}`; use `from {alias.name} import ...`")
             case ast.ClassDef():
                 self._declare_class(stmt, classes)
-                return stmt.name
+                return (stmt.name,)
             case ast.FunctionDef() | ast.AsyncFunctionDef():
                 functions.append(stmt)
-                return stmt.name
+                return (stmt.name,)
             case ast.TypeAlias():
                 self._alias_nodes[stmt.name.id] = stmt
-                return stmt.name.id
+                return (stmt.name.id,)
             case ast.Assign() | ast.AnnAssign():
                 target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
                 assert isinstance(target, ast.Name)
                 module.constant_nodes.append(stmt)
-                return target.id
+                return (target.id,)
             case _:
                 pass
-        return None
+        return ()
 
-    def _import(self, stmt: ast.ImportFrom) -> None:
+    def _import(self, stmt: ast.ImportFrom) -> Sequence[str]:
         name = stmt.module or ""
         known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "adder", "adder.aio")
         if not known:
@@ -187,6 +189,27 @@ class Collector:
                 self.module.vocabulary[alias.asname or alias.name] = alias.name
             else:
                 self.module.unsupported.add(alias.asname or alias.name)
+        return [alias.asname or alias.name for alias in stmt.names]
+
+    def _check_names(self) -> None:
+        """S401 for names that no part of the file binds, wherever they occur: annotations and decorators too."""
+        bound: set[str] = {*BUILTIN_NAMES, "_"}
+        for node in ast.walk(self.tree):
+            match node:
+                case ast.Name(id=name, ctx=ast.Store()) | ast.arg(arg=name) | ast.TypeVar(name=name) \
+                        | ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+                    bound.add(name)
+                case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
+                    bound.add(name)
+                case ast.Import(names=aliases) | ast.ImportFrom(names=aliases):
+                    bound.update(alias.asname or alias.name.split(".")[0] for alias in aliases)
+                case _:
+                    pass
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Name) and node.id not in bound:
+                home = next((m for m, names in VOCABULARY.items() if node.id in names), None)
+                advice = f"; add `from {home} import {node.id}`" if home is not None else ""
+                self.report("S401", node, f"`{node.id}` is not defined{advice}")
 
     # --- classes ------------------------------------------------------------------------------------
 

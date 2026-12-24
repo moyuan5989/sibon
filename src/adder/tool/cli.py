@@ -33,8 +33,15 @@ def iter_files(paths: Sequence[str]) -> Iterator[tuple[Path, bool]]:
             yield path, True
 
 
+class Unreadable(Exception):
+    """A file that cannot be read as UTF-8 text."""
+
+
 def load(path: Path) -> SourceFile:
-    return SourceFile(str(path), path.read_text(encoding="utf-8"))
+    try:
+        return SourceFile(str(path), path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable(f"{path}: {error}") from None
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -153,7 +160,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exit_:
         return 2 if exit_.code not in (0, None) else 0
-    code: int = args.run(args)
+    try:
+        code: int = args.run(args)
+    except Unreadable as error:
+        print(error, file=sys.stderr)
+        return 2
     return code
 
 

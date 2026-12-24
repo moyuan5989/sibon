@@ -11,6 +11,7 @@ import pytest
 
 from adder.tool.rules import RULES
 from adder.tool.source import SourceFile
+from adder.tool.stages import check
 from adder.tool.surface.subset import check_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +38,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S104", "from adder import requires as req\n", "alias of adder vocabulary"),
     ("S104", "from adder import nothing_here\n", "not exported"),
     ("S104", "import adder\n", "plain import of adder"),
+    ("S104", "from dataclasses import clone\n", "no such name in the module"),
     ("S105", "def f(x: int) -> int:\n    return hash(x)\n", "hash"),
     ("S105", "def f(x: int) -> bool:\n    return type(x) == int\n", "type()"),
     ("S105", "def f(o: int) -> int:\n    return getattr(o, 'real')\n", "getattr"),
@@ -58,6 +60,10 @@ REJECT: list[tuple[str, str, str]] = [
     ("S114", "def f(n: int) -> list[list[int]]:\n    return [[0] * n] * 2\n", "shared rows"),
     ("S115", "def f(xs: list[int]) -> int:\n    e = enumerate(xs)\n    return 0\n", "stored enumerate"),
     ("S115", "def f(d: dict[str, int]) -> int:\n    v = d.values()\n    return 0\n", "stored view"),
+    ("S116", "def f(xs: list[int], d: int) -> int:\n    return max((x for x in xs), default=1 // d)\n", "argument beside a genexp"),
+    ("S139", "from adder import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    for xs in range(3):\n        pass\n", "loop rebinds Mut"),
+    ("S139", "from adder import Mut\ndef f(xs: Mut[list[int]], n: int) -> None:\n    match n:\n        case int(xs):\n            pass\n",
+     "capture rebinds Mut"),
     ("S116", "def f(xs: list[int]) -> int:\n    g = (x for x in xs)\n    return 0\n", "stored genexp"),
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except Exception:\n        return 0\n", "broad"),
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except:\n        return 0\n", "bare"),
@@ -147,13 +153,26 @@ def test_reject(code: str, body: str, label: str) -> None:
 
 
 def test_every_syntax_rule_has_a_rejection_test() -> None:
-    tested = {c for c, _, _ in REJECT} | {"X002"}
+    tested = {c for c, _, _ in REJECT} | {"X002", "X003"}
     untested = sorted(c for c, r in RULES.items() if r.stage == "syntax" and c not in tested)
     assert untested == []
 
 
 def test_unknown_edition() -> None:
     assert codes("def f() -> int:\n    return 1\n", edition="2030") == ["X002"]
+
+
+def test_nesting() -> None:
+    def found(expression: str) -> list[str]:
+        return [d.code for d in check(SourceFile("m.py", f"# adder: 2027\ndef f(x: int) -> int:\n    return {expression}\n"))]
+
+    assert found(" + ".join(["x"] * 2000)) == []
+    assert found("-" * 100_000 + "x") == ["X003"]
+
+
+def test_lines_are_those_of_python() -> None:
+    source = SourceFile("m.py", "# adder: 2027\nX = '\x0c\u2028'\r\nY = 1\n")
+    assert source.lines == ["# adder: 2027\n", "X = '\x0c\u2028'\r\n", "Y = 1\n"]
 
 
 ACCEPT: list[tuple[str, str]] = [

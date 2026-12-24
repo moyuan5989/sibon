@@ -408,7 +408,15 @@ class Lowerer:
         by_name = {p.name: p for p in params}
         given = [*zip(positional, expr.args), *((by_name[kw.arg], kw.value) for kw in expr.keywords if kw.arg is not None)]
         values = {p.name: self.argument(arg, p) for p, arg in given}
-        return tuple(values[p.name] if p.name in values else self.value(defaults[p.name]) for p in params)
+        return tuple(values[p.name] if p.name in values else self.default(defaults[p.name]) for p in params)
+
+    def default(self, expr: ast.expr) -> ir.Arg:
+        """A default is a constant expression of the module; the caller's names mean nothing in it."""
+        saved, self.names = self.names, {}
+        try:
+            return self.value(expr)
+        finally:
+            self.names = saved
 
     def argument(self, arg: ast.expr, param: ParamInfo) -> ir.Arg:
         if isinstance(param.ty, Fn):

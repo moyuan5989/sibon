@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import warnings
 from collections.abc import Iterator
+from importlib import import_module
 
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import KNOWN_EDITIONS, SourceFile, Span
@@ -93,6 +94,15 @@ def _decorator_name(dec: ast.expr) -> str | None:
 
 def _call_name(call: ast.Call) -> str | None:
     return call.func.id if isinstance(call.func, ast.Name) else None
+
+
+def _is_inert(expr: ast.expr) -> bool:
+    """Whether evaluating the expression can neither fail nor change anything."""
+    if isinstance(expr, ast.UnaryOp):
+        return isinstance(expr.operand, ast.Constant)
+    if isinstance(expr, ast.Attribute):
+        return _is_inert(expr.value)
+    return isinstance(expr, (ast.Constant, ast.Name, ast.Lambda))
 
 
 def _keyword(call: ast.Call, name: str) -> ast.keyword | None:
@@ -338,6 +348,8 @@ class SubsetChecker:
                 self.report("S104", node, f"`{module}.{alias.name}` is not available in Adder")
             elif exports is not None and alias.name not in exports:
                 self.report("S104", node, f"`{module}` does not export `{alias.name}`")
+            elif module in IMPORT_WHITELIST and module != "adder" and not hasattr(import_module(module), alias.name):
+                self.report("S104", node, f"`{module}` has no `{alias.name}`")
             elif (module == "adder" or module.startswith("adder.")) and alias.asname is not None:
                 self.report("S104", node, f"import `{alias.name}` under its own name; the checker recognises "
                                           f"the adder vocabulary by name")
@@ -777,9 +789,12 @@ class SubsetChecker:
         parent = self.parent.get(node)
         if isinstance(parent, ast.Call) and len(parent.args) == 1 and parent.args[0] is node:
             name = _call_name(parent)
-            if name in GENEXP_CONSUMERS or (name in SPEC_ONLY_FUNCTIONS and self.in_spec(node)):
-                return
-            if isinstance(parent.func, ast.Attribute) and parent.func.attr == "join":
+            if name in GENEXP_CONSUMERS or (name in SPEC_ONLY_FUNCTIONS and self.in_spec(node)) \
+                    or (isinstance(parent.func, ast.Attribute) and parent.func.attr == "join"):
+                for keyword in parent.keywords:
+                    if not _is_inert(keyword.value):
+                        self.report("S116", keyword.value, "this argument is evaluated before the generator expression "
+                                                           "next to it runs; assign it to a name first")
                 return
         self.report("S116", node, "a generator expression is a lazy iterator; it may only be passed directly to "
                                   "a consumer that uses it up at once")
@@ -1032,6 +1047,12 @@ class SubsetChecker:
         if not protected:
             return
         for node in nodes:
+            bound = [n.id for n in _names_in_target(node.target)] if isinstance(node, ast.For) \
+                else list(_pattern_names(node.pattern)) if isinstance(node, ast.match_case) \
+                else [node.name] if isinstance(node, ast.ExceptHandler) and node.name is not None else []
+            for rebound in protected.intersection(bound):
+                self.report("S139", node.pattern if isinstance(node, ast.match_case) else node,
+                            f"this rebinds the local name `{rebound}`; use another name")
             if not isinstance(node, (ast.Assign, ast.AnnAssign)):
                 continue
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
