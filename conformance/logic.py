@@ -1,0 +1,206 @@
+"""The meaning of the verifier's terms on Python values.
+
+Sequences are tuples, text is a tuple of code points, and a member of a datatype is a tuple that starts with the
+name of its constructor. Outside the domain of an operation the result is arbitrary: it depends on the seed, so a
+formula that says something about such a case is found out.
+"""
+from __future__ import annotations
+
+import operator
+import random
+from collections.abc import Callable, Mapping, Sequence
+
+from adder.tool.vc.module import Context
+from adder.tool.vc.terms import BOOL, INT, Term, value_of
+from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT
+
+type Value = int | tuple[Value, ...] | str              # a string is the name of a constructor
+type Function = Callable[..., Value]
+
+INTEGERS = range(-2, 6)                     # enough for quantifiers over positions in the short sequences below
+_INTERPRETED: dict[str, Function] = {
+    "+": operator.add, "-": operator.sub, "*": operator.mul, "=": operator.eq, "<": operator.lt, "<=": operator.le,
+    "not": operator.not_,
+}
+
+
+class Model:
+    def __init__(self, context: Context, rng: random.Random, functions: Mapping[str, Function] | None = None) -> None:
+        self.context = context
+        self.theory = context.theory
+        self.rng = rng
+        self.junk = rng.randrange(1 << 30)
+        self.functions = dict(functions or {})
+        self.texts = {t.op: tuple(map(ord, s)) for s, t in self.theory.texts.items()}
+        self.pools: dict[str, list[Value]] = {}
+
+    # --- values -------------------------------------------------------------------------------------------
+
+    def value(self, sort: str, rng: random.Random, depth: int = 3) -> Value:
+        if sort == INT:
+            return rng.randrange(-3, 5)
+        if sort == BOOL:
+            return rng.random() < 0.5
+        if sort == TEXT:
+            return tuple(rng.choice((0, 48, 49, 57, 97, 98, 0x10FFFF)) for _ in range(rng.randrange(4)))
+        if sort in self.theory.elements:
+            return tuple(self.value(self.theory.elements[sort], rng, depth - 1) for _ in range(rng.randrange(4) if depth > 0 else 0))
+        case = rng.choice(self.theory.datatypes[sort])
+        return (case.name, *(self.value(s, rng, depth - 1) for _, s in case.fields))
+
+    def sample(self, sort: str) -> Value:
+        """Often a value that was used before, also inside a sequence, so that equalities hold now and then."""
+        pool = self.pools.setdefault(sort, [])
+        holders = [s for s, e in self.theory.elements.items() if e == sort and self.pools.get(s)]
+        if holders and self.rng.random() < 0.4:
+            sequence = self.rng.choice(self.pools[self.rng.choice(holders)][-6:])
+            if isinstance(sequence, tuple) and sequence:
+                return self.rng.choice(sequence)
+        if len(pool) < 6 or self.rng.random() < 0.2:
+            pool.append(self.value(sort, self.rng))
+        return self.rng.choice(pool[-6:])
+
+    def arbitrary(self, sort: str, *key: object) -> Value:
+        return self.value(sort, random.Random(repr((self.junk, key))))
+
+    # --- terms ---------------------------------------------------------------------------------------------
+
+    def run(self, term: Term, env: Mapping[Term, Value]) -> Value:
+        if term.kind in ("forall", "exists"):
+            results = (self.run(term.args[0], {**env, **dict(zip(term.bound, values, strict=True))})
+                       for values in self._assignments(term.bound))
+            return all(results) if term.kind == "forall" else any(results)
+        if term in env:
+            return env[term]
+        number = value_of(term)
+        if number is not None:
+            return number
+        match term.op:
+            case "true" | "false":
+                return term.op == "true"
+            case "and":
+                return all(self.run(a, env) for a in term.args)
+            case "or":
+                return any(self.run(a, env) for a in term.args)
+            case "=>":
+                return not self.run(term.args[0], env) or self.run(term.args[1], env)
+            case "ite":
+                return self.run(term.args[1 if self.run(term.args[0], env) else 2], env)
+            case _:
+                return self.call(term, [self.run(a, env) for a in term.args])
+
+    def _assignments(self, bound: Sequence[Term]) -> list[tuple[Value, ...]]:
+        found: list[tuple[Value, ...]] = [()]
+        for variable in bound:
+            if variable.sort != INT:
+                raise NotImplementedError(f"a quantifier over {variable.sort}")
+            found = [(*f, i) for f in found for i in INTEGERS]
+        return found
+
+    def call(self, term: Term, args: list[Value]) -> Value:
+        op, sort = term.op, term.sort
+        if op in _INTERPRETED:
+            return _INTERPRETED[op](*args)
+        if op in ("div", "mod"):                # Euclidean: the remainder is never negative
+            a, b = args
+            assert isinstance(a, int) and isinstance(b, int)
+            if b == 0:
+                return self.arbitrary(INT, op, a)
+            remainder = a % abs(b)
+            return remainder if op == "mod" else (a - remainder) // b
+        if op in self.texts:
+            return self.texts[op]
+        if op in self.functions:
+            return self.functions[op](*args)
+        if op in self.context.images:
+            return self._image(op, args)
+        for cases in self.theory.datatypes.values():
+            for case in cases:
+                if op == case.name:
+                    return (op, *args)
+                if op == f"(_ is |{case.name}|)":
+                    assert isinstance(args[0], tuple)
+                    return args[0][0] == case.name
+                for i, (selector, _) in enumerate(case.fields):
+                    if op == selector:
+                        assert isinstance(args[0], tuple)
+                        return args[0][i + 1] if args[0][0] == case.name else self.arbitrary(sort, op, *args)
+        return self._builtin(op.partition("<")[0] if op.startswith("zip<") else op.partition(".")[0], op, sort, args)
+
+    def _image(self, op: str, args: list[Value]) -> Value:
+        image = self.context.images[op]
+        source, *captured = args
+        assert isinstance(source, tuple)
+        env = dict(zip(image.captured, captured, strict=True))
+        rounds = [{**env, image.x: x} for x in source]
+        return tuple(self.run(image.item, e) for e in rounds if self.run(image.condition, e))
+
+    def _builtin(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
+        if op == DIGIT_LIMIT:
+            return 10**4300
+        match name, args:
+            case "nil", _:
+                return ()
+            case "range", [int(a), int(b)]:
+                return tuple(range(a, b))
+            case "digits", [int(n)]:
+                return tuple(map(ord, str(n)))
+            case "floordiv" | "floormod", [int(a), int(b)] if b != 0:
+                return a // b if name == "floordiv" else a % b
+            case "filled", [x, int(n)]:
+                return (x,) * n
+            case "len", [tuple(s)]:
+                return len(s)
+            case "at", [tuple(s), int(i)] if 0 <= i < len(s):
+                return s[i]
+            case "append", [tuple(s), x]:
+                return (*s, 7 if _is_no_character(sort, x) else x)
+            case "concat", [tuple(s), tuple(t)]:
+                return s + t
+            case "take", [tuple(s), int(n)] if 0 <= n <= len(s):
+                return s[:n]
+            case "drop", [tuple(s), int(n)] if 0 <= n <= len(s):
+                return s[n:]
+            case "update", [tuple(s), int(i), x]:
+                return (*s[:i], x, *s[i + 1:]) if 0 <= i < len(s) else s
+            case "equal", [s, t]:
+                return s == t
+            case "contains", [tuple(s), x]:
+                return x in s
+            case "count", [tuple(s), x]:
+                return s.count(x)
+            case "reversed", [tuple(s)]:
+                return s[::-1]
+            case "sorted", [tuple(s)]:
+                return tuple(sorted(s, key=lambda x: (0, x) if isinstance(x, int) else (1, x)))
+            case "sum", [tuple(s)]:
+                return sum(x for x in s if isinstance(x, int))
+            case "min" | "max", [tuple(s)] if s:
+                numbers = [x for x in s if isinstance(x, int)]
+                return min(numbers) if name == "min" else max(numbers)
+            case "zip", [tuple(s), tuple(t)] if len(s) == len(t):
+                pair = self.theory.datatypes[self.theory.elements[sort]][0].name
+                return tuple((pair, x, y) for x, y in zip(s, t, strict=True))
+            case "lt", [tuple(s), tuple(t)]:
+                return s < t
+            case "within", [tuple(s), tuple(t)]:
+                return any(t[i:i + len(s)] == s for i in range(len(t) - len(s) + 1))
+            case "numeric", [tuple(s)]:
+                return _number(s) is not None
+            case "number", [tuple(s)] if (number := _number(s)) is not None:
+                return number
+            case _:
+                if op not in self.theory.functions:
+                    raise NotImplementedError(op)
+                return self.arbitrary(sort, op, *args)
+
+
+def _is_no_character(sort: str, x: Value) -> bool:
+    return sort == TEXT and isinstance(x, int) and not 0 <= x < CODE_POINTS
+
+
+def _number(text: tuple[Value, ...]) -> int | None:
+    try:
+        return int("".join(chr(c) for c in text if isinstance(c, int)))
+    except ValueError:
+        return None

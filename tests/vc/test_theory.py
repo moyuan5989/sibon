@@ -1,0 +1,87 @@
+"""Every axiom holds for Python values, whatever the operations return outside their domain."""
+import ast
+import random
+
+import pytest
+
+from adder.tool.source import SourceFile
+from adder.tool.types.check import check_types
+from adder.tool.vc.module import Context
+from adder.tool.vc.theory import Axiom
+from adder.tool.vc.verify import obligations
+from logic import INTEGERS, Model
+
+# One use of everything that declares axioms.
+PROGRAM = '''\
+# adder: 2027
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    name: str
+    size: int
+
+
+def sequences(xs: tuple[int, ...], ys: list[int], k: int) -> int:
+    a = sorted(xs) == ys and min(xs, default=0) == max(xs, default=0)
+    b = [0] * k == ys and tuple(reversed(xs)) == xs
+    c = [x + k for x in xs]
+    d = [x * 2 for x in xs if x > k]
+    e = [i for i in range(k)] == ys
+    f = [i + x for i, x in enumerate(xs)]
+    g = [len(p) for p in ("a", "bc")]
+    return sum(c) + sum(d) + sum(f) + sum(g) if a and b or e else xs.count(k)
+
+
+def matrix(rows: tuple[tuple[int, ...], ...], k: int) -> list[list[int]]:
+    return [[x + k + len(rows) for x in row] for row in rows]
+
+
+def records(items: tuple[Item, ...], names: tuple[str, ...]) -> list[str]:
+    if names == tuple(sorted(names)) and "a" in names:
+        return [i.name for i in items if i.size > 0 and i.name != ""]
+    return [str(i.size) for i in items]
+
+
+def text(s: str, n: int, o: int | None) -> str:
+    if "b" < s and "ab" in s or s == "abc" or [c for c in s] == ["a"]:
+        return s + str(n)
+    return s[1:] if o is None else s[:o // n]
+'''
+
+
+def axioms() -> tuple[Context, list[Axiom]]:
+    src = SourceFile("program.py", PROGRAM)
+    typed = check_types(src, ast.parse(PROGRAM))
+    assert not typed.diagnostics
+    context = Context(src, typed)
+    reports = obligations(context)
+    assert not [r for r in reports if r.unsupported], [r.unsupported for r in reports]
+    context.theory.number(context.theory.text("7"))
+    return context, context.theory.axioms
+
+
+CONTEXT, AXIOMS = axioms()
+
+
+def test_the_program_uses_every_kind_of_axiom() -> None:
+    labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
+    assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
+            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division"} <= labels
+
+
+@pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)
+def test_axiom(axiom: Axiom) -> None:
+    formula = axiom.formula
+    body = formula.args[0] if formula.kind == "forall" else formula
+    relevant = 0
+    for seed in range(2000):
+        model = Model(CONTEXT, random.Random(seed))
+        for _ in range(20 if formula.kind == "forall" else 1):
+            env = {v: model.rng.choice(INTEGERS) if v.sort == "Int" else model.sample(v.sort) for v in formula.bound}
+            assert model.run(body, env), f"{axiom.label}: {body} with {env}"
+            relevant += body.op != "=>" or bool(model.run(body.args[0], env))
+        if seed >= 40 and relevant >= 40:
+            return
+    raise AssertionError(f"{axiom.label} was hardly tested: {relevant}")

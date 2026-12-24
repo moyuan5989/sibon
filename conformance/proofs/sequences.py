@@ -1,0 +1,236 @@
+# adder: 2027
+"""Tuples and lists: every function is proved."""
+from adder import SPEC, Mut, done, ensures, implies, invariant, old, raises, requires, decreases
+
+
+def is_sorted(xs: tuple[int, ...]) -> bool:
+    return all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs)))
+
+
+def find(xs: tuple[int, ...], wanted: int) -> int | None:
+    if SPEC:
+        ensures(lambda r: implies(r is None, wanted not in xs))
+        ensures(lambda r: r is None or (0 <= r < len(xs) and xs[r] == wanted))
+    for i, x in enumerate(xs):
+        if SPEC:
+            invariant(all(xs[k] != wanted for k in range(len(done(enumerate(xs)))) if k < len(xs)))
+        if x == wanted:
+            return i
+    return None
+
+
+def index_of(xs: tuple[int, ...], wanted: int) -> int:
+    if SPEC:
+        ensures(lambda r: -1 <= r < len(xs))
+        ensures(lambda r: implies(r >= 0, xs[r] == wanted))
+    found = -1
+    for i in range(len(xs)):
+        if SPEC:
+            invariant(-1 <= found < len(xs))
+            invariant(implies(found >= 0, xs[found] == wanted))
+        if xs[i] == wanted:
+            found = i
+            break
+    return found
+
+
+def largest(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(len(xs) > 0)
+        ensures(lambda r: r in xs)
+        ensures(lambda r: all(x <= r for x in xs))
+    best = xs[0]
+    for x in xs:
+        if SPEC:
+            invariant(best in xs)
+            invariant(all(y <= best for y in done(xs)))
+        if x > best:
+            best = x
+    return best
+
+
+def total(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(xs))
+    acc = 0
+    for x in xs:
+        if SPEC:
+            invariant(acc == sum(done(xs)))
+        acc += x
+    return acc
+
+
+def doubled(xs: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: len(r) == len(xs))
+        ensures(lambda r: all(r[i] == 2 * xs[i] for i in range(len(xs))))
+    return [2 * x for x in xs]
+
+
+def doubled_loop(xs: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == [2 * x for x in xs])
+    out: list[int] = []
+    for x in xs:
+        if SPEC:
+            invariant(out == [2 * y for y in done(xs)])
+        out.append(2 * x)
+    return out
+
+
+def positives(xs: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: all(x > 0 for x in r))
+        ensures(lambda r: len(r) <= len(xs))
+    return [x for x in xs if x > 0]
+
+
+def positives_loop(xs: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == [x for x in xs if x > 0])
+    out: list[int] = []
+    for x in xs:
+        if SPEC:
+            invariant(out == [y for y in done(xs) if y > 0])
+        if x <= 0:
+            continue
+        out.append(x)
+    return out
+
+
+def push(xs: Mut[list[int]], x: int) -> None:
+    if SPEC:
+        ensures(len(xs) == len(old(xs)) + 1)
+        ensures(xs[-1] == x)
+        ensures(all(xs[i] == old(xs)[i] for i in range(len(old(xs)))))
+    xs.append(x)
+
+
+def push_twice(xs: Mut[list[int]], x: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == len(xs) and r == len(old(xs)) + 2)
+    push(xs, x)
+    push(xs, x)
+    return len(xs)
+
+
+def take_last(xs: Mut[list[int]]) -> int:
+    if SPEC:
+        raises(IndexError, len(xs) == 0, then=lambda e: xs == old(xs))
+        ensures(lambda r: old(xs) == xs + [r])
+    return xs.pop()
+
+
+def take_or(xs: Mut[list[int]], default: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == (old(xs)[-1] if len(old(xs)) > 0 else default))
+    try:
+        return take_last(xs)
+    except IndexError:
+        return default
+
+
+def swap(xs: Mut[list[int]], i: int, j: int) -> None:
+    if SPEC:
+        requires(0 <= i < len(xs) and 0 <= j < len(xs))
+        ensures(xs[i] == old(xs)[j] and xs[j] == old(xs)[i])
+        ensures(len(xs) == len(old(xs)))
+        ensures(all(xs[k] == old(xs)[k] for k in range(len(xs)) if k != i and k != j))
+    xs[i], xs[j] = xs[j], xs[i]
+
+
+def fill(xs: Mut[list[int]], value: int) -> None:
+    if SPEC:
+        ensures(len(xs) == len(old(xs)))
+        ensures(all(x == value for x in xs))
+    for i in range(len(xs)):
+        if SPEC:
+            invariant(len(xs) == len(old(xs)))
+            invariant(all(xs[k] == value for k in range(len(done(range(len(xs)))))))
+        xs[i] = value
+
+
+def insertion_point(xs: tuple[int, ...], target: int) -> int:
+    if SPEC:
+        requires(is_sorted(xs))
+        ensures(lambda r: 0 <= r <= len(xs))
+        ensures(lambda r: all(x < target for x in xs[:r]))
+        ensures(lambda r: all(x >= target for x in xs[r:]))
+    low, high = 0, len(xs)
+    while low < high:
+        if SPEC:
+            invariant(0 <= low <= high <= len(xs))
+            invariant(all(x < target for x in xs[:low]))
+            invariant(all(x >= target for x in xs[high:]))
+            decreases(high - low)
+        middle = (low + high) // 2
+        if xs[middle] < target:
+            low = middle + 1
+        else:
+            high = middle
+    return low
+
+
+def insert_at(xs: Mut[list[int]], i: int, x: int) -> None:
+    if SPEC:
+        requires(0 <= i <= len(xs))
+        ensures(len(xs) == len(old(xs)) + 1)
+        ensures(xs[i] == x)
+        ensures(all(xs[k] == old(xs)[k] for k in range(i)))
+    xs.insert(i, x)
+
+
+def middle(xs: tuple[int, ...]) -> tuple[int, ...]:
+    if SPEC:
+        ensures(lambda r: len(r) == max(0, len(xs) - 2))
+    return xs[1:-1]
+
+
+def rotate(xs: tuple[int, ...], n: int) -> tuple[int, ...]:
+    if SPEC:
+        requires(0 <= n <= len(xs))
+        ensures(lambda r: len(r) == len(xs))
+        ensures(lambda r: sum(r) == sum(xs))
+    return xs[n:] + xs[:n]
+
+
+def dot(xs: tuple[int, ...], ys: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(len(xs) == len(ys))
+        requires(all(x >= 0 for x in xs) and all(y >= 0 for y in ys))
+        ensures(lambda r: r >= 0)
+    acc = 0
+    for x, y in zip(xs, ys, strict=True):
+        if SPEC:
+            invariant(acc >= 0)
+        acc += x * y
+    return acc
+
+
+def grid(rows: int, columns: int) -> list[list[int]]:
+    if SPEC:
+        requires(rows >= 0 and 0 <= columns < 1000)
+        ensures(lambda r: len(r) == rows)
+        ensures(lambda r: all(len(row) == columns for row in r))
+    return [[0] * columns for _ in range(rows)]
+
+
+def set_cell(cells: Mut[list[list[int]]], i: int, j: int, value: int) -> None:
+    if SPEC:
+        requires(0 <= i < len(cells) and 0 <= j < len(cells[i]))
+        ensures(cells[i][j] == value)
+        ensures(len(cells) == len(old(cells)))
+    cells[i][j] = value
+
+
+def remove_all(xs: Mut[list[int]]) -> int:
+    if SPEC:
+        ensures(lambda r: r == len(old(xs)) and len(xs) == 0)
+    count = 0
+    while len(xs) > 0:
+        if SPEC:
+            invariant(count + len(xs) == len(old(xs)))
+            decreases(len(xs))
+        xs.pop()
+        count += 1
+    return count

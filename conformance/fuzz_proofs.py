@@ -1,0 +1,475 @@
+"""Look for false proofs: change proved programs at random, and run every changed function that is still proved.
+
+    fuzz_proofs.py [--seconds N] [--programs N] [--seed N] [--generate KIND] [--defect NAME]
+
+A failure is a function that the verifier accepts and that breaks its contract, raises an undeclared exception,
+fails an `assert` or does not end in CPython. `--generate` takes programs without contracts from another generator:
+a proof then says that a function ends without an exception. `--defect` breaks the verifier on purpose, to show that the fuzzer
+notices.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import copy
+import multiprocessing
+import os
+import random
+import signal
+import sys
+import time
+from collections import Counter
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from functools import partial
+from pathlib import Path
+from typing import Any, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from adder.tool.source import SourceFile  # noqa: E402
+from adder.tool.stages import check, deep_recursion  # noqa: E402
+from adder.tool.types.check import check_types  # noqa: E402
+from adder.tool.vc import execute, module, state, verify  # noqa: E402
+from adder.tool.vc.terms import TRUE, Term  # noqa: E402
+import flow  # noqa: E402
+import names  # noqa: E402
+import programs  # noqa: E402
+from contracts import Contract, Skipped, proof_blocks_removed, random_value  # noqa: E402
+
+GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
+PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
+RUNS = 150
+type Function = ast.FunctionDef
+
+_COMPARISONS: tuple[type[ast.cmpop], ...] = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
+_ARITHMETIC: tuple[type[ast.operator], ...] = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)
+
+
+# --- changes ----------------------------------------------------------------------------------------------
+
+class Mutator:
+    """Changes one function in place. Most results are rejected by the checker or by the verifier."""
+
+    def __init__(self, function: Function, rng: random.Random) -> None:
+        self.function = function
+        self.rng = rng
+
+    def change(self) -> None:
+        actions = (self.operator, self.operator, self.number, self.name, self.expression, self.delete, self.delete,
+                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.leave, self.wrap, self.bounds, self.simplify)
+        for _ in range(20):
+            if self.rng.choice(actions)():
+                return
+
+    def nodes[T: ast.AST](self, *kinds: type[T]) -> list[T]:
+        return [n for s in self.function.body for n in ast.walk(s) if isinstance(n, kinds)]
+
+    def blocks(self) -> list[list[ast.stmt]]:
+        found: list[list[ast.stmt]] = [self.function.body]
+        for node in self.nodes(ast.stmt, ast.ExceptHandler, ast.match_case):
+            for name in ("body", "orelse", "finalbody"):
+                block: list[ast.stmt] | None = getattr(node, name, None)
+                if block:
+                    found.append(block)
+        return found
+
+    def pick[T](self, options: list[T]) -> T | None:
+        return self.rng.choice(options) if options else None
+
+    def operator(self) -> bool:
+        node = self.pick([*self.nodes(ast.Compare), *self.nodes(ast.BinOp), *self.nodes(ast.AugAssign), *self.nodes(ast.BoolOp)])
+        match node:
+            case ast.Compare() if isinstance(node.ops[0], _COMPARISONS):
+                node.ops[self.rng.randrange(len(node.ops))] = self.rng.choice(_COMPARISONS)()
+            case ast.BinOp() | ast.AugAssign():
+                node.op = self.rng.choice(_ARITHMETIC)()
+            case ast.BoolOp():
+                node.op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
+            case _:
+                return False
+        return True
+
+    def number(self) -> bool:
+        node = self.pick([n for n in self.nodes(ast.Constant) if type(n.value) is int])
+        if node is None:
+            return False
+        assert isinstance(node.value, int)
+        node.value = max(0, self.rng.choice((node.value + 1, node.value - 1, 0, 1, 2, node.value * 2)))
+        return True
+
+    def name(self) -> bool:
+        names = [n for n in self.nodes(ast.Name) if isinstance(n.ctx, ast.Load)]
+        node, other = self.pick(names), self.pick(names)
+        if node is None or other is None or node.id == other.id:
+            return False
+        node.id = other.id
+        return True
+
+    def expression(self) -> bool:
+        """Replace an operand by a copy of another expression of the function."""
+        places: list[tuple[ast.AST, str, int | None]] = []
+        for node in self.nodes(ast.expr, ast.stmt, ast.comprehension):
+            for name, value in ast.iter_fields(node):
+                if isinstance(value, ast.expr) and not isinstance(getattr(value, "ctx", None), ast.Store) and name not in ("func", "target", "annotation"):
+                    places.append((node, name, None))
+                elif name in ("args", "elts", "comparators", "values") and not isinstance(node, ast.Lambda):
+                    parts: Any = value
+                    places += [(node, name, i) for i, v in enumerate(parts) if isinstance(v, ast.expr)]
+        place = self.pick(places)
+        source = self.pick([n for n in self.nodes(ast.expr) if not isinstance(getattr(n, "ctx", None), ast.Store) and not isinstance(n, ast.Lambda)])
+        if place is None or source is None:
+            return False
+        node, name, index = place
+        new = copy.deepcopy(source)
+        if index is None:
+            setattr(node, name, new)
+        else:
+            getattr(node, name)[index] = new
+        return True
+
+    def delete(self) -> bool:
+        block = self.pick([b for b in self.blocks() if len(b) > 1])
+        if block is None:
+            return False
+        del block[self.rng.randrange(len(block))]
+        return True
+
+    def negate(self) -> bool:
+        node = self.pick([*self.nodes(ast.If), *self.nodes(ast.IfExp)])
+        if node is None or (isinstance(node.test, ast.Name) and node.test.id == "SPEC"):
+            return False
+        node.test = ast.UnaryOp(ast.Not(), node.test)
+        return True
+
+    def move(self) -> bool:
+        block = self.pick([b for b in self.blocks() if len(b) > 1])
+        if block is None:
+            return False
+        i = self.rng.randrange(len(block) - 1)
+        block[i], block[i + 1] = block[i + 1], block[i]
+        return True
+
+    def repeat(self) -> bool:
+        block = self.pick(self.blocks())
+        assert block is not None
+        i = self.rng.randrange(len(block))
+        block.insert(i, copy.deepcopy(block[i]))
+        return True
+
+    def integer(self) -> ast.expr:
+        """An integer expression over names that occur in the function."""
+        names = sorted({n.id for n in self.nodes(ast.Name)} - {"SPEC"} | {a.arg for a in self.function.args.args})
+        name = ast.Name(self.rng.choice(names), ast.Load())
+        roll = self.rng.random()
+        if roll < 0.4:
+            return name
+        if roll < 0.65:
+            return ast.Call(ast.Name("len", ast.Load()), [name], [])
+        if roll < 0.75:
+            return ast.Subscript(name, ast.Constant(self.rng.randrange(2)), ast.Load())
+        return ast.Constant(self.rng.randrange(3))
+
+    def claim(self) -> bool:
+        """Assert something. The verifier may believe it only where it holds."""
+        test = ast.Compare(self.integer(), [self.rng.choice(_COMPARISONS)()], [self.integer()])
+        block = self.pick(self.blocks())
+        assert block is not None
+        block.insert(self.rng.randrange(1, len(block) + 1), ast.Assert(test))
+        return True
+
+    def arguments(self) -> bool:
+        node = self.pick([n for n in self.nodes(ast.Call) if len(n.args) > 1])
+        if node is None:
+            return False
+        node.args.reverse()
+        return True
+
+    def leave(self) -> bool:
+        """Leave a loop or the function early."""
+        block = self.pick(self.blocks())
+        returned = self.pick(self.nodes(ast.Return))
+        assert block is not None
+        options: list[ast.stmt] = [ast.Break(), ast.Continue(), *([copy.deepcopy(returned)] if returned is not None else [])]
+        test = ast.Compare(self.integer(), [self.rng.choice(_COMPARISONS)()], [self.integer()])
+        block.insert(self.rng.randrange(1, len(block) + 1), ast.If(test, [self.rng.choice(options)], []))
+        return True
+
+    def wrap(self) -> bool:
+        """Put a statement under a loop, a condition or a handler."""
+        block = self.pick(self.blocks())
+        assert block is not None
+        i = self.rng.randrange(len(block))
+        stmt = block[i]
+        roll = self.rng.random()
+        if roll < 0.4:
+            source = ast.Call(ast.Name("range", ast.Load()), [self.integer()], [])
+            block[i] = ast.For(ast.Name("_", ast.Store()), source, [stmt], [])
+        elif roll < 0.7:
+            error = self.rng.choice(("ZeroDivisionError", "IndexError", "ValueError"))
+            block[i] = ast.Try([stmt], [ast.ExceptHandler(ast.Name(error, ast.Load()), None, [ast.Pass()])], [], [])
+        else:
+            block[i] = ast.If(ast.Compare(self.integer(), [ast.Lt()], [self.integer()]), [stmt], [])
+        return True
+
+    def simplify(self) -> bool:
+        """Drop an operation and keep its left operand."""
+        node = self.pick(self.nodes(ast.BinOp))
+        if node is None:
+            return False
+        node.op, node.right = ast.Add(), ast.Constant(0)
+        return True
+
+    def bounds(self) -> bool:
+        node = self.pick([n for n in self.nodes(ast.Subscript) if not isinstance(n.slice, ast.Slice)])
+        sliced = self.pick(self.nodes(ast.Slice))
+        if sliced is not None and self.rng.random() < 0.5:
+            sliced.lower, sliced.upper = sliced.upper, sliced.lower
+        elif node is not None:
+            node.slice = ast.BinOp(node.slice, self.rng.choice((ast.Add(), ast.Sub())), ast.Constant(1))
+        else:
+            return False
+        return True
+
+
+# --- one program --------------------------------------------------------------------------------------------
+
+class Timeout(BaseException):
+    """The function takes too long. No handler of the program can catch this."""
+
+
+@contextmanager
+def limit(seconds: float) -> Generator[None]:
+    def stop(*_: object) -> None:
+        raise Timeout
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def functions_of(tree: ast.Module) -> list[tuple[str, Function]]:
+    found = [(n.name, n) for n in tree.body if isinstance(n, ast.FunctionDef)]
+    return found + [(f"{c.name}.{n.name}", n) for c in tree.body if isinstance(c, ast.ClassDef)
+                    for n in c.body if isinstance(n, ast.FunctionDef)]
+
+
+def mutant(rng: random.Random) -> tuple[str, str]:
+    """The name of the changed function and the text of the module."""
+    tree = ast.parse(rng.choice(PROOFS).read_text())
+    name, function = rng.choice(functions_of(tree))
+    for _ in range(rng.choice((1, 1, 2, 3))):
+        Mutator(function, rng).change()
+    return name, "# adder: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+
+
+def generated(kind: str, rng: random.Random) -> tuple[str, str]:
+    """A function of a program without contracts."""
+    for _ in range(100):
+        text = GENERATORS[kind](rng)
+        if not check(SourceFile("program.py", text)):
+            return rng.choice(functions_of(ast.parse(text)))[0], text
+    return "", ""
+
+
+def proved(name: str, text: str) -> str | None:
+    """Whether the function and everything that its proof relies on are proved, or why not. None: they are."""
+    src = SourceFile("program.py", text)
+    if check(src):
+        return "rejected"
+    with deep_recursion():
+        typed = check_types(src, ast.parse(text))
+        context = module.Context(src, typed)
+        group = {name} | context.reached(name)
+        reports = verify.verify(src, typed, group)
+    if any(r.verdict == "unsupported" for r in reports):
+        return "unsupported"
+    return None if all(r.verdict == "proved" and not r.assumed for r in reports) else "unproved"
+
+
+def false_claim(name: str, text: str, rng: random.Random) -> tuple[str | None, int]:
+    """Run the function on random arguments. The first thing that is wrong, and the number of runs."""
+    tree = ast.parse(text)
+    namespace: dict[str, Any] = {"__name__": "program"}
+    program = types_module(namespace)
+    exec(compile(proof_blocks_removed(tree), "program.py", "exec"), program)
+    function = dict(functions_of(tree))[name]
+    owner = program[name.partition(".")[0]] if "." in name else None
+    contract = Contract(function, program, owner)
+    numbers = tuple({n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value) is int})
+    runs = 0
+    for _ in range(RUNS * 3):
+        args = [random_value(contract.hints[p], rng, numbers) for p in contract.params]
+        shown = repr(args)
+        try:
+            with limit(1):
+                wrong = contract.violation(args)
+        except Skipped:
+            continue
+        except (OverflowError, MemoryError, RecursionError):
+            continue
+        except Timeout:
+            if _largest(args) > 6:              # it can end and still take exponential time
+                continue
+            wrong = "does not end"
+        except Exception as error:
+            wrong = f"the contract itself raises {error!r}"
+        runs += 1
+        if wrong is not None:
+            return f"{name}{shown}: {wrong}", runs
+        if runs == RUNS:
+            break
+    return None, runs
+
+
+def _largest(value: Any) -> int:
+    if isinstance(value, (list, tuple)):
+        return max((_largest(v) for v in cast(Sequence[Any], value)), default=0)
+    return abs(value) if isinstance(value, int) else 0
+
+
+def types_module(namespace: dict[str, Any]) -> dict[str, Any]:
+    """Type hints are looked up in the module that a class names, so the program needs one."""
+    import types
+    created = types.ModuleType("program")
+    created.__dict__.update(namespace)
+    sys.modules["program"] = created
+    return created.__dict__
+
+
+def attempt(kind: str | None, seed: int) -> tuple[str, int, str]:
+    rng = random.Random(seed)
+    name, text = mutant(rng) if kind is None else generated(kind, rng)
+    if not name:
+        return "rejected", 0, ""
+    try:
+        reason = proved(name, text)
+    except Exception as error:
+        return "crashed", 0, f"seed {seed}: the verifier fails: {error!r}\n{_text_of(name, text)}\n"
+    if reason is not None:
+        return reason, 0, ""
+    wrong, runs = false_claim(name, text, rng)
+    if wrong is None:
+        return "accepted" if runs >= 10 else "hardly_run", runs, ""
+    return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
+
+
+def _text_of(name: str, text: str) -> str:
+    return ast.unparse(dict(functions_of(ast.parse(text)))[name])
+
+
+# --- defects ---------------------------------------------------------------------------------------------------
+
+def _always(*_: object) -> Term:
+    return TRUE
+
+
+def _nothing(*_: object) -> None:
+    pass
+
+
+def _defects() -> dict[str, Callable[[], None]]:
+    """Mistakes that a verifier can contain, each as a change to this one."""
+    executor: Any = execute.Executor
+    context: Any = module.Context
+    code: Any = execute
+    original_assigned = state.assigned
+    original_succeeds = executor.succeeds
+    original_call = executor.call
+    original_condition = context.raise_condition
+
+    def _only_temporaries(block: Any) -> set[str]:
+        return {n for n in original_assigned(block) if n.startswith("%")}
+
+    def loops_change_nothing() -> None:
+        code.assigned = _only_temporaries
+
+    def no_index_check() -> None:
+        def succeeds(self: Any, holds: Any, error: str, *rest: Any) -> None:
+            original_succeeds(self, TRUE if error == "IndexError" else holds, error, *rest)
+        executor.succeeds = succeeds
+
+    def no_termination() -> None:
+        code.lexicographic = _always
+
+    def procedures_change_nothing() -> None:
+        def call(self: Any, *args: Any) -> Any:
+            update, self.update = self.update, _nothing
+            try:
+                return original_call(self, *args)
+            finally:
+                self.update = update
+        executor.call = call
+
+    def first_exception_wins() -> None:
+        def raised(self: Any, name: str, given: Any, *rest: Any) -> None:
+            conditions: list[Any] = []
+
+            def exclusive(module_: Any, runner: Any, callee: str, clause: Any, values: Any) -> Any:
+                condition = original_condition(module_, runner, callee, clause, values)
+                conditions.append(condition)
+                return execute.and_((condition, *(execute.not_(c) for c in conditions[:-1])))
+            context.raise_condition = exclusive
+            try:
+                original_raised(self, name, given, *rest)
+            finally:
+                context.raise_condition = original_condition
+        original_raised = executor.raised
+        executor.raised = raised
+
+    def finally_runs_once() -> None:
+        original = executor.try_statement
+
+        def try_statement(self: Any, stmt: Any) -> None:
+            with self.sink() as exits:
+                original(self, execute.replace(stmt, final=()))
+            self.sinks[-1].extend(exits)
+            if self.reachable:
+                self.block(stmt.final)
+        executor.try_statement = try_statement
+
+    def callee_never_raises() -> None:
+        def raise_condition(self: Any, runner: Any, name: str, clause: Any, given: Any) -> Any:
+            return original_condition(self, runner, name, clause, given) if name == runner.function else execute.FALSE
+        context.raise_condition = raise_condition
+
+    return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_termination,
+                                    procedures_change_nothing, first_exception_wins, finally_runs_once,
+                                    callee_never_raises)}
+
+
+DEFECTS = _defects()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--programs", type=int, default=10**9)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--generate", choices=GENERATORS)
+    parser.add_argument("--defect", choices=DEFECTS)
+    options = parser.parse_args()
+    if options.defect:
+        DEFECTS[options.defect]()
+    end = time.monotonic() + options.seconds
+    counts: Counter[str] = Counter(programs=0, accepted=0, runs=0, failures=0, crashed=0)
+    seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
+    context = multiprocessing.get_context("fork")
+    with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
+        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate), seeds, chunksize=4):
+            counts["programs"] += 1
+            counts[outcome] += 1
+            counts["runs"] += runs
+            if message and counts["failures"] + counts["crashed"] <= 20:
+                print(message)
+            if time.monotonic() > end or (options.defect and counts["failures"]):
+                pool.terminate()
+                break
+    print(", ".join(f"{k}: {v}" for k, v in counts.items()))
+    return int(bool(counts["failures"] or counts["crashed"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

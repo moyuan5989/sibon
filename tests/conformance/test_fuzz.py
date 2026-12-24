@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from fuzz_proofs import DEFECTS
+
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 
 
@@ -25,3 +27,17 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
     code, output, counts = fuzz(*command, "--programs", "1500")
     assert code == 0, output
     assert counts["accepted"] > (10 if "names" in command else 100)     # few programs that reuse names are well typed
+
+
+@pytest.mark.parametrize("options", [("--programs", "2500"), ("--generate", "ownership", "--programs", "300"),
+                                     ("--generate", "names", "--programs", "60"), ("--generate", "flow", "--programs", "600")])
+def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
+    code, output, counts = fuzz("fuzz_proofs.py", *options)
+    assert code == 0, output
+    assert counts["accepted"] > 25
+
+
+@pytest.mark.parametrize("defect", DEFECTS)
+def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000")
+    assert code == 1 and "failures: 1" in output, output

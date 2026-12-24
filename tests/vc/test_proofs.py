@@ -1,0 +1,217 @@
+"""What is proved, what is not, and what the command line says about it."""
+import json
+import random
+from pathlib import Path
+
+import pytest
+
+from adder.tool.cli import main
+from adder.tool.source import SourceFile
+from adder.tool.stages import check, prove
+from adder.tool.vc.verify import Report
+from fuzz_proofs import false_claim
+
+ROOT = Path(__file__).resolve().parents[2]
+CORRECT = [*sorted((ROOT / "conformance" / "proofs").glob("*.py")), ROOT / "examples" / "search.py", ROOT / "examples" / "pricing.py",
+           ROOT / "examples" / "orders.py"]
+HEADER = "# adder: 2027\nfrom adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires\n\n\n"
+
+
+def reports(text: str) -> dict[str, Report]:
+    src = SourceFile("program.py", text)
+    found = check(src)
+    assert not found, [d.render() for d in found]
+    return {r.function: r for r in prove(src)}
+
+
+def open_goals(report: Report) -> list[str]:
+    return [f"{goal.kind}: {goal.text}" for _, goal, _ in report.open]
+
+
+@pytest.mark.parametrize("path", CORRECT, ids=lambda p: p.stem)
+def test_correct_programs_are_proved(path: Path) -> None:
+    text = path.read_text()
+    found = reports(text)
+    assert {n: (r.verdict, r.reason, open_goals(r)) for n, r in found.items() if r.verdict != "proved"} == {}
+    for name in found.keys() - {"<module>"}:
+        wrong, runs = false_claim(name, text, random.Random(name))
+        assert wrong is None and runs > 10, (name, wrong, runs)
+
+
+PLANTED = {
+    "lower_bound_off_by_one": ["postcondition: all(x >= target for x in xs[r:])"],
+    "lower_bound_weak_invariant": ["postcondition: all(x >= target for x in xs[r:])"],
+    "lower_bound_stuck": ["termination: the loop ends: `decreases(...)` gets smaller"],
+    "average": ["no ZeroDivisionError: total // count"],
+    "last_gap": ["no IndexError: xs[-1]", "no IndexError: xs[-2]"],
+    "c_style_mod": ["postcondition: (r >= 0) == (a >= 0)"],
+}
+
+
+def test_planted_faults_of_the_prototype_are_rejected() -> None:
+    found = reports("# adder: 2027\n" + (ROOT / "spike" / "mini" / "buggy.py").read_text())
+    assert {n: open_goals(r) for n, r in found.items() if r.verdict != "proved"} == PLANTED
+
+
+# Each program, and the kinds of the goals that must stay open.
+REJECTED = {
+    "an exception that the contract does not declare": ("""\
+def f(n: int) -> int:
+    if n < 0:
+        raise ValueError
+    return n
+""", {"raises"}),
+    "an exception outside the declared condition": ("""\
+def f(n: int) -> int:
+    if SPEC:
+        raises(ValueError, n < 0)
+    if n <= 0:
+        raise ValueError
+    return n
+""", {"raises"}),
+    "no exception where one is declared": ("""\
+def f(n: int) -> int:
+    if SPEC:
+        raises(ValueError, n <= 0)
+    if n < 0:
+        raise ValueError
+    return n
+""", {"raises"}),
+    "a recursive function without a measure": ("""\
+def f(n: int) -> int:
+    return 0 if n <= 0 else f(n - 1)
+""", {"termination"}),
+    "a loop without a measure": ("""\
+def f(n: int) -> int:
+    while n > 0:
+        n -= 1
+    return n
+""", {"termination"}),
+    "a measure that can be negative": ("""\
+def f(n: int) -> int:
+    if SPEC:
+        decreases(n)
+    return 0 if n == 0 else f(n - 1)
+""", {"termination"}),
+    "a precondition of a callee": ("""\
+def g(n: int) -> int:
+    if SPEC:
+        requires(n > 0)
+    return 10 // n
+
+
+def f(n: int) -> int:
+    return g(n)
+""", {"precondition"}),
+    "a specification that is not defined": ("""\
+def f(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(xs[0] > 0)
+    return 1
+""", {"no IndexError"}),
+    "elements that can be the same": ("""\
+def move(a: Mut[list[int]], b: Mut[list[int]]) -> None:
+    a.append(1)
+    b.append(2)
+
+
+def f(rows: Mut[list[list[int]]], i: int, j: int) -> None:
+    if SPEC:
+        requires(0 <= i < len(rows) and 0 <= j < len(rows))
+    move(rows[i], rows[j])
+""", {"disjoint"}),
+    "either of two exceptions whose conditions overlap": ("""\
+def g(a: int, b: int) -> int:
+    if SPEC:
+        raises(ValueError, a == 0)
+        raises(KeyError, b == 0)
+    if b == 0:
+        raise KeyError("b")
+    if a == 0:
+        raise ValueError
+    return a
+
+
+def f(a: int, b: int) -> int:
+    try:
+        return g(a, b)
+    except ValueError:
+        return 0
+    except KeyError:
+        assert a != 0
+        return 1
+""", {"assertion"}),
+    "a loop variable of an outer loop changed by an inner one": ("""\
+def f(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+        ensures(lambda r: r == n)
+    total = 0
+    for _ in range(n):
+        for _ in range(2):
+            total += 1
+    return total
+""", {"postcondition"}),
+    "a list changed before the exception": ("""\
+def f(xs: Mut[list[int]], n: int) -> int:
+    if SPEC:
+        raises(ZeroDivisionError, n == 0, then=lambda e: xs == old(xs))
+    xs.append(n)
+    return 1 // n
+""", {"raises"}),
+    "a character that does not exist": ("""\
+def f(n: int) -> str:
+    return chr(n) if n >= 0 else ""
+""", {"no ValueError"}),
+}
+
+
+@pytest.mark.parametrize("name", REJECTED)
+def test_wrong_programs_are_rejected(name: str) -> None:
+    program, kinds = REJECTED[name]
+    report = reports(HEADER + program)["f"]
+    assert report.verdict == "unproved"
+    assert {goal.kind for _, goal, _ in report.open} == kinds
+
+
+def test_a_branch_about_a_character_says_nothing_about_the_other_branch() -> None:
+    report = reports(HEADER + """\
+def f(n: int) -> str:
+    c = chr(n) if 0 <= n < 100 else ""
+    assert n >= 0
+    return c
+""")["f"]
+    assert open_goals(report) == ["assertion: assert n >= 0"]
+
+
+def test_a_precondition_that_nothing_satisfies() -> None:
+    report = reports(HEADER + "def f(n: int) -> int:\n    if SPEC:\n        requires(n > 0 and n < 0)\n    return 1 // 0\n")["f"]
+    assert report.verdict == "contradictory"
+
+
+@pytest.mark.parametrize("program", [
+    "def f(d: dict[str, int]) -> int:\n    return len(d)\n",
+    "def f(xs: list[int]) -> int:\n    return max(xs, key=lambda x: -x) if len(xs) > 0 else 0\n",
+])
+def test_what_has_no_model_yet_is_reported(program: str) -> None:
+    report = reports(HEADER + program)["f"]
+    assert report.verdict == "unsupported" and report.reason
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    code = main(["check", "--level", "L3", *args])
+    return code, capsys.readouterr().out
+
+
+def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    good, bad = tmp_path / "good.py", tmp_path / "bad.py"
+    good.write_text("# adder: 2027\ndef f(n: int) -> int:\n    return n // 2\n\n\ndef g(n: int) -> int:\n    return f(n)\n")
+    bad.write_text("# adder: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
+    assert run(capsys, str(good)) == (0, "")
+    assert run(capsys, "--fn", "g", str(good)) == (0, f"{good}:6:1: g is proved if these functions are: f\n")
+    assert run(capsys, "--fn", "h", str(good)) == (2, "")
+    assert run(capsys, str(bad)) == (1, f"{bad}:3:12: unproved f/no-ZeroDivisionError#1: 2 // n\n")
+    code, out = run(capsys, "--json", str(bad))
+    verdict, goal = map(json.loads, out.splitlines())
+    assert code == 1 and verdict["verdict"] == "unproved"
+    assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "unproved"
