@@ -1002,6 +1002,7 @@ class SubsetChecker:
                         blocks += [(n.id, node, n) for n in _names_in_target(item.optional_vars)]
             elif isinstance(node, ast.match_case):
                 blocks += [(name, node, node) for name in _pattern_names(node.pattern)]
+        blocks = [b for b in blocks if b[0] != "_"]             # it is never read, so it can be bound anywhere
         if not blocks:
             return
         names = {b[0] for b in blocks}

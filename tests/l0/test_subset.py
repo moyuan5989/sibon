@@ -176,6 +176,8 @@ def test_lines_are_those_of_python() -> None:
 
 
 ACCEPT: list[tuple[str, str]] = [
+    ("`_` bound in nested loops and by unpacking",
+     "def f(n: int) -> int:\n    for _ in range(n):\n        for _ in range(2):\n            pass\n    _, k = (1, n)\n    return k\n"),
     ("contract and loop blocks",
      "from adder import SPEC, decreases, ensures, invariant, requires\n"
      "def f(xs: tuple[int, ...]) -> int:\n    \"\"\"Doc.\"\"\"\n    if SPEC:\n        requires(len(xs) > 0)\n"
