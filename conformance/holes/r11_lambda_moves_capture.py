@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R11
 # title: a lambda hands over a captured list each time it is called
-# source: docs/research/06_spec_review.md R11
+# source: docs/research/07_spec_review.md R11
 # cause: non-name-reference
 # stage: borrow
 # expect: S504

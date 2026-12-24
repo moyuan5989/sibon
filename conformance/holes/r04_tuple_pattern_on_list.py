@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R4
 # title: a tuple pattern matches a list
-# source: docs/research/06_spec_review.md R4
+# source: docs/research/07_spec_review.md R4
 # cause: representation
 # stage: types
 # expect: S410

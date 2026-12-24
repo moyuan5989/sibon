@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R8
 # title: a default tuple contains a list
-# source: docs/research/06_spec_review.md R8
+# source: docs/research/07_spec_review.md R8
 # cause: non-name-reference
 # stage: L0
 # expect: S113

@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R2
 # title: a swap evaluates the second target index after the first store
-# source: docs/research/06_spec_review.md R2
+# source: docs/research/07_spec_review.md R2
 # cause: effect-order
 # stage: borrow
 # expect: S506

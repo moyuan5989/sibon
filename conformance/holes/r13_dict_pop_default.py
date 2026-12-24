@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R13
 # title: the default of `dict.pop` stays usable
-# source: docs/research/06_spec_review.md R13
+# source: docs/research/07_spec_review.md R13
 # cause: non-name-reference
 # stage: borrow
 # expect: S501

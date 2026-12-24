@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R3
 # title: a failing operation in `finally` replaces an abort
-# source: docs/research/06_spec_review.md R3
+# source: docs/research/07_spec_review.md R3
 # cause: abort-replaced
 # stage: verify
 # expect: reject

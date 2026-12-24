@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R11b
 # title: a lambda returns a row of a captured list
-# source: docs/research/06_spec_review.md R11b
+# source: docs/research/07_spec_review.md R11b
 # cause: non-name-reference
 # stage: borrow
 # expect: S506

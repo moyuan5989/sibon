@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R6
 # title: a function value loses the precondition of its function
-# source: docs/research/06_spec_review.md R6
+# source: docs/research/07_spec_review.md R6
 # cause: outside-model
 # stage: types
 # expect: S417

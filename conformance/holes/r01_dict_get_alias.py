@@ -1,7 +1,7 @@
 # adder: 2027
 # id: R1
 # title: the result of `dict.get` is a second reference to a mutable value
-# source: docs/research/06_spec_review.md R1
+# source: docs/research/07_spec_review.md R1
 # cause: non-name-reference
 # stage: types
 # expect: S425
