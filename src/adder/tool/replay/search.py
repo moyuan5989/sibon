@@ -97,6 +97,7 @@ def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequ
            claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
     """A failure for every claim that a run breaks, and the first one that breaks none of them.
 
+    What goes wrong in a run after it breaks a claim can be a consequence, so it only counts if it breaks a claim too.
     Without claims: the first of every distinct failure.
     """
     trying = Search(Program(src, name, recursive), numbers, texts)
@@ -104,6 +105,7 @@ def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequ
     seen: set[Claim] = set()
     try:
         for call, failures in trying.failing_runs():
+            explained = False
             for failure in failures:
                 if claims is None:
                     if failure.claims[0] not in seen:
@@ -111,6 +113,9 @@ def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequ
                         yield Found(None, call, failure)
                     continue
                 hits: list[int | None] = [*failure.broken(claims)]
+                if not hits and explained:
+                    continue
+                explained = True
                 for number in hits or (None,):
                     if number not in broken:
                         broken.add(number)

@@ -240,3 +240,25 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     verdict, goal = map(json.loads, out.splitlines())
     assert code == 1 and verdict["verdict"] == "refuted"
     assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"
+
+
+def test_the_consequences_of_a_refuted_goal_are_not_reported() -> None:
+    report = reports("""\
+# adder: 2027
+from adder import SPEC, decreases, ensures, invariant, requires
+
+
+def f(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+        ensures(lambda r: r == n)
+    i = 0
+    while i < n:
+        if SPEC:
+            invariant(i == 0)
+            decreases(n - i)
+        i += 1
+    return 0
+""")["f"]
+    assert [o.goal.kind for o in report.open] == ["invariant preserved"]
+    assert report.verdict == "refuted" and report.fails is None
