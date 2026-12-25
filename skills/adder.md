@@ -86,7 +86,10 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 ```
 
 - Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
-- Loop block: `invariant`, `decreases`.
+- Loop block: `invariant`, `decreases`. A `for` loop needs no `decreases`.
+- In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
+  round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no
+  value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
   `assume`, `prove`, `reveal`, lemma calls. It may not return, raise, break, await or assign a
   variable the executable code uses.
@@ -184,7 +187,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S421 | S | a path ends without returning a value | end every path with `return` or `raise` |  | 4.4 |
 | S422 | S | not an exception that can be raised, caught or declared | define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError |  | 4.5 |
 | S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  | 4.5 |
-| S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over |  | 5.3, 5.5 |
+| S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over; an invariant can name the `i` of `for i in range(...)` and `for i, x in enumerate(...)`, but no other loop variable |  | 5.3, 5.5 |
 | S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  | 4.3 O8 |
 | S426 | S | statement that can never run | delete it; in a branch that the types exclude, write `assert_never(x)` |  | 4.4 |
 | S427 | S | a `@trusted` function shares something mutable with its caller | pass and return values: `tuple[T, ...]` instead of a list, a frozen dataclass or a tuple of pairs instead of a dict |  | 8.1 |

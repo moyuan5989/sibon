@@ -13,7 +13,7 @@ def find(xs: tuple[int, ...], wanted: int) -> int | None:
         ensures(lambda r: r is None or (0 <= r < len(xs) and xs[r] == wanted))
     for i, x in enumerate(xs):
         if SPEC:
-            invariant(all(xs[k] != wanted for k in range(len(done(enumerate(xs)))) if k < len(xs)))
+            invariant(all(xs[k] != wanted for k in range(i)))
         if x == wanted:
             return i
     return None
@@ -146,7 +146,7 @@ def fill(xs: Mut[list[int]], value: int) -> None:
     for i in range(len(xs)):
         if SPEC:
             invariant(len(xs) == len(old(xs)))
-            invariant(all(xs[k] == value for k in range(len(done(range(len(xs)))))))
+            invariant(all(xs[k] == value for k in range(i)))
         xs[i] = value
 
 

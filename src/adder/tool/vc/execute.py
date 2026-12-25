@@ -1301,7 +1301,10 @@ class Executor:
         outer = self.now.env.get(stmt.done)
 
         def consumed(state: State, n: Term) -> State:
-            """With the meaning of `done(...)` after `n` rounds."""
+            """With the meaning of `done(...)` and of the counter after `n` rounds."""
+            if stmt.counter is not None:
+                item = view.item(n)
+                state = state.bind(stmt.counter, item if item.ty == INT else self.values.component(item, 0))
             return state.bind(stmt.done, Val(self.theory.take(raw, n), TupleOf(same.ty))) if same.term == x \
                 else state.without((stmt.done,))
 

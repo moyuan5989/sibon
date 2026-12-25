@@ -57,6 +57,7 @@ class Expressions:
         self.entry_state = self.state
         self.scopes: list[dict[str, Ty | None]] = []
         self.iterated: list[ast.expr] = []                          # what the enclosing `for` loops iterate over
+        self.unset: frozenset[str] = frozenset()                    # loop variables that the invariant being checked cannot name
         self.ghost = False
         self.old_allowed = False
         self.in_old = False
@@ -322,6 +323,10 @@ class Expressions:
         if self.in_old and name not in self.modes:
             self.report("S424", expr, f"`old(...)` is evaluated on entry, where the local variable `{name}` does not "
                                       f"exist")
+            return UNKNOWN
+        if name in self.unset:
+            self.report("S424", expr, f"`{name}` has no value where an invariant holds: before the first round and after "
+                                      f"the last; write `done(...)` for the elements so far")
             return UNKNOWN
         if name not in self.state.assigned:
             self.report("S402", expr, f"`{name}` may have no value here")

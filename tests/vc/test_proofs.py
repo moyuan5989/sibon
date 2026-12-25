@@ -265,6 +265,58 @@ def f(n: int) -> int:
     assert "f relies on something that is not true" in out and "f(-1): raises ValueError()" in out
 
 
+COUNTERS = """\
+def empty(a: int, b: int) -> int:
+    n = 0
+    for i in range(a, b):
+        if SPEC:
+            invariant(i <= b)
+        n += 1
+    return n
+
+
+def last(xs: tuple[int, ...]) -> int:
+    n = 0
+    for i in range(len(xs)):
+        if SPEC:
+            invariant(i == 0 or i < len(xs))
+        n += 1
+    return n
+
+
+def shifted(xs: tuple[int, ...]) -> int:
+    n = 0
+    for i, x in enumerate(xs, 1):
+        if SPEC:
+            invariant(n == i)
+        n += x
+    return n
+
+
+def left_early(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        ensures(lambda r: r == len(xs))
+    n = 0
+    for i in range(len(xs)):
+        if SPEC:
+            invariant(n == i)
+        if xs[i] == 5:
+            break
+        n += 1
+    return n
+"""
+
+
+def test_the_solver_and_the_runs_agree_about_loop_counters() -> None:
+    found = reports(HEADER + COUNTERS)
+    assert {n: [(o.goal.kind, o.example.call) for o in r.open if o.example is not None] for n, r in found.items() if n in COUNTERS} == {
+        "empty": [("invariant on entry", "empty(0, -1)")],
+        "last": [("invariant preserved", "last((0,))")],
+        "shifted": [("invariant on entry", "shifted(())")],
+        "left_early": [("postcondition", "left_early((5,))")],
+    }
+
+
 def test_a_precondition_that_nothing_satisfies() -> None:
     report = reports(HEADER + "def f(n: int) -> int:\n    if SPEC:\n        requires(n > 0 and n < 0)\n    return 1 // 0\n")["f"]
     assert report.verdict == "contradictory"

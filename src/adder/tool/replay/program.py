@@ -63,6 +63,14 @@ def smaller(new: Sequence[int], old: Sequence[int]) -> bool:
 
 # --- what the instrumented program calls ------------------------------------------------------------------------
 
+def _counting(source: Any) -> tuple[int, int]:
+    """The first number of a `range` or an `enumerate`, and the distance to the next."""
+    if type(source) is enumerate:
+        arguments: Any = source.__reduce__()[1]
+        return arguments[1], 1
+    return (source.start, source.step) if type(source) is range else (0, 1)
+
+
 class Loop:
     """One execution of a loop."""
 
@@ -71,10 +79,13 @@ class Loop:
         self.span = span
         self.rounds = 0
         self.consumed: list[Any] = []
+        self.following: Callable[[], int] = lambda: 0           # what the counter would be in the coming round
         self.measure: tuple[int, ...] | None = None
         self.seen: dict[str, Any] | None = None
 
     def over[T](self, source: Iterable[T]) -> Iterator[T]:
+        start, step = _counting(source)
+        self.following = lambda: start + len(self.consumed) * step
         for item in source:
             yield item
             self.consumed.append(item)

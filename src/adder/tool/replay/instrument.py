@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from adder.tool.source import SourceFile, Span
-from adder.tool.types.symbols import contract_block, is_spec_block
+from adder.tool.types.symbols import contract_block, is_spec_block, loop_counter
 
 BEFORE, MEASURE, MONITOR = "_adder_before", "_adder_measure", "_adder"
 
@@ -173,6 +173,7 @@ class Instrument(ast.NodeTransformer):
         self.count += 1
         record = f"_adder_loop{self.count}"
         outer = dict(self.loops)
+        counter = loop_counter(node) if isinstance(node, ast.For) else None
         if isinstance(node, ast.For):
             self.loops[ast.unparse(node.iter)] = record
         first = node.body[0]
@@ -186,6 +187,8 @@ class Instrument(ast.NodeTransformer):
             node.iter = ast.copy_location(_method(record, "over", node.iter), node.iter)
         node.body = [_report("step"), *head, *self.block(node.body)]
         node.orelse = copy.deepcopy(head)                       # no loop of the language has an `else`, and `break` skips it
+        if isinstance(node, ast.For) and counter is not None:
+            node.orelse.insert(0, ast.Assign([ast.Name(counter, ast.Store())], _method(record, "following")))
         self.loops = outer
         return [ast.copy_location(made, node), node]
 

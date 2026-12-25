@@ -1,0 +1,100 @@
+# adder: 2027
+"""Loops whose invariants name the loop counter, and sorting: every function is proved."""
+from adder import SPEC, done, ensures, implies, invariant, requires
+
+
+def distance(a: int, b: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == max(b - a, 0))
+    n = 0
+    for i in range(a, b):
+        if SPEC:
+            invariant(n == i - a and i <= max(a, b))
+        n += 1
+    return n
+
+
+def last_number(xs: tuple[int, ...], start: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == len(xs) + start)
+    n = start
+    for i, x in enumerate(xs, start):
+        if SPEC:
+            invariant(n == i and start <= i <= start + len(xs))
+        if x == 3:
+            n = i + 1
+            continue
+        n += 1
+    return n
+
+
+def product(n: int, m: int) -> int:
+    if SPEC:
+        requires(n >= 0 and m >= 0)
+        ensures(lambda r: r == n * m)
+    total = 0
+    for i in range(n):
+        if SPEC:
+            invariant(total == i * m)
+        for j in range(m):
+            if SPEC:
+                invariant(total == i * m + j)
+            total += 1
+    return total
+
+
+def bubble_sort(v: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: all(r[i] <= r[j] for i in range(len(r)) for j in range(i, len(r))))
+        ensures(lambda r: sorted(r) == sorted(v))
+    xs = list(v)
+    n = len(xs)
+    for end in range(n):
+        if SPEC:
+            invariant(len(xs) == n and sorted(xs) == sorted(v))
+            invariant(all(xs[i] <= xs[j] for j in range(n - end, n) for i in range(j)))
+        for i in range(n - end - 1):
+            if SPEC:
+                invariant(len(xs) == n and sorted(xs) == sorted(v))
+                invariant(all(xs[a] <= xs[j] for j in range(n - end, n) for a in range(j)))
+                invariant(all(xs[a] <= xs[i] for a in range(i)))
+            if xs[i] > xs[i + 1]:
+                xs[i], xs[i + 1] = xs[i + 1], xs[i]
+    return xs
+
+
+def unique(s: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: all(r[i] < r[j] for i in range(len(r)) for j in range(i + 1, len(r))))
+        ensures(lambda r: all(x in s for x in r) and all(x in r for x in s))
+    ordered = sorted(s)
+    out: list[int] = []
+    for x in ordered:
+        if SPEC:
+            invariant(all(out[i] < out[j] for i in range(len(out)) for j in range(i + 1, len(out))))
+            invariant(all(y in out for y in done(ordered)) and all(y in done(ordered) for y in out))
+        if len(out) == 0 or out[-1] != x:
+            out.append(x)
+    return out
+
+
+def pluck(nodes: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        requires(all(x >= 0 for x in nodes))
+        ensures(lambda r: len(r) == 0 or len(r) == 2)
+        ensures(lambda r: implies(len(r) == 2, 0 <= r[1] < len(nodes) and nodes[r[1]] == r[0]))
+        ensures(lambda r: implies(len(r) == 2, r[0] % 2 == 0))
+        ensures(lambda r: implies(len(r) == 2, all(implies(x % 2 == 0, r[0] <= x) for x in nodes)))
+        ensures(lambda r: implies(len(r) == 2, all(nodes[i] % 2 != 0 or nodes[i] > r[0] for i in range(r[1]))))
+        ensures(lambda r: implies(len(r) == 0, all(x % 2 != 0 for x in nodes)))
+    best = -1
+    for i in range(len(nodes)):
+        if SPEC:
+            invariant(-1 <= best < i)
+            invariant(implies(best == -1, all(nodes[j] % 2 != 0 for j in range(i))))
+            invariant(implies(best >= 0, nodes[best] % 2 == 0))
+            invariant(implies(best >= 0, all(implies(nodes[j] % 2 == 0, nodes[best] <= nodes[j]) for j in range(i))))
+            invariant(implies(best >= 0, all(nodes[j] % 2 != 0 or nodes[j] > nodes[best] for j in range(best))))
+        if nodes[i] % 2 == 0 and (best == -1 or nodes[i] < nodes[best]):
+            best = i
+    return [] if best == -1 else [nodes[best], best]

@@ -98,6 +98,22 @@ class Module:
     unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
 
 
+def loop_counter(stmt: ast.For) -> str | None:
+    """The variable that counts the rounds of `for i in range(...)` or `for i, x in enumerate(...)`.
+
+    Invariants can name it: it has the value of the coming round, and after the last round the value that would follow.
+    """
+    source, target = stmt.iter, stmt.target
+    if isinstance(source, ast.Call) and isinstance(source.func, ast.Name):
+        if source.func.id == "enumerate" and isinstance(target, ast.Tuple):
+            target = target.elts[0]
+        elif source.func.id != "range":
+            return None
+        if isinstance(target, ast.Name) and target.id != "_":
+            return target.id
+    return None
+
+
 def is_spec_block(stmt: ast.stmt) -> bool:
     return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "SPEC"
 

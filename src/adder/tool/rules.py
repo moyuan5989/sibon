@@ -164,7 +164,8 @@ _ALL: tuple[Rule, ...] = (
          stage="types"),
     Rule("S423", "S", "4.5", "`finally` calls a function that can raise", "move the call out of `finally`", stage="types"),
     Rule("S424", "S", "5.3, 5.5", "misuse of a specification construct", "specifications are pure; `old(...)` takes "
-         "parameters, `done(...)` the expression the loop iterates over", stage="types"),
+         "parameters, `done(...)` the expression the loop iterates over; an invariant can name the `i` of `for i in range(...)` "
+         "and `for i, x in enumerate(...)`, but no other loop variable", stage="types"),
     Rule("S425", "S", "4.3 O8", "copy would share mutable elements", "`clone(xs)`, or build each element again; "
          "for `d.get(k)`, test `k in d` and use `d[k]`", stage="types"),
     Rule("S426", "S", "4.4", "statement that can never run", "delete it; in a branch that the types exclude, write "

@@ -14,7 +14,7 @@ from adder.tool.types.flow import State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing
 from adder.tool.types.symbols import (
     Collector, ExceptionInfo, Function, FunctionNode, Module, Reporter, RecordInfo, body_after_docstring, contract_block,
-    is_spec_block,
+    is_spec_block, loop_counter,
 )
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
@@ -598,7 +598,11 @@ class Checker(Expressions):
         head = self.state.forget(bound_names(stmt.body))
         self.state = head
         self.iterated.append(stmt.iter)
-        body = self._loop_specification(stmt.body)
+        counter = loop_counter(stmt)
+        self.unset = frozenset(n.id for n in ast.walk(stmt.target) if isinstance(n, ast.Name)) - {counter}
+        with self.block_names({counter: INT} if counter is not None else {}):
+            body = self._loop_specification(stmt.body)
+        self.unset = frozenset()
         self.state = head
         loop = _Loop()
         self.loops.append(loop)

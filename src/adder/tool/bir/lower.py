@@ -11,7 +11,7 @@ from adder.tool.source import SourceFile, Span
 from adder.tool.types import table
 from adder.tool.types.check import TypedModule, bound_names
 from adder.tool.types.exprs import int_literal, is_none
-from adder.tool.types.symbols import Function, ParamInfo, body_after_docstring, contract_block, is_spec_block
+from adder.tool.types.symbols import Function, ParamInfo, body_after_docstring, contract_block, is_spec_block, loop_counter
 from adder.tool.types.ty import (
     UNKNOWN, DictOf, Exc, Fn, MapView, Record, SeqView, TupleFix, Ty, element, is_value, runtime_class,
 )
@@ -573,7 +573,7 @@ class Lowerer:
                 source = self.iterator(stmt.iter)
                 target = self.target(stmt.target)
                 ghost, body = self.loop_body(stmt.body)
-                self.out.append(ir.For(target, source, ghost, body, span, _done(stmt.iter)))
+                self.out.append(ir.For(target, source, ghost, body, span, _done(stmt.iter), loop_counter(stmt)))
             case ast.Match():
                 self.match_statement(stmt, span)
             case ast.Try():

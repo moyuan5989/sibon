@@ -348,6 +348,9 @@ ACCEPT: list[tuple[str, str]] = [
      "        ensures(implies(n > 0, len(xs) == len(old(xs)) + n))\n    if n > 100:\n        raise ValueError('n')\n"
      "    for i in range(n):\n        if SPEC:\n            invariant(len(xs) == len(old(xs)) + len(done(range(n))))\n"
      "        xs.append(i)"),
+    ("invariants about the loop counter",
+     "def f(xs: tuple[int, ...]) -> int:\n    k = 0\n    for i in range(len(xs)):\n        if SPEC:\n            invariant(k == i)\n"
+     "        k += 1\n    for i, x in enumerate(xs):\n        if SPEC:\n            invariant(k == i + len(xs))\n        k += 1\n    return k"),
 ]
 
 

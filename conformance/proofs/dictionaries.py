@@ -96,7 +96,7 @@ def first_seen(xs: tuple[int, ...]) -> dict[int, int]:
     for i, x in enumerate(xs):
         if SPEC:
             invariant(all(y in seen for _, y in done(enumerate(xs))))
-            invariant(all(0 <= seen[y] < len(done(enumerate(xs))) and xs[seen[y]] == y for y in seen))
+            invariant(all(0 <= seen[y] < i and xs[seen[y]] == y for y in seen))
         if x not in seen:
             seen[x] = i
     return seen

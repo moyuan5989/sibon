@@ -310,13 +310,17 @@ class While:
 
 @dataclass(frozen=True, slots=True)
 class For:
-    """`done` is the name under which specifications see the elements already consumed."""
+    """`done` is the name under which specifications see the elements already consumed.
+
+    `counter` is the variable that counts the rounds, if there is one: invariants see the number of the coming round.
+    """
     target: Target
     source: Iterator
     ghost: Ghost | None
     body: Block
     span: Span = field(compare=False)
     done: str = field(default="", compare=False)
+    counter: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
