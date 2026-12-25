@@ -542,7 +542,8 @@ class SubsetChecker:
                 if name not in allowed:
                     what = "the contract block at the start of a function" if kind == "contract" \
                         else "the specification block at the start of a loop"
-                    self.report("S123", stmt, f"{what} may only contain {', '.join(sorted(allowed))}")
+                    hint = "" if name in CONTRACT_CLAUSES | LOOP_CLAUSES else "; write a separate `if SPEC:` block below it for proof steps"
+                    self.report("S123", stmt, f"{what} may only contain {', '.join(sorted(allowed))}{hint}")
         else:
             for stmt in node.body:
                 self._check_proof_statement(stmt)
