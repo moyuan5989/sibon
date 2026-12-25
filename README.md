@@ -2,7 +2,7 @@
 
 一门验证优先的语言：语法是 Python 3.15 的严格子集，语义是自己定义的，程序不经转换就能在 CPython 上运行。设计见 `docs/DESIGN.md`，实施计划见 `docs/PLAN.md`。
 
-能用的部分：子集、类型和所有权检查（L0）；执行契约并寻找反例；用 Z3 证明契约（L3）。验证器还不支持字典、`Callable` 和多数文本方法，遇到时报 `unsupported`。`async` 只有语法检查。
+能用的部分：子集、类型和所有权检查（L0）；执行契约并寻找反例；用 Z3 证明契约（L3）。验证器还不支持 `Callable`、`key=` 和多数文本方法，遇到时报 `unsupported`。`async` 只有语法检查。
 
 ```sh
 uv venv --python 3.15 .venv

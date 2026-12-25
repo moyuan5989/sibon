@@ -26,7 +26,7 @@ type checker does not support yet; nothing is wrong with it.
 | `unproved` | not proved, and no call was found that fails | strengthen an invariant or a callee's contract, or add a lemma |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses | correct them |
-| `unsupported` | the verifier does not cover a construct yet: dictionaries, `Callable`, `key=`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
+| `unsupported` | the verifier does not cover a construct yet: `Callable`, `key=`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
 `adder.verdict/1`, `adder.goal/1` (with the counterexample) and, from `adder test`, `adder.test/1`.
