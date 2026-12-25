@@ -27,7 +27,7 @@ from typing import Annotated, assert_never
 from annotated_types import Ge, MinLen
 
 from adder import (
-    SPEC, Mut, Own, clone, decreases, done, ensures, implies, invariant, lemma, old, raises, requires, trace,
+    SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires, trace,
     trusted,
 )
 
@@ -218,6 +218,12 @@ PAIRS: list[tuple[str, str, str]] = [
              "            invariant(n == len(done(ys)))\n        n += 1\n    return n",
      "def f(xs: list[int], ys: list[int]) -> int:\n    n = 0\n    for x in xs:\n        if SPEC:\n"
      "            invariant(n == len(done(xs)))\n        n += 1\n    return n"),
+    ("S424", "@ghost\ndef g(x: int) -> int:\n    return x\ndef f(x: int) -> int:\n    return g(x)",
+     "@ghost\ndef g(x: int) -> int:\n    return x\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == g(x))\n    return x"),
+    ("S417", "@ghost\ndef g(x: int) -> bool:\n    return x > 0\ndef a(p: Callable[[int], bool]) -> bool:\n    return p(1)\n"
+             "def f() -> bool:\n    return a(g)",
+     "@ghost\ndef g(x: int) -> bool:\n    return x > 0\ndef a(p: Callable[[int], bool]) -> bool:\n    return p(1)\n"
+     "def f() -> bool:\n    if SPEC:\n        ensures(lambda r: r == a(g))\n    return True"),
     ("S424", "@lemma\ndef l(x: int) -> None:\n    if SPEC:\n        ensures(x == x)\ndef f(x: int) -> int:\n    l(x)\n    return x",
      "@lemma\ndef l(x: int) -> None:\n    if SPEC:\n        ensures(x == x)\ndef f(x: int) -> int:\n    y = x\n    if SPEC:\n"
      "        l(x)\n    return y"),

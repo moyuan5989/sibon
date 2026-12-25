@@ -946,8 +946,9 @@ class Expressions:
             return UNKNOWN
         if fn.procedure:
             self.procedure_position(expr, fn.name, statement)
-        if fn.lemma and not self.ghost:
-            self.report("S424", expr, f"the lemma `{fn.name}` can only be used in a proof block")
+        if fn.ghost and not self.ghost:
+            self.report("S424", expr, f"the lemma `{fn.name}` can only be used in a proof block" if fn.lemma else
+                        f"the ghost function `{fn.name}` can only be used in specifications and proofs")
         if fn.raises and self.in_finally:
             self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "
                                       f"one in flight")
@@ -1063,8 +1064,9 @@ class Expressions:
                               want: Ty | None) -> Ty:
         if not fn.supported:
             return UNKNOWN
-        if any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma:
-            reason = "is a lemma" if fn.lemma else "declares an exception" if fn.raises \
+        if any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or fn.ghost and not self.ghost:
+            reason = "is a lemma" if fn.lemma else "is a ghost function" if fn.ghost and not self.ghost \
+                else "declares an exception" if fn.raises \
                 else "has a precondition" if fn.partial else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
             return fn.result

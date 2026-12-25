@@ -24,7 +24,7 @@ PARAMETER_TYPES = frozenset({"Mut", "Own", "Sequence", "Mapping", "Callable"})
 INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
-SUPPORTED_DECORATORS = frozenset({"lemma", "trusted"})
+SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
 
 
 class Reporter:
@@ -53,6 +53,7 @@ class Function:
     node: FunctionNode
     params: tuple[ParamInfo, ...]
     result: Ty
+    ghost: bool = False             # only specifications and proofs can use it; true of every lemma
     lemma: bool = False
     trusted: bool = False           # nobody checks its body
     raises: bool = False            # its contract declares an exception
@@ -316,6 +317,7 @@ class Collector:
             if decorator not in SUPPORTED_DECORATORS:
                 unsupported = f"`@{decorator}`"
         lemma, trusted = "lemma" in decorators, "trusted" in decorators
+        ghost = lemma or "ghost" in decorators
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
         if unsupported is not None:
@@ -346,13 +348,15 @@ class Collector:
             for where, ty in (*shared, (node.returns or node, result)):
                 if ty != UNKNOWN and not is_value(ty):
                     self.report("S427", where, f"`{show(ty)}` is not a value; `{node.name}` could keep or change it unseen")
-        if lemma and (result != NONE and result != UNKNOWN or any(p.mode != "ro" for p in params)):
-            self.report("S424", node, "a lemma returns None and has no Mut or Own parameter")
+        if lemma and result not in (NONE, UNKNOWN):
+            self.report("S424", node, "a lemma returns None")
+        if ghost and any(p.mode != "ro" for p in params):
+            self.report("S424", node, "a ghost function has no Mut or Own parameter")
         block = contract_block(node)
         clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
-        return Function(name, node, tuple(params), result, lemma, trusted, "raises" in clauses, "requires" in clauses or refined)
+        return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined)
 
     def _is_refined(self, arg: ast.arg) -> bool:
         """Whether a parameter annotation restricts the values of its type, directly or through an alias."""

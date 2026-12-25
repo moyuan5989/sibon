@@ -93,6 +93,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
   `assume`, `prove`, `reveal`, lemma calls. It may not return, raise, break, await or assign a
   variable the executable code uses.
+- A `@ghost` function is a definition for specifications and proofs: executable code cannot call it. If a contract
+  uses one, write the computation yourself and prove that it agrees.
 - `SPEC` is only ever written as `if SPEC:`, with no `else`.
 
 ## Types in short
