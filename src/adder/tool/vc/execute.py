@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Literal
 
 from adder.tool.bir import ir
 from adder.tool.source import Span
-from adder.tool.types import table
+from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, Exc, ListOf, Record, TupleFix, TupleOf, Ty, Union, Unknown, element, members,
-    runtime_class, show,
+    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Record, TupleFix, TupleOf, Ty, Union, Unknown, element,
+    members, runtime_class, show,
 )
 from adder.tool.vc.contracts import RESULT, Raises, clauses
 from adder.tool.vc.state import Exit, Order, State, assigned, path_condition
@@ -26,7 +26,7 @@ from adder.tool.vc.terms import (
     FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var, variables,
 )
 from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, Unsupported, lexicographic
-from adder.tool.vc.values import Binding, Lazy, Val, View, is_sequence, joined
+from adder.tool.vc.values import Binding, Lazy, Val, View, is_mapping, is_sequence, joined
 
 if TYPE_CHECKING:
     from adder.tool.vc.module import Context
@@ -243,10 +243,13 @@ class Executor:
                                         lambda v: self.values.component(v, position))
             case ir.At(index):
                 assert index is not None
-                return self.element(value, self.integer(index))
+                return self.subscript(value, self.value(index))
 
     def indexable(self, value: Val) -> Val:
-        """A value whose elements have positions; a fixed tuple becomes a sequence."""
+        """The elements that a loop sees, as a sequence: those of a fixed tuple, or the keys of a dictionary."""
+        table = self.mapping(value)
+        if table is not None:
+            return self.values.columns(table)[0]
         ty = value.ty
         if isinstance(ty, Union):
             fitting = [m for m in ty.members if is_sequence(m) or m == STR]
@@ -259,6 +262,44 @@ class Executor:
         if is_sequence(ty) or ty == STR:
             return value
         raise Unsupported(f"elements of `{show(ty)}`")
+
+    def mapping(self, value: Val) -> Val | None:
+        """The value as a dictionary, if it is one."""
+        if isinstance(value.ty, Union):
+            fitting = [m for m in value.ty.members if is_mapping(m)]
+            others = [m for m in value.ty.members if is_sequence(m) or isinstance(m, TupleFix) or m == STR]
+            return self.values.coerce(value, fitting[0]) if len(fitting) == 1 and not others else None
+        return value if is_mapping(value.ty) else None
+
+    def key(self, table: Val, key: Val) -> Term:
+        assert isinstance(table.ty, (DictOf, MapView))
+        return self.values.coerce(key, table.ty.key).term
+
+    def entry_of(self, table: Val, key: Term) -> Val:
+        assert isinstance(table.ty, (DictOf, MapView))
+        return Val(self.theory.on("get", table.term, key), table.ty.value)
+
+    def subscript(self, value: Val, index: Val) -> Val:
+        table = self.mapping(value)
+        if table is not None:
+            return self.entry_of(table, self.key(table, index))
+        return self.element(value, self.values.coerce(index, INT).term)
+
+    def check_subscript(self, value: Val, index: Val, asserts: bool, span: Span) -> None:
+        """The obligation of `value[index]`."""
+        text = self.context.source(span)
+        table = self.mapping(value)
+        if table is not None:
+            self.succeeds(self.theory.on("has", table.term, self.key(table, index)), "KeyError", asserts, span, text)
+        else:
+            self.succeeds(self.in_range(value, self.values.coerce(index, INT).term), "IndexError", asserts, span, text)
+
+    def location(self, value: Val, index: Val) -> Term:
+        """The key, or the index counted from the start. Two subscripts reach the same element if theirs are equal."""
+        table = self.mapping(value)
+        if table is not None:
+            return self.key(table, index)
+        return self.position(self.values.coerce(index, INT).term, self.theory.length(self.indexable(value).term))
 
     def position(self, index: Term, length: Term) -> Term:
         """An index counted from the end if negative."""
@@ -282,13 +323,13 @@ class Executor:
         length = self.theory.length(self.indexable(value).term)
         return and_((num(0) - length <= index, index < length))
 
-    def check_place(self, place: ir.Place, asserts: bool, span: Span) -> None:
+    def check_place(self, place: ir.Place, asserts: bool, span: Span, stored: bool = False) -> None:
+        """The obligations of the subscripts in a place. Storing at a new key of a dictionary is allowed."""
         value = self.root(place.root)
-        for projection in place.path:
-            if isinstance(projection, ir.At):
+        for i, projection in enumerate(place.path):
+            if isinstance(projection, ir.At) and not (stored and i == len(place.path) - 1 and self.mapping(value) is not None):
                 assert projection.index is not None
-                index = self.integer(projection.index)
-                self.succeeds(self.in_range(value, index), "IndexError", asserts, span, self.context.source(span))
+                self.check_subscript(value, self.value(projection.index), asserts, span)
             value = self.project(value, projection)
 
     def update(self, place: ir.Place, new: Val) -> None:
@@ -309,6 +350,10 @@ class Executor:
             index = self.position(self.integer(first.index), self.theory.length(value.term))
             inner = self.replaced(Val(self.theory.at(value.term, index), value.ty.elem), tuple(rest), new)
             return Val(self.theory.update(value.term, index, inner.term), value.ty)
+        if isinstance(first, ir.At) and isinstance(value.ty, DictOf) and first.index is not None:
+            key = self.key(value, self.value(first.index))
+            inner = self.replaced(self.entry_of(value, key), tuple(rest), new)
+            return Val(self.theory.on("set", value.term, key, inner.term), value.ty)
         raise Unsupported(f"changing a part of `{show(value.ty)}`")
 
     def separate(self, args: Sequence[ir.Arg], span: Span) -> None:
@@ -324,8 +369,7 @@ class Executor:
         differences: list[Term] = []
         for a, b in zip(first.path, second.path, strict=False):
             if isinstance(a, ir.At) and isinstance(b, ir.At) and a.index is not None and b.index is not None:
-                length = self.theory.length(self.indexable(value).term)
-                left, right = (self.position(self.integer(i), length) for i in (a.index, b.index))
+                left, right = (self.location(value, self.value(i)) for i in (a.index, b.index))
                 differences.append(not_(eq(left, right)))
             elif a != b:
                 return TRUE
@@ -351,8 +395,11 @@ class Executor:
                 view = self.view(inner)
                 return View(view.count, lambda i: view.item(view.count - 1 - i),
                             lambda: self.theory.on("reversed", view.whole()), view.wrap)
-            case _:
-                raise Unsupported("iterating over a dictionary")
+            case ir.Elements(of, what):
+                table = self.mapping(self.value(of))
+                assert table is not None
+                keys, values = (self.view_of(column) for column in self.values.columns(table))
+                return keys if what == "keys" else values if what == "values" else self.paired([keys, values])
 
     def view_of(self, value: Val) -> View:
         base = self.indexable(value)
@@ -413,23 +460,25 @@ class Executor:
     # --- comprehensions ---------------------------------------------------------------------------------------------
 
     def image(self, lazy: Lazy, want: Ty | None = None) -> Val:
-        """The sequence that a comprehension builds."""
+        """The sequence or the dictionary that a comprehension builds. `want`: the type of its elements, or its own."""
         comprehension = lazy.comprehension
-        if comprehension.kind != "list":
-            raise Unsupported("dictionary comprehensions")
         if len(comprehension.clauses) != 1:
-            raise Unsupported("a sequence built by a comprehension with more than one `for`")
+            raise Unsupported("a value built by a comprehension with more than one `for`")
         clause = comprehension.clauses[0]
 
         def make(item: Val) -> tuple[Term, Val]:
             self.bind_target(clause.target, item)
             condition = self.conditions(clause)
             self.block(comprehension.body)
-            return condition, self.value(comprehension.parts[0])
+            parts = [self.value(p) for p in comprehension.parts]
+            return condition, parts[0] if comprehension.kind == "list" else self.values.tuple(parts)
 
         with self.aside(replace(self.now, env=lazy.env), pure=True):
             self.block(clause.before)
-            return self.collect(self.view(clause.source), make, want)
+            view = self.view(clause.source)
+            if comprehension.kind == "dict":
+                return self.tabulate(view, make, want if isinstance(want, DictOf) else None)
+            return self.collect(view, make, want)
 
     def conditions(self, clause: ir.Clause) -> Term:
         found: list[Term] = []
@@ -442,18 +491,31 @@ class Executor:
 
     def collect(self, view: View, make: Callable[[Val], tuple[Term, Val]], want: Ty | None) -> Val:
         """`[e for x in view if p]`, where `make` gives `p` and `e` for an element."""
+        raw, x, condition, item = self.each(view, make)
+        if want is not None:
+            item = self.values.coerce(item, want)
+        ty = ListOf(item.ty)
+        if condition == TRUE and item.term == x:
+            return Val(raw, ty)
+        return Val(self.context.image(raw, x, condition, (item.term,), self.theory.sort(ty)), ty)
+
+    def tabulate(self, view: View, make: Callable[[Val], tuple[Term, Val]], want: DictOf | None) -> Val:
+        """`{k: v for x in view if p}`, where `make` gives `p` and `(k, v)` for an element."""
+        raw, x, condition, pair = self.each(view, make)
+        key, value = (self.values.component(pair, i) for i in range(2))
+        ty = want or DictOf(key.ty, value.ty)
+        parts = self.values.coerce(key, ty.key).term, self.values.coerce(value, ty.value).term
+        return Val(self.context.image(raw, x, condition, parts, self.theory.sort(ty)), ty)
+
+    def each(self, view: View, make: Callable[[Val], tuple[Term, Val]]) -> tuple[Term, Term, Term, Val]:
+        """The elements of an iterator, a variable for one of them, and what `make` gives for it."""
         raw = view.whole()
         self.depth += 1
         x = var(f"x@{self.depth}", self.theory.elements[raw.sort])
         with self.aside(self.now, pure=True):
             condition, item = make(view.wrap(x))
         self.depth -= 1
-        if want is not None:
-            item = self.values.coerce(item, want)
-        ty = ListOf(item.ty)
-        if condition == TRUE and item.term == x:
-            return Val(raw, ty)
-        return Val(self.context.image(raw, x, condition, item.term, self.theory.sort(ty)), ty)
+        return raw, x, condition, item
 
     def quantified(self, kind: Literal["forall", "exists"], lazy: Lazy) -> Term:
         """`all(...)` or `any(...)` over a comprehension."""
@@ -604,7 +666,10 @@ class Executor:
                 raise Unsupported("a list of unknown type")
             return self.values.sequence([self.values.coerce(a, wanted_list.elem) for a in args], wanted_list)
         if kind == "dict":
-            raise Unsupported("dictionaries")
+            wanted_dict = next((m for m in members(ty) if isinstance(m, DictOf)), None)
+            if wanted_dict is None:
+                raise Unsupported("a dictionary of unknown type")
+            return self.values.dictionary(args[::2], args[1::2], wanted_dict)
         fields = self.context.module.records[kind].fields
         parts = [self.values.coerce(a, f.ty) for f, a in zip(fields, args, strict=True)]
         annotations = self.context.refinements.field_annotations(kind)
@@ -735,11 +800,13 @@ class Executor:
         """`item in container`"""
         if container.ty == STR:
             return self.theory.on("within", self.values.coerce(item, STR).term, container.term)
-        base = self.indexable(container)
+        table = self.mapping(container)
+        base = table or self.indexable(container)
         elem = element(base.ty)
         assert elem is not None
+        self.values.require_plain(elem)
         classes = {runtime_class(m) for m in members(elem)}
-        return or_(and_((test, self.theory.contains(base.term, self.values.coerce(part, elem).term)))
+        return or_(and_((test, self.theory.on("contains" if table is None else "has", base.term, self.values.coerce(part, elem).term)))
                    for test, part in self.values.cases(item) if runtime_class(part.ty) in classes)
 
     def compute(self, op: ir.Op, args: list[Val], keywords: dict[str, Val], ty: Ty, span: Span) -> Val:
@@ -795,9 +862,8 @@ class Executor:
             case "slice":
                 return self.sliced(args)
             case "index":
-                index = values.coerce(args[1], INT).term
-                self.succeeds(self.in_range(args[0], index), "IndexError", op.asserts, span, text)
-                return self.element(args[0], index)
+                self.check_subscript(args[0], args[1], op.asserts, span)
+                return self.subscript(args[0], args[1])
             case "format" | "str":
                 return self.shown(args, op.asserts, span, text)
             case "concat":
@@ -832,7 +898,7 @@ class Executor:
                 self.succeeds(and_((num(0) <= a, a < num(CODE_POINTS))), "ValueError", op.asserts, span, text)
                 theory.sort(STR)
                 return values.character(a)
-            case "clone" | "list.copy":
+            case "clone" | "list.copy" | "dict.copy":
                 return args[0]
             case "replace":
                 return self.changed(args[0], keywords, span)
@@ -840,11 +906,38 @@ class Executor:
                 base = self.indexable(args[0])
                 elem = element(base.ty)
                 assert elem is not None
+                values.require_plain(elem)
                 return Val(theory.on("count", base.term, values.coerce(args[1], elem).term), INT)
+            case "or" | "dict" | "dict.get":
+                return self.table(name, args, ty)
             case _ if name.startswith("str."):
                 return self.text_method(name.removeprefix("str."), args)
             case _:
                 raise Unsupported(f"`{name}`")
+
+    def table(self, name: str, args: Sequence[Val], ty: Ty) -> Val:
+        """An operation on dictionaries without effects."""
+        found = self.mapping(args[0]) if args else None
+        if args and found is None:
+            wanted = next((m for m in members(ty) if isinstance(m, DictOf)), None)
+            return self.tabulate(self.view_of(args[0]), lambda pair: (TRUE, pair), wanted)
+        if found is None or not isinstance(found.ty, (DictOf, MapView)):
+            wanted = next((m for m in members(ty) if isinstance(m, DictOf)), None)
+            if wanted is None:
+                raise Unsupported("an empty `dict` of unknown type")
+            return self.values.dictionary((), (), wanted)
+        result = DictOf(found.ty.key, found.ty.value)
+        if name == "dict":
+            return Val(found.term, result)
+        if name == "or":
+            return Val(self.theory.on("merged", found.term, self.values.coerce(args[1], result).term), result)
+        return self.looked_up(found, self.key(found, args[1]), args[2] if len(args) > 2 else self.values.constant(None))
+
+    def looked_up(self, table: Val, key: Term, default: Val) -> Val:
+        value = self.entry_of(table, key)
+        want = joined(value.ty, default.ty)
+        return Val(ite(self.theory.on("has", table.term, key), self.values.coerce(value, want).term,
+                       self.values.coerce(default, want).term), want)
 
     def repeated(self, args: Sequence[Val], span: Span, text: str) -> Val:
         """`xs * n` for a sequence that is one element long by syntax."""
@@ -961,7 +1054,7 @@ class Executor:
             return Val(and_((size <= theory.length(text), theory.equal(theory.take(text, size), prefix))), BOOL)
         if name not in _TOTAL_TEXT_METHODS and name != "join":
             raise Unsupported(f"`str.{name}`")
-        result = table.STR_METHODS[name].result
+        result = STR_METHODS[name].result
         return Val(theory.opaque(f"str.{name}", [a.term for a in args], theory.sort(result)), result)
 
     # --- operations that change their first argument ---------------------------------------------------------------------------
@@ -969,6 +1062,8 @@ class Executor:
     def procedure(self, op: ir.Op, target: Val, args: Sequence[Val], keywords: dict[str, Val], span: Span) -> tuple[Val, Val]:
         """The result, and the new value of the target."""
         theory, values = self.theory, self.values
+        if isinstance(target.ty, DictOf):
+            return self.changed_table(op, target, args, span)
         base = self.indexable(target)
         if not isinstance(base.ty, ListOf):
             raise Unsupported(f"changing `{show(target.ty)}`")
@@ -1008,6 +1103,30 @@ class Executor:
             case _:
                 raise Unsupported(f"`{op.name}`")
 
+    def changed_table(self, op: ir.Op, target: Val, args: Sequence[Val], span: Span) -> tuple[Val, Val]:
+        """`procedure` for a dictionary."""
+        assert isinstance(target.ty, DictOf)
+        theory, table, done = self.theory, target.term, self.values.constant(None)
+        match op.name:
+            case "dict.clear":
+                return done, self.values.dictionary((), (), target.ty)
+            case "dict.update" | "ior":
+                return done, Val(theory.on("merged", table, self.values.coerce(args[0], target.ty).term), target.ty)
+            case "dict.setdefault":
+                key = self.key(target, args[0])
+                result = self.looked_up(target, key, self.values.coerce(args[1], target.ty.value))
+                return result, Val(theory.on("set", table, key, result.term), target.ty)
+            case "dict.pop":
+                key = self.key(target, args[0])
+                if len(args) == 1:
+                    self.check_subscript(target, args[0], op.asserts, span)
+                    result = self.entry_of(target, key)
+                else:
+                    result = self.looked_up(target, key, args[1])
+                return result, Val(theory.on("without", table, key), target.ty)
+            case _:
+                raise Unsupported(f"`{op.name}`")
+
     # --- statements ---------------------------------------------------------------------------------------------------------------
 
     def block(self, body: ir.Block) -> None:
@@ -1023,7 +1142,7 @@ class Executor:
                 if target is None:
                     return
                 if isinstance(result, Lazy) and not target.startswith("%"):
-                    wanted = next((m.elem for m in members(ty) if isinstance(m, ListOf)), None)
+                    wanted = next((m.elem if isinstance(m, ListOf) else m for m in members(ty) if isinstance(m, (ListOf, DictOf))), None)
                     result = self.image(result, None if isinstance(wanted, Unknown) else wanted)
                 elif isinstance(result, Val):
                     result = self.named(target, result)
@@ -1034,7 +1153,7 @@ class Executor:
                 self.check_place(place, asserts, span)
             case ir.Store(place, arg, asserts, span):
                 new = self.value(arg)
-                self.check_place(place, asserts, span)
+                self.check_place(place, asserts, span, stored=True)
                 self.update(place, new)
             case ir.Swap(first, second):
                 a, b = self.load(first), self.load(second)

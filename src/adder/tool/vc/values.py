@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from adder.tool.bir import ir
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, Exc, ListOf, Never, Record, SeqView, TupleFix, TupleOf, Ty, Union, Unknown,
+    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Never, Record, SeqView, TupleFix, TupleOf, Ty, Union, Unknown,
     element, is_subtype, members, runtime_class, show, union,
 )
 from adder.tool.vc.terms import TRUE, Term, and_, compare, eq, ite, num, or_, truth
@@ -40,6 +40,23 @@ class View:
 
 def is_sequence(ty: Ty) -> bool:
     return isinstance(ty, (ListOf, TupleOf, SeqView))
+
+
+def is_mapping(ty: Ty) -> bool:
+    return isinstance(ty, (DictOf, MapView))
+
+
+def holds_mapping(ty: Ty) -> bool:
+    """Whether there is a dictionary inside. Records cannot hold one."""
+    match ty:
+        case DictOf() | MapView():
+            return True
+        case TupleFix(parts) | Union(parts):
+            return any(holds_mapping(t) for t in parts)
+        case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+            return holds_mapping(elem)
+        case _:
+            return False
 
 
 def joined(a: Ty, b: Ty) -> Ty:
@@ -93,6 +110,11 @@ class Values:
         if is_sequence(got) and is_sequence(want):
             if isinstance(element(got), Never):
                 return self.sequence((), want)
+            if self.theory.sort(got) == self.theory.sort(want):
+                return Val(value.term, want)
+        if isinstance(got, (DictOf, MapView)) and isinstance(want, (DictOf, MapView)):
+            if isinstance(got.key, Never):
+                return self.dictionary((), (), want)
             if self.theory.sort(got) == self.theory.sort(want):
                 return Val(value.term, want)
         raise Unsupported(f"`{show(got)}` as `{show(want)}`")
@@ -154,6 +176,17 @@ class Values:
             term = self.theory.append(term, part.term)
         return Val(term, ty)
 
+    def dictionary(self, keys: Sequence[Val], values: Sequence[Val], ty: DictOf | MapView) -> Val:
+        term = self.theory.call(f"empty.{self.theory.sort(ty)}")
+        for key, value in zip(keys, values, strict=True):
+            term = self.theory.on("set", term, self.coerce(key, ty.key).term, self.coerce(value, ty.value).term)
+        return Val(term, ty)
+
+    def columns(self, table: Val) -> Sequence[Val]:
+        """The keys and the values of a dictionary, as sequences."""
+        assert isinstance(table.ty, (DictOf, MapView))
+        return [Val(self.theory.on(what, table.term), TupleOf(ty)) for what, ty in (("keys", table.ty.key), ("values", table.ty.value))]
+
     def component(self, value: Val, index: int) -> Val:
         assert isinstance(value.ty, TupleFix)
         return Val(self.theory.part(value.term, index), value.ty.items[index])
@@ -188,13 +221,23 @@ class Values:
 
     def _same(self, a: Term, b: Term, ty: Ty, depth: int) -> Term:
         theory = self.theory
+        if isinstance(ty, (DictOf, MapView)):
+            self.require_plain(ty.value)
+            return theory.on("same", a, b)
         if a.sort in theory.elements:
+            self.require_plain(ty)
             return theory.equal(a, b)
         items = ty.items if isinstance(ty, TupleFix) else \
             [f.ty for f in theory.module.records[ty.name].fields] if isinstance(ty, Record) else None
         if items is not None and depth > 0 and a != b:
             return and_(self._same(theory.part(a, i), theory.part(b, i), t, depth - 1) for i, t in enumerate(items))
+        self.require_plain(ty)
         return eq(a, b)
+
+    def require_plain(self, ty: Ty) -> None:
+        """`==` is equality in the model unless there is a dictionary somewhere inside."""
+        if holds_mapping(ty):
+            raise Unsupported(f"comparing values of type `{show(ty)}`, which contain dictionaries")
 
     def less(self, a: Val, b: Val, strict: bool) -> Term:
         want = joined(a.ty, b.ty)

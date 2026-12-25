@@ -14,6 +14,7 @@ from logic import INTEGERS, Model
 # One use of everything that declares axioms.
 PROGRAM = '''\
 # adder: 2027
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 
@@ -48,6 +49,14 @@ def text(s: str, n: int, o: int | None) -> str:
     if "b" < s and "ab" in s or s == "abc" or [c for c in s] == ["a"]:
         return s + str(n)
     return s[1:] if o is None else s[:o // n]
+
+
+def tables(d: Mapping[str, int], e: dict[int, bool], xs: tuple[int, ...], k: int) -> int:
+    small = {a: v for a, v in d.items() if v < k}
+    parity = {x % 3: x == k for x in xs}
+    if dict(d) == small and e | parity == e and 1 in e:
+        return sum(d.values())
+    return len(e)
 '''
 
 
@@ -68,7 +77,7 @@ CONTEXT, AXIOMS = axioms()
 def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
-            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division"} <= labels
+            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "keys_set", "sum_same", "merged_set"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

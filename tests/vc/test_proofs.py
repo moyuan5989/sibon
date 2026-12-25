@@ -157,6 +157,63 @@ def f(n: int) -> int:
             total += 1
     return total
 """, {"postcondition"}),
+    "a missing key": ("""\
+def f(d: dict[str, int], k: str) -> int:
+    return d[k] if len(d) > 0 else 0
+""", {"no KeyError"}),
+    "the order of equal dictionaries": ("""\
+def f(a: dict[int, int], b: dict[int, int]) -> bool:
+    if SPEC:
+        requires(a == b)
+        ensures(lambda r: r)
+    return list(a) == list(b)
+""", {"postcondition"}),
+    "a function that sees the order": ("""\
+def first(d: dict[int, int]) -> int:
+    if SPEC:
+        requires(len(d) > 0)
+    return list(d)[0]
+
+
+def f(a: dict[int, int], b: dict[int, int]) -> None:
+    if SPEC:
+        requires(a == b and len(a) > 0 and len(b) > 0)
+        ensures(first(a) == first(b))
+""", {"postcondition"}),
+    "a key that comes back at the end": ("""\
+def f(d: Mut[dict[int, int]], k: int) -> None:
+    if SPEC:
+        requires(k in d)
+        ensures(d == old(d))
+        ensures(list(d) == list(old(d)))
+    v = d.pop(k)
+    d[k] = v
+""", {"postcondition"}),
+    "a transfer to the same account": ("""\
+def f(d: Mut[dict[int, int]], a: int, b: int) -> None:
+    if SPEC:
+        requires(a in d and b in d)
+        ensures(d[a] == old(d)[a] - 1)
+    d[b] += 1
+    d[a] -= 1
+""", {"postcondition"}),
+    "lists under keys that can be the same": ("""\
+def move(a: Mut[list[int]], b: Mut[list[int]]) -> None:
+    b.extend(a)
+    a.clear()
+
+
+def f(d: Mut[dict[int, list[int]]], i: int, j: int) -> None:
+    if SPEC:
+        requires(i in d and j in d)
+    move(d[i], d[j])
+""", {"disjoint"}),
+    "two entries of one key": ("""\
+def f(xs: tuple[int, ...]) -> dict[int, bool]:
+    if SPEC:
+        ensures(lambda r: len(r) == len(xs))
+    return {x: True for x in xs}
+""", {"postcondition"}),
     "a list changed before the exception": ("""\
 def f(xs: Mut[list[int]], n: int) -> int:
     if SPEC:
@@ -214,7 +271,7 @@ def test_a_precondition_that_nothing_satisfies() -> None:
 
 
 @pytest.mark.parametrize("program", [
-    "def f(d: dict[str, int]) -> int:\n    return len(d)\n",
+    "def f(a: list[dict[str, int]], b: list[dict[str, int]]) -> bool:\n    return a == b\n",
     "def f(xs: list[int]) -> int:\n    return max(xs, key=lambda x: -x) if len(xs) > 0 else 0\n",
 ])
 def test_what_has_no_model_yet_is_reported(program: str) -> None:

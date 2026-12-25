@@ -9,7 +9,7 @@ from adder.tool.bir import ir
 from adder.tool.bir.lower import Lowerer
 from adder.tool.types.exprs import int_literal
 from adder.tool.types.symbols import Function, Module, contract_block
-from adder.tool.types.ty import Record, TupleFix, TupleOf, Ty, Union, element, runtime_class
+from adder.tool.types.ty import DictOf, MapView, Record, TupleFix, TupleOf, Ty, Union, element, runtime_class
 from adder.tool.vc.terms import INT, Term, and_, implies, num, quantify, var
 from adder.tool.vc.theory import Unsupported
 from adder.tool.vc.values import Val, Values, is_sequence
@@ -159,6 +159,8 @@ class Refinements:
                 return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))
             case Union():
                 return and_(implies(test, self.of_type(part, inside)) for test, part in self.values.cases(value))
+            case DictOf() | MapView():
+                return and_(self._each(column, lambda item: self.of_type(item, inside)) for column in self.values.columns(value))
             case _:
                 return self._each(value, lambda item: self.of_type(item, inside))
 
@@ -176,6 +178,8 @@ class Refinements:
                     or any(self._has_refinement(f.ty, (*seen, name)) for f in self.module.records[name].fields)
             case TupleFix(items) | Union(items):
                 return any(self._has_refinement(t, seen) for t in items)
+            case DictOf(key, value) | MapView(key, value):
+                return self._has_refinement(key, seen) or self._has_refinement(value, seen)
             case _:
                 elem = element(ty) if is_sequence(ty) or isinstance(ty, TupleOf) else None
                 return elem is not None and self._has_refinement(elem, seen)

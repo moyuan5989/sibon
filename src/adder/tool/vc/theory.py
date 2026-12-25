@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    Exc, ListOf, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+    DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
 )
+from adder.tool.vc.maps import declare_map
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
 )
@@ -53,6 +54,7 @@ class Theory:
         self.functions: dict[str, tuple[tuple[str, ...], str]] = {}
         self.datatypes: dict[str, tuple[Constructor, ...]] = {}
         self.elements: dict[str, str] = {}                      # of each sequence sort
+        self.maps: dict[str, tuple[str, str]] = {}              # the key and the value of each dictionary sort
         self.axioms: list[Axiom] = []
         self.texts: dict[str, Term] = {}
 
@@ -90,6 +92,8 @@ class Theory:
                 return NONE_SORT
             case ListOf(elem) | TupleOf(elem) | SeqView(elem):
                 return self.sequence_of(self.sort(elem))
+            case DictOf(key, value) | MapView(key, value):
+                return self.map_of(self.sort(key), self.sort(value))
             case TupleFix(items):
                 return self.product([self.sort(t) for t in items])
             case Record(name):
@@ -109,6 +113,13 @@ class Theory:
         sort = f"Seq<{element}>"
         if sort not in self.elements:
             self.sequence(sort, element)
+        return sort
+
+    def map_of(self, key: str, value: str) -> str:
+        sort = f"Map<{key},{value}>"
+        if sort not in self.maps:
+            self.maps[sort] = key, value
+            declare_map(self, sort, key, value)
         return sort
 
     def product(self, items: Sequence[str]) -> str:
@@ -175,7 +186,7 @@ class Theory:
             self.axiom("division", [n, d], law, quotient, remainder)
         return self.call("floordiv", a, b), self.call("floormod", a, b)
 
-    # --- operations on sequences --------------------------------------------------------------------------
+    # --- operations on sequences and dictionaries --------------------------------------------------------------------------
 
     def on(self, op: str, s: Term, *rest: Term) -> Term:
         return self.call(f"{op}.{s.sort}", s, *rest)
@@ -311,7 +322,7 @@ class Theory:
             return ite(eq(a, b), num(1), zero)
 
         rule("count_bounds", [s, x], and_((zero <= count(s, x), count(s, x) <= size(s))), count(s, x))
-        rule("count_contains", [s, x], eq(contains(s, x), num(1) <= count(s, x)), (count(s, x), contains(s, x)))
+        rule("count_contains", [s, x], eq(contains(s, x), num(1) <= count(s, x)), count(s, x))
         rule("count_nil", [x], eq(count(nil, x), zero), count(nil, x))
         rule("count_append", [s, x, y], eq(count(append(s, x), y), count(s, y) + one(x, y)), count(append(s, x), y))
         rule("count_concat", [s, t, x], eq(count(concat(s, t), x), count(s, x) + count(t, x)), count(concat(s, t), x))
@@ -419,7 +430,7 @@ class Theory:
             self.axiom(f"len_{name}", [s, t], implies(level, eq(self.length(whole), self.length(s))), whole)
             self.axiom(f"at_{name}", [s, t, i], implies(and_((level, num(0) <= i, i < self.length(s))),
                                                         eq(self.at(whole, i), self.new(pair, (self.at(s, i), self.at(t, i))))),
-                       self.at(whole, i))
+                       self.at(whole, i), (self.at(s, i), whole), (self.at(t, i), whole))
             self.axiom(f"take_{name}", [s, t, n],
                        implies(and_((level, num(0) <= n, n <= self.length(s))),
                                eq(self.take(whole, n), self.call(name, self.take(s, n), self.take(t, n)))), self.take(whole, n))
@@ -453,6 +464,7 @@ class Theory:
             self.axiom(f"len_{name}", [t], eq(self.length(whole), self.length(t)), whole)
             self.axiom(f"count_{name}", [t, x], eq(self.on("count", whole, x), self.on("count", t, x)), self.on("count", whole, x))
             self.axiom(f"contains_{name}", [t, x], eq(self.contains(whole, x), self.contains(t, x)), self.contains(whole, x))
+            self.axiom(f"element_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(t, low)), low)
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
         return self.call(name, s)
 

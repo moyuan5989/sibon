@@ -24,10 +24,10 @@ MODULE = "<module>"
 
 @dataclass(frozen=True, slots=True)
 class Image:
-    """The function `[item for x in source if condition]` of the source and the captured values."""
+    """The function `[part for x in source if condition]` or `{part: part for ...}` of the source and the captured values."""
     x: Term
     condition: Term
-    item: Term
+    parts: tuple[Term, ...]
     captured: tuple[Term, ...]
 
 
@@ -48,7 +48,7 @@ class Context:
         self._contracts: dict[str, Contract] = {}
         self._constants: dict[str, Val] = {}
         self.images: dict[str, Image] = {}
-        self._images: dict[tuple[str, Term, Term], str] = {}
+        self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
 
     def fresh(self, name: str, sort: str) -> Term:
@@ -224,24 +224,27 @@ class Context:
 
     # --- comprehensions as functions ------------------------------------------------------------------------------
 
-    def image(self, source: Term, x: Term, condition: Term, item: Term, sort: str) -> Term:
-        """`[item for x in source if condition]`, as a function of the source and of the values that it captures."""
+    def image(self, source: Term, x: Term, condition: Term, parts: Sequence[Term], sort: str) -> Term:
+        """What a comprehension builds, as a function of the source and of the values that it captures.
+
+        `parts`: the element, or the key and the value.
+        """
         theory = self.theory
-        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(unknowns((condition, item))) if t != x}
+        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(unknowns((condition, *parts))) if t != x}
         element = var("x", x.sort)
-        condition, item = (substitute(t, captured | {x: element}) for t in (condition, item))
-        key = (source.sort, condition, item)
+        condition, *parts = (substitute(t, captured | {x: element}) for t in (condition, *parts))
+        key = (source.sort, condition, tuple(parts))
         name = self._images.get(key)
         if name is None:
             name = self._images[key] = f"image.{len(self._images)}"
-            self.images[name] = Image(element, condition, item, tuple(captured.values()))
+            self.images[name] = Image(element, condition, tuple(parts), tuple(captured.values()))
             theory.declare(name, (source.sort, *(t.sort for t in captured)), sort)
-            self._image_axioms(name, source.sort, sort, element, condition, item, list(captured.values()))
+            define = self._list_axioms if len(parts) == 1 else self._dict_axioms
+            define(name, source.sort, sort, self.images[name])
         return theory.call(name, source, *captured)
 
-    def _image_axioms(self, name: str, source: str, sort: str, x: Term, condition: Term, item: Term,
-                      captured: list[Term]) -> None:
-        theory = self.theory
+    def _list_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
+        theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured
         s, t, i, j, n = var("s", source), var("t", source), var("i", INT), var("j", INT), var("n", INT)
         size, at = theory.length, theory.at
 
@@ -268,6 +271,9 @@ class Context:
             rule("at", [s, i], implies(within(i, s), eq(at(whole, i), of(item, at(s, i)))), at(whole, i))
             rule("take", [s, n], implies(and_((num(0) <= n, n <= size(s))), eq(theory.take(whole, n), image(theory.take(s, n)))),
                  theory.take(whole, n))
+            y = var("y", item.sort)
+            rule("kept", [s, i, y], implies(within(i, s), theory.contains(whole, of(item, at(s, i)))),
+                 (theory.contains(whole, y), at(s, i)))
             return
         rule("len", [s], size(whole) <= size(s), whole)
         origin = and_((within(j, s), of(condition, at(s, j)), eq(at(whole, i), of(item, at(s, j)))))
@@ -275,5 +281,28 @@ class Context:
         rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
              (whole, at(s, j)))
 
+    def _dict_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
+        theory, x, condition, (key, value), captured = \
+            self.theory, function.x, function.condition, function.parts, function.captured
+        s, t, i, k = var("s", source), var("t", source), var("i", INT), var("k", key.sort)
+        size, at = theory.length, theory.at
 
+        def image(term: Term) -> Term:
+            return theory.call(name, term, *captured)
 
+        def rule(label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
+            theory.axiom(f"{label} {name}", [*bound, *captured], body, *patterns)
+
+        whole, item = image(s), at(s, i)
+        there = and_((num(0) <= i, i < size(s), substitute(condition, {x: item})))
+        its_key, its_value = (substitute(p, {x: item}) for p in (key, value))
+        rule("nil", [], eq(image(theory.nil(source)), theory.call(f"empty.{sort}")), image(theory.nil(source)))
+        if source != "Str":                             # text drops what is not a code point
+            rule("append", [s, x], eq(image(theory.append(s, x)), ite(condition, theory.on("set", whole, key, value), whole)),
+                 image(theory.append(s, x)))
+        rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.on("merged", whole, image(t))), image(theory.concat(s, t)))
+        rule("len", [s], size(theory.on("keys", whole)) <= size(s), theory.on("keys", whole))
+        origin = and_((there, eq(its_key, k), eq(theory.on("get", whole, k), its_value)))
+        rule("origin", [s, k], implies(theory.on("has", whole, k), quantify("exists", [i], origin, [(item,)])),
+             theory.on("has", whole, k))
+        rule("kept", [s, i], implies(there, theory.on("has", whole, its_key)), (whole, item))

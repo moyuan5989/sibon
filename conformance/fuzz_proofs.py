@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+import dataclasses
 import multiprocessing
 import os
 import random
@@ -36,7 +37,7 @@ from adder.tool.source import SourceFile  # noqa: E402
 from adder.tool.stages import check, deep_recursion  # noqa: E402
 from adder.tool.types.check import check_types  # noqa: E402
 from adder.tool.vc import execute, module, state, verify  # noqa: E402
-from adder.tool.vc.terms import TRUE, Term  # noqa: E402
+from adder.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
 import programs  # noqa: E402
@@ -141,7 +142,7 @@ class Mutator:
         return True
 
     def negate(self) -> bool:
-        node = self.pick([*self.nodes(ast.If), *self.nodes(ast.IfExp)])
+        node: Any = self.pick([*self.nodes(ast.If), *self.nodes(ast.IfExp)])
         if node is None or (isinstance(node.test, ast.Name) and node.test.id == "SPEC"):
             return False
         node.test = ast.UnaryOp(ast.Not(), node.test)
@@ -297,7 +298,10 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
         return "proved", claims, set()
     own = next(r for r in reports if r.function == name)
     names = verify.goal_names(goals)
-    usable = own.verdict in ("unproved", "unknown") and not own.assumed and all(r.verdict == "proved" for r in reports if r is not own)
+    # A run does not show that the operands of a builtin method overlap, and the goals after that rely on it.
+    hidden = any(o.goal.kind == "disjoint" and o.goal.text.partition("(")[0] not in typed.module.functions for o in own.open)
+    usable = own.verdict in ("unproved", "unknown") and not own.assumed and not hidden \
+        and all(r.verdict == "proved" for r in reports if r is not own)
     return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
 
 
@@ -389,10 +393,13 @@ def _defects() -> dict[str, Callable[[], None]]:
     def loops_change_nothing() -> None:
         code.assigned = _only_temporaries
 
-    def no_index_check() -> None:
+    def no_index_check(missing: str = "IndexError") -> None:
         def succeeds(self: Any, holds: Any, error: str, *rest: Any) -> None:
-            original_succeeds(self, TRUE if error == "IndexError" else holds, error, *rest)
+            original_succeeds(self, TRUE if error == missing else holds, error, *rest)
         executor.succeeds = succeeds
+
+    def no_key_check() -> None:
+        no_index_check("KeyError")
 
     def no_termination() -> None:
         code.lexicographic = _always
@@ -413,7 +420,7 @@ def _defects() -> dict[str, Callable[[], None]]:
             def exclusive(module_: Any, runner: Any, callee: str, clause: Any, values: Any) -> Any:
                 condition = original_condition(module_, runner, callee, clause, values)
                 conditions.append(condition)
-                return execute.and_((condition, *(execute.not_(c) for c in conditions[:-1])))
+                return and_((condition, *(not_(c) for c in conditions[:-1])))
             context.raise_condition = exclusive
             try:
                 original_raised(self, name, given, *rest)
@@ -427,7 +434,7 @@ def _defects() -> dict[str, Callable[[], None]]:
 
         def try_statement(self: Any, stmt: Any) -> None:
             with self.sink() as exits:
-                original(self, execute.replace(stmt, final=()))
+                original(self, dataclasses.replace(stmt, final=()))
             self.sinks[-1].extend(exits)
             if self.reachable:
                 self.block(stmt.final)
@@ -435,10 +442,10 @@ def _defects() -> dict[str, Callable[[], None]]:
 
     def callee_never_raises() -> None:
         def raise_condition(self: Any, runner: Any, name: str, clause: Any, given: Any) -> Any:
-            return original_condition(self, runner, name, clause, given) if name == runner.function else execute.FALSE
+            return original_condition(self, runner, name, clause, given) if name == runner.function else FALSE
         context.raise_condition = raise_condition
 
-    return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_termination,
+    return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
                                     callee_never_raises)}
 

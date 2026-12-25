@@ -18,7 +18,7 @@ from adder.tool.vc.execute import Executor, Goal
 from adder.tool.vc.module import MODULE, Context
 from adder.tool.vc.solver import Answer, query, solve_all
 from adder.tool.vc.state import Exit, State
-from adder.tool.vc.terms import FALSE, not_, or_
+from adder.tool.vc.terms import FALSE, conjuncts, not_, or_
 from adder.tool.vc.theory import Axiom, Unsupported
 from adder.tool.vc.values import Binding, Val
 
@@ -176,15 +176,28 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     """Verify a module that the earlier stages accept."""
     context = Context(src, typed)
     found = obligations(context, only)
-    texts: list[str] = []
-    for item in found:
-        checked = (*item.goals, *((item.consistent,) if item.consistent is not None else ()))
-        texts += [query(context.theory, g.facts, g.claim, item.axioms) for g in checked]
-    answers = iter(solve_all(texts))
+    goals = [(g, item.axioms) for item in found
+             for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
+    answers = iter(_answers(context, goals))
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
     proved = {r.function for r in reports if r.verdict == "proved"}
     return [replace(r, relies_on=tuple(sorted(context.reached(r.function) - proved - {r.function}))) for r in reports]
+
+
+def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
+    """Decide every goal. If the solver finds no proof of a conjunction, it gets the parts, each with the ones before it."""
+    answers = solve_all([query(context.theory, g.facts, g.claim, axioms) for g, axioms in goals])
+    parts = {i: conjuncts(goals[i][0].claim) for i, answer in enumerate(answers) if answer != "proved"}
+    again = [(i, query(context.theory, (*goals[i][0].facts, *claims[:n]), claim, goals[i][1]))
+             for i, claims in parts.items() if len(claims) > 1 for n, claim in enumerate(claims)]
+    found: dict[int, list[Answer]] = {}
+    for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
+        found.setdefault(i, []).append(answer)
+    for i, each in found.items():
+        if all(a == "proved" for a in each):
+            answers[i] = "proved"
+    return answers
 
 
 def goal_names(goals: Sequence[Goal]) -> list[str]:

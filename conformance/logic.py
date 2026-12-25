@@ -1,7 +1,7 @@
 """The meaning of the verifier's terms on Python values.
 
-Sequences are tuples, text is a tuple of code points, and a member of a datatype is a tuple that starts with the
-name of its constructor. Outside the domain of an operation the result is arbitrary: it depends on the seed, so a
+Sequences are tuples, text is a tuple of code points, a dictionary is a tuple of pairs, and a member of a datatype is
+a tuple that starts with the name of its constructor. Outside the domain of an operation the result is arbitrary: it depends on the seed, so a
 formula that says something about such a case is found out.
 """
 from __future__ import annotations
@@ -45,12 +45,25 @@ class Model:
             return tuple(rng.choice((0, 48, 49, 57, 97, 98, 0x10FFFF)) for _ in range(rng.randrange(4)))
         if sort in self.theory.elements:
             return tuple(self.value(self.theory.elements[sort], rng, depth - 1) for _ in range(rng.randrange(4) if depth > 0 else 0))
+        if sort in self.theory.maps:
+            key, value = self.theory.maps[sort]
+            return tuple({self.value(key, rng, depth - 1): self.value(value, rng, depth - 1) for _ in range(rng.randrange(4))}.items())
         case = rng.choice(self.theory.datatypes[sort])
         return (case.name, *(self.value(s, rng, depth - 1) for _, s in case.fields))
 
     def sample(self, sort: str) -> Value:
         """Often a value that was used before, also inside a sequence, so that equalities hold now and then."""
         pool = self.pools.setdefault(sort, [])
+        tables = [s for s, parts in self.theory.maps.items() if sort in parts and self.pools.get(s)]
+        if tables and self.rng.random() < 0.4:
+            chosen = self.rng.choice(tables)
+            entries = [e for table in self.pools[chosen][-6:] if isinstance(table, tuple) for e in table if isinstance(e, tuple)]
+            if entries:
+                return self.rng.choice(entries)[self.theory.maps[chosen].index(sort)]
+        if sort in self.theory.maps and pool and self.rng.random() < 0.3:          # the same entries in another order
+            table = self.rng.choice(pool[-6:])
+            assert isinstance(table, tuple)
+            pool.append(tuple(self.rng.sample(table, len(table))))
         holders = [s for s, e in self.theory.elements.items() if e == sort and self.pools.get(s)]
         if holders and self.rng.random() < 0.4:
             sequence = self.rng.choice(self.pools[self.rng.choice(holders)][-6:])
@@ -68,7 +81,7 @@ class Model:
     def run(self, term: Term, env: Mapping[Term, Value]) -> Value:
         if term.kind in ("forall", "exists"):
             results = (self.run(term.args[0], {**env, **dict(zip(term.bound, values, strict=True))})
-                       for values in self._assignments(term.bound))
+                       for values in self._assignments(term.bound, env))
             return all(results) if term.kind == "forall" else any(results)
         if term in env:
             return env[term]
@@ -89,12 +102,15 @@ class Model:
             case _:
                 return self.call(term, [self.run(a, env) for a in term.args])
 
-    def _assignments(self, bound: Sequence[Term]) -> list[tuple[Value, ...]]:
+    def _assignments(self, bound: Sequence[Term], env: Mapping[Term, Value]) -> list[tuple[Value, ...]]:
+        """For a key: every key of the dictionaries in `env`, and another one. No axiom can tell further keys apart."""
         found: list[tuple[Value, ...]] = [()]
         for variable in bound:
-            if variable.sort != INT:
+            tables = [v for t, v in env.items() if t.sort in self.theory.maps and self.theory.maps[t.sort][0] == variable.sort]
+            keys = {e[0]: None for table in tables if isinstance(table, tuple) for e in table if isinstance(e, tuple)}
+            if not tables and variable.sort != INT:
                 raise NotImplementedError(f"a quantifier over {variable.sort}")
-            found = [(*f, i) for f in found for i in INTEGERS]
+            found = [(*f, v) for f in found for v in ((*keys, self.value(variable.sort, self.rng)) if tables else INTEGERS)]
         return found
 
     def call(self, term: Term, args: list[Value]) -> Value:
@@ -133,11 +149,40 @@ class Model:
         assert isinstance(source, tuple)
         env = dict(zip(image.captured, captured, strict=True))
         rounds = [{**env, image.x: x} for x in source]
-        return tuple(self.run(image.item, e) for e in rounds if self.run(image.condition, e))
+        built = [tuple(self.run(p, e) for p in image.parts) for e in rounds if self.run(image.condition, e)]
+        return tuple(parts[0] for parts in built) if len(image.parts) == 1 else tuple({k: v for k, v in built}.items())
+
+    def _table(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
+        if name == "empty":
+            return ()
+        table = _entries(args[0])
+        match name, args[1:]:
+            case "has", [k]:
+                return k in table
+            case "get", [k] if k in table:
+                return table[k]
+            case "keys", _:
+                return tuple(table)
+            case "values", _:
+                return tuple(table.values())
+            case "place", [k] if k in table:
+                return list(table).index(k)
+            case "set", [k, v]:
+                return tuple({**table, k: v}.items())
+            case "without", [k]:
+                return tuple((j, v) for j, v in table.items() if j != k)
+            case "merged", [other]:
+                return tuple({**table, **_entries(other)}.items())
+            case "same", [other]:
+                return table == _entries(other)
+            case _:
+                return self.arbitrary(sort, op, *args)
 
     def _builtin(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
         if op == DIGIT_LIMIT:
             return 10**4300
+        if op.partition(".")[2] in self.theory.maps:
+            return self._table(name, op, sort, args)
         match name, args:
             case "nil", _:
                 return ()
@@ -193,6 +238,11 @@ class Model:
                 if op not in self.theory.functions:
                     raise NotImplementedError(op)
                 return self.arbitrary(sort, op, *args)
+
+
+def _entries(table: Value) -> dict[Value, Value]:
+    assert isinstance(table, tuple)
+    return dict(e for e in table if isinstance(e, tuple) and len(e) == 2)
 
 
 def _is_no_character(sort: str, x: Value) -> bool:
