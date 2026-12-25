@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from adder.tool.diag import Fix
+from adder.tool.source import SourceFile
+from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Fn, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
@@ -119,7 +121,8 @@ def decorator_names(node: FunctionNode | ast.ClassDef) -> list[str]:
 class Collector:
     """Builds the symbol table. Bodies are checked later, once every signature is known."""
 
-    def __init__(self, tree: ast.Module, reporter: Reporter) -> None:
+    def __init__(self, src: SourceFile, tree: ast.Module, reporter: Reporter) -> None:
+        self.src = src
         self.tree = tree
         self.reporter = reporter
         self.module = Module()
@@ -211,7 +214,8 @@ class Collector:
             if isinstance(node, ast.Name) and node.id not in bound:
                 home = next((m for m, names in VOCABULARY.items() if node.id in names), None)
                 advice = f"; add `from {home} import {node.id}`" if home is not None else ""
-                self.report("S401", node, f"`{node.id}` is not defined{advice}")
+                fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
+                self.reporter.report("S401", node, f"`{node.id}` is not defined{advice}", fix)
 
     # --- classes ------------------------------------------------------------------------------------
 

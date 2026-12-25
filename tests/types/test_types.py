@@ -353,6 +353,9 @@ FIXES: list[tuple[str, str, str]] = [
 ]
 
 
+MISSING_IMPORT = "# adder: 2027\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x\n"
+
+
 @pytest.mark.parametrize(("body", "line"), [(b, line) for _, b, line in FIXES], ids=[label for label, _, _ in FIXES])
 def test_fix(body: str, line: str) -> None:
     fixed, applied = fix_text(module(body))
@@ -361,8 +364,15 @@ def test_fix(body: str, line: str) -> None:
     assert check(SourceFile("t.py", fixed)) == []
 
 
+def test_fix_of_a_missing_import() -> None:
+    fixed, applied = fix_text(SourceFile("t.py", MISSING_IMPORT))
+    assert len(applied) == 2 and fixed.startswith("# adder: 2027\nfrom adder import SPEC, requires\n")
+    assert check(SourceFile("t.py", fixed)) == []
+
+
 def test_every_autofix_rule_has_a_test() -> None:
-    fixed = {d.code for _, body, _ in FIXES for d in check(module(body)) if d.fix is not None}
+    sources = [*(module(body) for _, body, _ in FIXES), SourceFile("t.py", MISSING_IMPORT)]
+    fixed = {d.code for src in sources for d in check(src) if d.fix is not None}
     assert sorted(c for c, r in RULES.items() if r.autofix and r.stage == "types" and c not in fixed) == []
 
 

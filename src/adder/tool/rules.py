@@ -120,7 +120,7 @@ _ALL: tuple[Rule, ...] = (
     # --- types (docs/spec/m1.md, sections 2 and 3) --------------------------------------------------
     Rule("U001", "U", "15.1", "in the edition, but this checker does not support it yet",
          "nothing is wrong with the program; this part of it is not checked", stage="types"),
-    Rule("S401", "S", "4.2", "undefined name", "define or import the name; `_` can only be assigned", stage="types"),
+    Rule("S401", "S", "4.2", "undefined name", "define or import the name; `_` can only be assigned", autofix=True, stage="types"),
     Rule("S402", "S", "4.2", "name may be used before it has a value",
          "assign it on every path that reaches this point", stage="types"),
     Rule("S403", "S", "4.2", "a name has one type and one definition", "use a different name", stage="types"),

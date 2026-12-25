@@ -48,7 +48,7 @@ def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
         diagnostics.append(Diagnostic(code, src.span(node), message, fix))
 
     reporter = Reporter(emit)
-    collector = Collector(tree, reporter)
+    collector = Collector(src, tree, reporter)
     module = collector.collect()
     checker = Checker(src, collector, reporter)
     checker.check_module()

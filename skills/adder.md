@@ -123,7 +123,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | C206 | C | comparison chain in mixed directions | chain only < and <=, or only > and >=; split the rest with `and` |  | 4.4 |
 | C207 | C | assignment expression `:=` | assign in a separate statement |  | 4.4 |
 | U001 | U | in the edition, but this checker does not support it yet | nothing is wrong with the program; this part of it is not checked |  | 15.1 |
-| S401 | S | undefined name | define or import the name; `_` can only be assigned |  | 4.2 |
+| S401 | S | undefined name | define or import the name; `_` can only be assigned | yes | 4.2 |
 | S402 | S | name may be used before it has a value | assign it on every path that reaches this point |  | 4.2 |
 | S403 | S | a name has one type and one definition | use a different name |  | 4.2 |
 | S404 | S | missing or malformed annotation | annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], dict[K, V], a frozen dataclass, or a union of these |  | 4.2 |
