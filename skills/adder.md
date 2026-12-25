@@ -90,6 +90,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
   round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no
   value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.
+  It is a tuple, or a `str` if the loop goes through a text.
 - Proof steps can follow the clauses in the same block. No clause may come after a proof step.
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
   `assume`, `prove`, `reveal`, lemma calls. It may not return, raise, break, await or assign a

@@ -141,8 +141,12 @@ def exists[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:
     _spec_only("exists")
 
 
-def done[T](iterable: Iterable[T], /) -> tuple[T, ...]:
-    """Inside a ``for`` loop: the elements of `iterable` consumed by earlier iterations."""
+@overload
+def done(iterable: str, /) -> str: ...  # type: ignore[overload-overlap]
+@overload
+def done[T](iterable: Iterable[T], /) -> tuple[T, ...]: ...
+def done(iterable: Iterable[Any], /) -> Any:
+    """Inside a ``for`` loop: the elements of `iterable` consumed by earlier iterations. For a text, its prefix."""
     _spec_only("done")
 
 

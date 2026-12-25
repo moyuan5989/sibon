@@ -25,7 +25,7 @@ from adder.tool.vc.terms import BOOL as BOOL_SORT
 from adder.tool.vc.terms import (
     FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var, variables,
 )
-from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, Unsupported, lexicographic
+from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT, Unsupported, lexicographic
 from adder.tool.vc.values import Binding, Lazy, Val, View, is_mapping, is_sequence, joined
 
 if TYPE_CHECKING:
@@ -1299,14 +1299,16 @@ class Executor:
         x = var("x", self.theory.elements[raw.sort])
         same = view.wrap(x)
         outer = self.now.env.get(stmt.done)
+        whole: Ty | None = TupleOf(same.ty) if same.term == x else None         # the type of `done(...)`, if it can be expressed
+        if isinstance(stmt.source, ir.Elements) and raw.sort == TEXT:
+            whole = STR
 
         def consumed(state: State, n: Term) -> State:
             """With the meaning of `done(...)` and of the counter after `n` rounds."""
             if stmt.counter is not None:
                 item = view.item(n)
                 state = state.bind(stmt.counter, item if item.ty == INT else self.values.component(item, 0))
-            return state.bind(stmt.done, Val(self.theory.take(raw, n), TupleOf(same.ty))) if same.term == x \
-                else state.without((stmt.done,))
+            return state.bind(stmt.done, Val(self.theory.take(raw, n), whole)) if whole is not None else state.without((stmt.done,))
 
         def at(state: State, point: str) -> State:
             if point == "entry":

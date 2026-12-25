@@ -133,3 +133,25 @@ def alphabet(text: str) -> int:
         if c in text:
             count += 1
     return count
+
+
+def copy_text(s: str) -> str:
+    if SPEC:
+        ensures(lambda r: r == s)
+    out = ""
+    for c in s:
+        if SPEC:
+            invariant(out == done(s))
+        out += c
+    return out
+
+
+def vowels_by_letter(s: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(s.count(v) for v in "aeiou"))
+    n = 0
+    for v in "aeiou":
+        if SPEC:
+            invariant(n == sum(s.count(w) for w in done("aeiou")))
+        n += s.count(v)
+    return n

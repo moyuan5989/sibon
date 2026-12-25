@@ -100,6 +100,20 @@ def f(xs: tuple[int, ...]) -> int:
         [("invariant preserved", "f((0, 0))", "is false after 2 rounds with n = 2, x = 0")]
 
 
+def test_the_characters_that_a_loop_has_consumed() -> None:
+    text = """\
+def f(s: str) -> str:
+    out = ""
+    for c in s:
+        if SPEC:
+            invariant(out == done(s){change})
+        out += c
+    return out
+"""
+    assert failures(text.replace("{change}", "")) == []
+    assert [f[:2] for f in failures(text.replace("{change}", " and len(done(s)) < 1"))] == [("invariant preserved", "f('a')")]
+
+
 def test_an_exception_that_a_finally_block_replaces() -> None:
     text = """\
 def f(xs: list[int], n: int) -> int:

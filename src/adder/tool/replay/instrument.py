@@ -63,8 +63,7 @@ class Formula(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.expr:
         name = node.func.id if isinstance(node.func, ast.Name) else ""
         if name == "done":
-            consumed = ast.Attribute(ast.Name(self.loops[ast.unparse(node.args[0])], ast.Load()), "consumed", ast.Load())
-            return ast.copy_location(ast.Call(ast.Name("tuple", ast.Load()), [consumed], []), node)
+            return ast.copy_location(_method(self.loops[ast.unparse(node.args[0])], "done"), node)
         self.generic_visit(node)
         if name == "implies":
             return _implication(node)

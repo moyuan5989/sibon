@@ -80,16 +80,21 @@ class Loop:
         self.span = span
         self.rounds = 0
         self.consumed: list[Any] = []
+        self.text = False                                       # whether the loop goes through a text
         self.following: Callable[[], int] = lambda: 0           # what the counter would be in the coming round
         self.measure: tuple[int, ...] | None = None
         self.seen: dict[str, Any] | None = None
 
     def over[T](self, source: Iterable[T]) -> Iterator[T]:
+        self.text = isinstance(source, str)
         start, step = _counting(source)
         self.following = lambda: start + len(self.consumed) * step
         for item in source:
             yield item
             self.consumed.append(item)
+
+    def done(self) -> str | tuple[Any, ...]:
+        return "".join(self.consumed) if self.text else tuple(self.consumed)
 
     def head(self, invariants: Sequence[tuple[int, Callable[[], bool]]]) -> None:
         kind = "invariant preserved" if self.rounds else "invariant on entry"
