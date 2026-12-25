@@ -31,8 +31,8 @@ class Failure:
             fitting = [i for i, o in enumerate(obligations) if o.kind == claim.kind and o.text.startswith(claim.text)]
             exact = [i for i in fitting if obligations[i].span == claim.span]
             if not exact and claim.kind.startswith(("no ", "equal lengths", "assertion", "unreachable")):
-                around = [i for i in fitting if _contains(obligations[i].span, claim.span)]
-                exact = [i for i in around if all(_contains(obligations[j].span, obligations[i].span) for j in around)]
+                around = [i for i in fitting if contains(obligations[i].span, claim.span)]
+                exact = [i for i in around if all(contains(obligations[j].span, obligations[i].span) for j in around)]
             found.update(exact)
         return sorted(found)
 
@@ -44,5 +44,5 @@ class Counterexample:
     what: str
 
 
-def _contains(outer: Span, inner: Span) -> bool:
+def contains(outer: Span, inner: Span) -> bool:
     return (outer.line, outer.col) <= (inner.line, inner.col) and (inner.end_line, inner.end_col) <= (outer.end_line, outer.end_col)

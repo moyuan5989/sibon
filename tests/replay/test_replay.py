@@ -100,6 +100,24 @@ def f(xs: tuple[int, ...]) -> int:
         [("invariant preserved", "f((0, 0))", "is false after 2 rounds with n = 2, x = 0")]
 
 
+def test_an_exception_that_a_finally_block_replaces() -> None:
+    text = """\
+def f(xs: list[int], n: int) -> int:
+    try:
+        if n == 0:
+            return xs[1]
+    {handler}
+    finally:
+        n = 1 // len(xs)
+    return n
+"""
+    assert failures(text.replace("    {handler}\n", "")) == [
+        ("no IndexError", "f([], 0)", "raises IndexError('list index out of range')"),
+        ("no ZeroDivisionError", "f([], 0)", "raises ZeroDivisionError('division by zero')")]
+    assert failures(text.replace("{handler}", "except IndexError:\n        n = 2")) == [
+        ("no ZeroDivisionError", "f([], 0)", "raises ZeroDivisionError('division by zero')")]
+
+
 def test_a_specification_can_use_old_and_implies() -> None:
     text = """\
 def f(xs: Mut[list[int]]) -> None:

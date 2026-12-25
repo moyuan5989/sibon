@@ -17,7 +17,7 @@ from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
 from adder import Mut
-from adder.tool.replay.failure import Claim, Failure
+from adder.tool.replay.failure import Claim, Failure, contains
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Formula, Instrument, clauses, function, functions, parameters
 from adder.tool.replay.values import conforms, field_hints
 from adder.tool.source import SourceFile, Span
@@ -380,6 +380,19 @@ class Program:
             trace = trace.tb_next
         return found
 
+    def replaced(self, error: BaseException) -> list[Exception]:
+        """The exceptions that were on their way out when a `finally` block raised the next one. The first comes first."""
+        earlier = error.__context__
+        there, here = (self.position_of(e.__traceback__) if e is not None else None for e in (earlier, error))
+        if not isinstance(earlier, Exception) or there is None or here is None:
+            return []
+        for node in ast.walk(self.nodes[self.name]):
+            if isinstance(node, ast.Try) and node.finalbody and contains(self.src.span(node), there):
+                final = [self.src.span(s) for s in node.finalbody]
+                if not any(contains(s, there) for s in final) and any(contains(s, here) for s in final):
+                    return [*self.replaced(earlier), earlier]
+        return []
+
     # --- running ------------------------------------------------------------------------------------------------
 
     def run(self, args: Sequence[Any], steps: int = RUN_STEPS) -> list[Failure]:
@@ -413,6 +426,9 @@ class Program:
         except LIMITS:
             raise
         except Exception as error:
+            for earlier in self.replaced(error):
+                if type(earlier) not in [r.exception for r in contract.raises]:
+                    monitor.escaped(earlier)
             declared = [r for r in expected if type(error) is r.exception]
             if not declared:
                 monitor.escaped(error)
