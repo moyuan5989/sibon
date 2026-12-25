@@ -4,9 +4,9 @@ Adder is Python with fewer constructs and a precise meaning. A module whose firs
 `# adder: 2027` is checked by `adder`; everything else is ordinary Python. Adder code runs
 unchanged on CPython 3.15.
 
-The checker covers syntax, types and ownership. Contracts and proofs are not checked yet, so
-`adder check` passing means "well-formed", not "the program is verified". `U001`
-marks a construct of the edition that the type checker does not support yet; nothing is wrong with it.
+`adder check` covers syntax, types and ownership: passing means "well-formed", not "verified".
+`adder check --level L3` also proves the contracts. `U001` marks a construct of the edition that the
+type checker does not support yet; nothing is wrong with it.
 
 ## The loop
 
@@ -15,9 +15,21 @@ marks a construct of the edition that the type checker does not support yet; not
 3. Run `adder fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
 4. For anything else, `adder rules CODE` explains the rule and what to write instead.
 5. Repeat until `adder check` exits 0.
+6. Run `adder test FILE`: it calls every function with small and random arguments, and checks contracts,
+   invariants and measures. Fix what it finds before you try to prove anything.
+7. Run `adder check --level L3 --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
 
-Use `adder check --json` when a program reads the output: one JSON object per line, schema
-`adder.diag/1`, with the rule code, span, message, rewrite and (if any) the autofix edits.
+| verdict | meaning | what to do |
+|---|---|---|
+| `proved` | holds for all arguments, if the functions it names are proved too | nothing |
+| `refuted` | the call that is shown fails when it is run | change the code, the invariant or the contract that is wrong |
+| `unproved` | not proved, and no call was found that fails | strengthen an invariant or a callee's contract, or add a lemma |
+| `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
+| `contradictory` | no arguments satisfy the `requires` clauses | correct them |
+| `unsupported` | the verifier does not cover a construct yet: dictionaries, `Callable`, `key=`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
+
+`--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
+`adder.verdict/1`, `adder.goal/1` (with the counterexample) and, from `adder test`, `adder.test/1`.
 
 ## Integrity
 
