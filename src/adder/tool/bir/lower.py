@@ -707,11 +707,13 @@ class Lowerer:
                 or [_shape(v) for v in values] != [_shape(second), _shape(first)] \
                 or not (_is_stable_place(first) and _is_stable_place(second)):
             return None
+        places: list[ir.Place] = []
         with self.obligations():
-            places = [self.element_place(first), self.element_place(second)]
-            for place, node in zip(places, (first, second), strict=True):
-                self.out.append(ir.Probe(place, True, self.span(node)))
-        return places[0], places[1]
+            for node in values:                                 # CPython evaluates the right side first
+                assert isinstance(node, ast.Subscript)
+                places.append(self.element_place(node))
+                self.out.append(ir.Probe(places[-1], True, self.span(node)))
+        return places[1], places[0]
 
     def augmented_assign(self, stmt: ast.AugAssign, span: Span) -> None:
         target = stmt.target
