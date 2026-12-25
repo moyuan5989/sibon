@@ -25,7 +25,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, clone, done, ensures, invariant, requires
+from adder import SPEC, Mut, Own, clone, done, ensures, ghost, implies, invariant, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +78,17 @@ def take(xs: Own[list[int]]) -> list[int]:
 
 def count(table: dict[str, int]) -> int:
     return len(table)
+
+
+@ghost
+def starts_low(xs: tuple[int, ...]) -> bool:
+    return implies(len(xs) > 0, xs[0] < 10)
+
+
+def total(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(starts_low(xs))
+    return sum(xs)
 
 
 def first(xs: tuple[int, ...]) -> int:
@@ -133,6 +144,13 @@ def test_arguments_that_are_not_allowed(module: Any, name: str, args: tuple[Any,
     with pytest.raises(BrokenContract) as caught:
         guarded(getattr(module, name))(*args)
     assert message in str(caught.value) and str(caught.value).startswith(f"{name}(")
+
+
+def test_a_precondition_that_uses_a_ghost_function(module: Any) -> None:
+    total = guarded(module.total)
+    assert total(()) == 0 and total((9, 20)) == 29
+    with pytest.raises(BrokenContract, match="requires starts_low"):
+        total((10,))
 
 
 def test_a_record_with_a_field_that_breaks_its_refinement(module: Any) -> None:

@@ -19,7 +19,7 @@ from typing import Any
 
 from adder import Mut, Own, clone
 from adder.tool.replay.contract import Contract
-from adder.tool.replay.instrument import functions
+from adder.tool.replay.instrument import define_ghosts, functions
 from adder.tool.replay.values import conforms
 from adder.tool.source import SourceFile
 
@@ -57,10 +57,13 @@ def _contract(function: Callable[..., Any]) -> Contract:
         raise TypeError(f"{name} is not a function of an Adder module")
     lines, _ = inspect.findsource(function)
     src = SourceFile(module.__file__ or module.__name__, "".join(lines))
-    node = functions(ast.parse(src.text)).get(name)
+    tree = ast.parse(src.text)
+    node = functions(tree).get(name)
     if src.edition is None or node is None:
         raise TypeError(f"{name} is not a function of an Adder module")
-    return Contract(src, name, node, module.__dict__)
+    namespace = dict(module.__dict__)
+    define_ghosts(tree, src.path, namespace)
+    return Contract(src, name, node, namespace)
 
 
 def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exception | None]:

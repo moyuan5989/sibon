@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated
 from annotated_types import Ge
-from adder import SPEC, Mut, assume, decreases, done, ensures, implies, invariant, lemma, old, raises, requires
+from adder import SPEC, Mut, assume, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
 
 
 """
@@ -127,6 +127,22 @@ def f(xs: Mut[list[int]]) -> None:
 """
     assert failures(text.replace("{change}", "append(1)")) == []
     assert failures(text.replace("{change}", "insert(0, 1)")) == [("postcondition", "f([0])", "returns None and leaves xs = [1, 0]")]
+
+
+def test_a_specification_can_call_a_ghost_function() -> None:
+    text = """
+@ghost
+def low(xs: tuple[int, ...]) -> bool:
+    return implies(len(xs) > 0, xs[0] < 10)
+
+def f(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(low(xs))
+        ensures(lambda r: r < LIMIT)
+    return xs[0] if len(xs) > 0 else 0
+"""
+    assert failures(text.replace("LIMIT", "10")) == []
+    assert failures(text.replace("LIMIT", "3"))[0][0] == "postcondition"
 
 
 def test_calls_are_checked_against_the_contract_of_the_callee() -> None:

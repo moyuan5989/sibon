@@ -66,11 +66,22 @@ class Formula(ast.NodeTransformer):
             return ast.copy_location(ast.Call(ast.Name("tuple", ast.Load()), [consumed], []), node)
         self.generic_visit(node)
         if name == "implies":
-            return ast.copy_location(ast.BoolOp(ast.Or(), [ast.UnaryOp(ast.Not(), node.args[0]), node.args[1]]), node)
+            return _implication(node)
         if name == "old":
             before = ast.Starred(ast.Name(BEFORE, ast.Load()), ast.Load())
             return ast.copy_location(ast.Call(function(self.params, node.args[0]), [before], []), node)
         return node
+
+
+def _implication(node: ast.Call) -> ast.expr:
+    """The consequent of `implies` is evaluated only if the antecedent holds, so it cannot be a call."""
+    return ast.copy_location(ast.BoolOp(ast.Or(), [ast.UnaryOp(ast.Not(), node.args[0]), node.args[1]]), node)
+
+
+def define_ghosts(tree: ast.Module, path: str, namespace: dict[str, Any]) -> None:
+    """Replace the `@ghost` functions of an executed module by functions that can run."""
+    ghosts = [Formula([], {}).visit(copy.deepcopy(n)) for n in tree.body if isinstance(n, ast.FunctionDef) and decorated(n, "ghost")]
+    exec(compile(ast.fix_missing_locations(ast.Module(ghosts, [])), path, "exec"), namespace)
 
 
 class Instrument(ast.NodeTransformer):
@@ -118,6 +129,11 @@ class Instrument(ast.NodeTransformer):
             body = []                                           # a proof of its own
         node.body = start + self.block(body)
         return node
+
+    def visit_Call(self, node: ast.Call) -> ast.expr:
+        """`implies` in the body of a `@ghost` function. Everywhere else it is part of a clause."""
+        self.generic_visit(node)
+        return _implication(node) if isinstance(node.func, ast.Name) and node.func.id == "implies" else node
 
     def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
         found: list[ast.stmt] = []
