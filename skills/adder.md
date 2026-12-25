@@ -90,6 +90,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
   round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no
   value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.
+- Proof steps can follow the clauses in the same block. No clause may come after a proof step.
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
   `assume`, `prove`, `reveal`, lemma calls. It may not return, raise, break, await or assign a
   variable the executable code uses.
@@ -144,7 +145,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S120 | S | `finally` changes control flow | move the return, break, continue, raise or await after the try statement |  | 4.5 |
 | S121 | S | bare `raise` outside an except block | raise a specific exception |  | 4.5 |
 | S122 | S | string formatting that reads attributes or depends on the version | use an f-string with plain `{name}` fields of type str or int |  | 4.4 |
-| S123 | S | specification clause in the wrong place | contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the function; invariant and decreases in the block that starts a loop; assume, prove and reveal in proof blocks |  | 5.1 |
+| S123 | S | specification clause in the wrong place | contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own |  | 5.1 |
 | S124 | S | ghost code affects execution | proof blocks may not return, break, continue, raise, await or assign executable variables |  | 5.5 |
 | S125 | S | ghost variable name is not fresh | give the ghost variable a name not used by executable code, globals or builtins |  | 5.5 |
 | S126 | S | name bound by for, except, with or case is used outside its block | use a fresh name for each such binding and do not use it after the block |  | 4.2 |

@@ -11,7 +11,7 @@ from typing import Any
 from adder import Mut
 from adder.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
 from adder.tool.source import SourceFile, Span
-from adder.tool.types.symbols import contract_block
+from adder.tool.surface.blocks import contract_block
 
 SHOWN = 200                                     # characters of a value in a message
 type Arguments = list[Any]

@@ -11,7 +11,7 @@ from typing import Any
 
 from adder.tool.replay.contract import Contract, Raises, shown
 from adder.tool.replay.values import Values, conforms, field_hints
-from adder.tool.types.symbols import contract_block
+from adder.tool.surface.blocks import contract_block
 
 SEED = 2027
 TRIES = 100

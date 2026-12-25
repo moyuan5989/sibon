@@ -9,7 +9,6 @@ Calls inside the Adder module are not affected and cost nothing.
 """
 from __future__ import annotations
 
-import ast
 import functools
 import inspect
 import sys
@@ -22,6 +21,7 @@ from adder.tool.replay.contract import Contract
 from adder.tool.replay.instrument import define_ghosts, functions
 from adder.tool.replay.values import conforms
 from adder.tool.source import SourceFile
+from adder.tool.surface.blocks import parse
 
 
 class BrokenContract(Exception):
@@ -57,7 +57,7 @@ def _contract(function: Callable[..., Any]) -> Contract:
         raise TypeError(f"{name} is not a function of an Adder module")
     lines, _ = inspect.findsource(function)
     src = SourceFile(module.__file__ or module.__name__, "".join(lines))
-    tree = ast.parse(src.text)
+    tree = parse(src)
     node = functions(tree).get(name)
     if src.edition is None or node is None:
         raise TypeError(f"{name} is not a function of an Adder module")

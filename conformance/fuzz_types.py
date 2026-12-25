@@ -184,9 +184,8 @@ def accept(text: str) -> TypedModule | None:
     src = SourceFile("mutant.py", text)
     if check_source(src):
         return None
-    tree = ast.parse(text)
-    typed = check_types(src, tree)
-    return None if typed.diagnostics or _outside_obligations(tree) else typed
+    typed = check_types(src)
+    return None if typed.diagnostics or _outside_obligations(typed.tree) else typed
 
 
 def _outside_obligations(tree: ast.Module) -> bool:

@@ -1,7 +1,6 @@
 """The borrow stage. Each rule has programs that it rejects and close variants that it accepts."""
 from __future__ import annotations
 
-import ast
 import textwrap
 
 import pytest
@@ -56,7 +55,7 @@ def module(body: str) -> SourceFile:
 def obligations(body: str) -> list[Disjoint]:
     src = module(body)
     assert check_source(src) == []
-    typed = check_types(src, ast.parse(src.text))
+    typed = check_types(src)
     assert typed.diagnostics == ()
     diagnostics, found = check_borrows(src, lower_module(src, typed).values())
     assert diagnostics == []

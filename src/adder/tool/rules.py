@@ -78,7 +78,7 @@ _ALL: tuple[Rule, ...] = (
          "use an f-string with plain `{name}` fields of type str or int"),
     Rule("S123", "S", "5.1", "specification clause in the wrong place",
          "contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the "
-         "function; invariant and decreases in the block that starts a loop; assume, prove and reveal in proof blocks"),
+         "function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own"),
     Rule("S124", "S", "5.5", "ghost code affects execution",
          "proof blocks may not return, break, continue, raise, await or assign executable variables"),
     Rule("S125", "S", "5.5", "ghost variable name is not fresh",

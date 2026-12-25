@@ -8,14 +8,14 @@ from dataclasses import dataclass, field
 
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import SourceFile
+from adder.tool.surface.blocks import (
+    FunctionNode, LoopNode, body_after_docstring, contract_block, is_spec_block, loop_block, parse,
+)
 from adder.tool.types import table
 from adder.tool.types.exprs import Expressions, int_literal, is_none
 from adder.tool.types.flow import State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing
-from adder.tool.types.symbols import (
-    Collector, ExceptionInfo, Function, FunctionNode, Module, Reporter, RecordInfo, body_after_docstring, contract_block,
-    is_spec_block, loop_counter,
-)
+from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, loop_counter
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
@@ -27,6 +27,7 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 @dataclass(frozen=True, slots=True)
 class TypedModule:
     """The result of the stage: what later stages need, and the diagnostics."""
+    tree: ast.Module
     module: Module
     expr_types: Mapping[ast.expr, Ty]
     capture_types: Mapping[ast.MatchAs, Ty]                         # of the names that patterns bind
@@ -40,8 +41,9 @@ class _Loop:
     breaks: list[State | None] = field(default_factory=list[State | None])
 
 
-def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
+def check_types(src: SourceFile) -> TypedModule:
     """Check a module that the syntax stage has accepted."""
+    tree = parse(src)
     diagnostics: list[Diagnostic] = []
 
     def emit(code: str, node: ast.AST, message: str, fix: Fix | None) -> None:
@@ -53,7 +55,7 @@ def check_types(src: SourceFile, tree: ast.Module) -> TypedModule:
     checker = Checker(src, collector, reporter)
     checker.check_module()
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
-    return TypedModule(module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
+    return TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                        tuple(ordered))
 
 
@@ -245,17 +247,18 @@ class Checker(Expressions):
             for arg in call.args:
                 self.check(arg, INT)
 
-    def _loop_specification(self, body: list[ast.stmt]) -> list[ast.stmt]:
-        """Check the specification block at the start of a loop body, and return the rest."""
-        if not body or not isinstance(body[0], ast.If) or not is_spec_block(body[0]):
-            return body
-        for call in _clauses(body[0]):
+    def _loop_specification(self, loop: LoopNode) -> list[ast.stmt]:
+        """Check the clauses at the start of a loop, and return the rest of its body."""
+        block = loop_block(loop)
+        if block is None:
+            return loop.body
+        for call in _clauses(block):
             if isinstance(call.func, ast.Name) and call.func.id == "decreases":
                 self._measure(call)
             elif self.arguments(call, 1, 1):
                 with self.specification(old=True):
                     self.condition(call.args[0])
-        return body[1:]
+        return loop.body[1:]
 
     def _proof_block(self, stmts: list[ast.stmt]) -> None:
         """Ghost statements. What they establish is not visible to executable code."""
@@ -584,7 +587,7 @@ class Checker(Expressions):
     def _while(self, stmt: ast.While) -> bool:
         head = self.state.forget(bound_names(stmt.body))
         self.state = head
-        body = self._loop_specification(stmt.body)
+        body = self._loop_specification(stmt)
         self.state = head
         holds, fails = self.condition(stmt.test)
         loop = _Loop()
@@ -601,7 +604,7 @@ class Checker(Expressions):
         counter = loop_counter(stmt)
         self.unset = frozenset(n.id for n in ast.walk(stmt.target) if isinstance(n, ast.Name)) - {counter}
         with self.block_names({counter: INT} if counter is not None else {}):
-            body = self._loop_specification(stmt.body)
+            body = self._loop_specification(stmt)
         self.unset = frozenset()
         self.state = head
         loop = _Loop()

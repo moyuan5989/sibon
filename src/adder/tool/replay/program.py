@@ -23,6 +23,7 @@ from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, f
 from adder.tool.replay.trusted import Lines, StandIns
 from adder.tool.replay.values import Values, conforms, field_hints
 from adder.tool.source import SourceFile, Span
+from adder.tool.surface.blocks import parse
 from adder.tool.surface.names import RAISABLE
 
 RUN_STEPS = 100_000
@@ -287,8 +288,8 @@ class Program:
         self.given: Arguments = []
         self.returned = False                                   # whether the last run returned normally
         self.stand_ins = StandIns(values or Values())
-        tree = ast.parse(src.text)
-        self.nodes = functions(ast.parse(src.text))
+        tree = parse(src)
+        self.nodes = functions(parse(src))
         instrument = Instrument(src, functions(tree)[name], run_trusted)
         instrument.visit(tree)
         self.clauses = instrument.clauses

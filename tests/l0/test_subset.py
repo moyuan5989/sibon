@@ -85,6 +85,14 @@ REJECT: list[tuple[str, str, str]] = [
     ("S123", "from adder import requires\ndef f(x: int) -> int:\n    requires(x > 0)\n    return x\n", "clause outside block"),
     ("S123", "from adder import SPEC, invariant\ndef f(x: int) -> int:\n    if SPEC:\n        invariant(x > 0)\n"
              "    return x\n", "invariant in contract"),
+    ("S123", "from adder import SPEC, requires\ndef f(x: int) -> int:\n    if SPEC:\n        assert x == x\n        requires(x > 0)\n"
+             "    return x\n", "clause after a proof step"),
+    ("S123", "from adder import SPEC, invariant\ndef f(x: int) -> int:\n    for _ in range(x):\n        if SPEC:\n"
+             "            invariant(True)\n            assert x == x\n            invariant(x > 0)\n    return x\n", "clauses around a proof step"),
+    ("S124", "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    y = x\n    for _ in range(x):\n        if SPEC:\n"
+             "            assert True\n            y = 0\n    return y\n", "assignment to an executable variable at the start of a loop"),
+    ("S123", "from adder import SPEC, ensures, trusted\n@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(True)\n"
+             "        assert x == x\n    return x\n", "proof steps in a trusted function"),
     ("S123", "from adder import SPEC, ensures, trusted\n@trusted\ndef f(x: int) -> int:\n    import json\n    if SPEC:\n"
      "        ensures(True)\n    return x\n", "contract of a trusted function after another statement"),
     ("S107", "from adder import SPEC, ensures, trusted\n@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(print(x))\n"
@@ -187,6 +195,13 @@ ACCEPT: list[tuple[str, str]] = [
      "def f(xs: tuple[int, ...]) -> int:\n    \"\"\"Doc.\"\"\"\n    if SPEC:\n        requires(len(xs) > 0)\n"
      "        ensures(lambda r: r >= 0)\n    i = 0\n    while i < len(xs):\n        if SPEC:\n"
      "            invariant(0 <= i <= len(xs))\n            decreases(len(xs) - i)\n        i += 1\n    return i\n"),
+    ("proof steps after the clauses",
+     "from adder import SPEC, ensures, invariant\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == n)\n"
+     "        twice = n + n\n        assert twice == 2 * n\n    for _ in range(3):\n        if SPEC:\n            invariant(n == n)\n"
+     "            assert n <= n\n    return n\n"),
+    ("a function and a loop that start with proof steps",
+     "from adder import SPEC\ndef f(n: int) -> int:\n    if SPEC:\n        assert n == n\n    for _ in range(3):\n"
+     "        if SPEC:\n            assert n <= n\n    return n\n"),
     ("proof block with a fresh ghost variable",
      "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == x)\n"
      "    y = x\n    if SPEC:\n        ghost_y = y + 1\n        assert ghost_y > y\n    return y\n"),

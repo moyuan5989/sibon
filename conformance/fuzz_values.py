@@ -11,7 +11,6 @@ verifier are skipped. `--without` ignores a rule of the borrow stage, which shou
 # mypy: disable-error-code="redundant-cast"
 from __future__ import annotations
 
-import ast
 import dataclasses
 import random
 import signal
@@ -56,7 +55,7 @@ def accept(text: str, without: frozenset[str] = frozenset()) -> Program | None:
     src = SourceFile("mutant.py", text)
     if check_source(src):
         return None
-    typed = check_types(src, ast.parse(text))
+    typed = check_types(src)
     if typed.diagnostics:
         return None
     bodies = lower_module(src, typed)

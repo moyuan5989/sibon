@@ -188,6 +188,22 @@ def f(n: int) -> int:
 """) == [("assertion", "f(1)", "is false with m = 1"), ("precondition", "f(2)", "calls small(2)")]
 
 
+def test_proof_steps_after_the_clauses() -> None:
+    assert failures("""\
+def f(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+        assert n != 1
+    total = 0
+    for i in range(n):
+        if SPEC:
+            invariant(total == i)
+            assert total != 2
+        total += 1
+    return total
+""") == [("assertion", "f(1)", "is false"), ("assertion", "f(3)", "is false with i = 2, total = 2")]
+
+
 # --- termination ----------------------------------------------------------------------------------------------------
 
 def test_a_loop_that_comes_back_to_the_same_state() -> None:

@@ -8,10 +8,11 @@ from typing import Literal
 
 from adder.tool.bir import ir
 from adder.tool.source import SourceFile, Span
+from adder.tool.surface.blocks import LoopNode, body_after_docstring, contract_block, is_spec_block, loop_block
 from adder.tool.types import table
 from adder.tool.types.check import TypedModule, bound_names
 from adder.tool.types.exprs import int_literal, is_none
-from adder.tool.types.symbols import Function, ParamInfo, body_after_docstring, contract_block, is_spec_block, loop_counter
+from adder.tool.types.symbols import Function, ParamInfo, loop_counter
 from adder.tool.types.ty import (
     UNKNOWN, DictOf, Exc, Fn, MapView, Record, SeqView, TupleFix, Ty, element, is_value, runtime_class,
 )
@@ -536,11 +537,11 @@ class Lowerer:
     def ghost(self, stmts: Sequence[ast.stmt], node: ast.AST) -> ir.Ghost:
         return ir.Ghost(tuple(stmts), tuple(sorted(self.names.items())), self.span(node))
 
-    def loop_body(self, stmts: list[ast.stmt]) -> tuple[ir.Ghost | None, ir.Block]:
-        first = stmts[0]
-        if isinstance(first, ast.If) and is_spec_block(first):
-            return self.ghost(first.body, first), self.block(stmts[1:])
-        return None, self.block(stmts)
+    def loop_body(self, loop: LoopNode) -> tuple[ir.Ghost | None, ir.Block]:
+        block = loop_block(loop)
+        if block is None:
+            return None, self.block(loop.body)
+        return self.ghost(block.body, block), self.block(loop.body[1:])
 
     def statement(self, stmt: ast.stmt) -> None:
         span = self.span(stmt)
@@ -567,12 +568,12 @@ class Lowerer:
             case ast.While():
                 with self.collecting() as test:
                     condition = self.value(stmt.test)
-                ghost, body = self.loop_body(stmt.body)
+                ghost, body = self.loop_body(stmt)
                 self.out.append(ir.While(tuple(test), condition, ghost, body, span))
             case ast.For():
                 source = self.iterator(stmt.iter)
                 target = self.target(stmt.target)
-                ghost, body = self.loop_body(stmt.body)
+                ghost, body = self.loop_body(stmt)
                 self.out.append(ir.For(target, source, ghost, body, span, _done(stmt.iter), loop_counter(stmt)))
             case ast.Match():
                 self.match_statement(stmt, span)

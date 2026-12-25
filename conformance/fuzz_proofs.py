@@ -285,8 +285,8 @@ def generated(kind: str, rng: random.Random) -> tuple[str, str]:
 
 def trusting(name: str, text: str, rng: random.Random) -> str:
     """The program with some of the functions that `name` calls marked as trusted. Empty: it calls none that can be."""
-    tree = ast.parse(text)
-    typed = check_types(SourceFile("program.py", text), tree)
+    typed = check_types(SourceFile("program.py", text))
+    tree = typed.tree
     found = [fn for n in sorted(typed.calls.get(name, set()) - {name}) if (fn := typed.module.functions.get(n)) is not None
              and not fn.lemma and all(is_value(t) for t in (*(p.ty for p in fn.params), fn.result))]
     if not found:
@@ -304,7 +304,7 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     if check(src):
         return "rejected", [], set()
     with deep_recursion():
-        typed = check_types(src, ast.parse(text))
+        typed = check_types(src)
         context = module.Context(src, typed)
         goals = verify.obligations(context, {name})[0].goals
         reports = verify.verify(src, typed, {name} | context.reached(name))
@@ -330,9 +330,9 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
     function that can happen in an inner call, which only a run of its own shows.
     """
     src = SourceFile("program.py", text)
-    tree = ast.parse(text)
-    program = Program(src, name, recursive_callees(check_types(src, tree), name))
-    constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
+    typed = check_types(src)
+    program = Program(src, name, recursive_callees(typed, name))
+    constants = [n.value for n in ast.walk(typed.tree) if isinstance(n, ast.Constant)]
     values = Values([c for c in constants if type(c) is int], [c for c in constants if isinstance(c, str)])
     inner: list[list[Any]] = []
     program.monitor.inner = inner

@@ -8,6 +8,7 @@ from typing import Literal
 
 from adder.tool.diag import Fix
 from adder.tool.source import SourceFile
+from adder.tool.surface.blocks import FunctionNode, contract_block
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
@@ -16,7 +17,6 @@ from adder.tool.types.ty import (
 )
 
 type Mode = Literal["ro", "mut", "own"]
-type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 UNSUPPORTED_TYPES = frozenset({"set", "frozenset", "frozendict", "bytes", "Literal", "NewType", "Set", "Final",
                                "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
@@ -113,22 +113,6 @@ def loop_counter(stmt: ast.For) -> str | None:
         if isinstance(target, ast.Name) and target.id != "_":
             return target.id
     return None
-
-
-def is_spec_block(stmt: ast.stmt) -> bool:
-    return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "SPEC"
-
-
-def body_after_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-    first = body[0]
-    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-        return body[1:]
-    return body
-
-
-def contract_block(node: FunctionNode) -> ast.If | None:
-    body = body_after_docstring(node.body)
-    return body[0] if body and isinstance(body[0], ast.If) and is_spec_block(body[0]) else None
 
 
 def decorator_names(node: FunctionNode | ast.ClassDef) -> list[str]:

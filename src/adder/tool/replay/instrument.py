@@ -8,7 +8,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from adder.tool.source import SourceFile, Span
-from adder.tool.types.symbols import contract_block, is_spec_block, loop_counter
+from adder.tool.surface.blocks import contract_block, is_spec_block, loop_block
+from adder.tool.types.symbols import loop_counter
 
 BEFORE, MEASURE, MONITOR = "_adder_before", "_adder_measure", "_adder"
 
@@ -192,8 +193,8 @@ class Instrument(ast.NodeTransformer):
         counter = loop_counter(node) if isinstance(node, ast.For) else None
         if isinstance(node, ast.For):
             self.loops[ast.unparse(node.iter)] = record
-        first = node.body[0]
-        spec = first.body if isinstance(first, ast.If) and is_spec_block(first) else []
+        block = loop_block(node)
+        spec = block.body if block is not None else []
         invariants = [_tuple([self._clause(c.args[0]), function((), self.formula.of(c.args[0]))]) for c in clauses(spec, "invariant")]
         made = ast.Assign([ast.Name(record, ast.Store())], _method(MONITOR, "loop", self._clause(node)))
         head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]

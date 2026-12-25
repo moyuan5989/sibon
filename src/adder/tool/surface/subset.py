@@ -15,14 +15,14 @@ from importlib import import_module
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from adder.tool.surface import fixes
+from adder.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse
 from adder.tool.surface.names import (
     ADDER_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
-    IMPORT_WHITELIST, LAZY_ITERATION, LOOP_CLAUSES, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
+    IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
 )
 
-type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 type BlockKind = str            # "contract" | "loop" | "proof"
 
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -34,7 +34,7 @@ def check_source(src: SourceFile) -> list[Diagnostic]:
     """All syntax-level diagnostics for one file. The caller has established it is an Adder file."""
     edition = src.edition
     try:
-        tree = ast.parse(src.text, filename=src.path, feature_version=(3, 15))
+        tree = parse(src)
     except SyntaxError as err:
         return [_syntax_error(src, err)]
     if edition not in KNOWN_EDITIONS:
@@ -72,15 +72,6 @@ def _pattern_names(pattern: ast.pattern) -> Iterator[str]:
             yield node.name
         elif isinstance(node, ast.MatchMapping) and node.rest is not None:
             yield node.rest
-
-
-def _is_spec_test(test: ast.expr) -> bool:
-    return isinstance(test, ast.Name) and test.id == "SPEC"
-
-
-def _has_docstring(body: list[ast.stmt]) -> bool:
-    return bool(body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
-        and isinstance(body[0].value.value, str)
 
 
 def _decorator_name(dec: ast.expr) -> str | None:
@@ -161,7 +152,7 @@ class SubsetChecker:
         """The innermost `if SPEC:` block whose body contains `node`, and its kind."""
         child: ast.AST = node
         for anc in self.ancestors(node):
-            if isinstance(anc, ast.If) and _is_spec_test(anc.test) and any(child is s for s in anc.body):
+            if isinstance(anc, ast.stmt) and is_spec_block(anc) and any(child is s for s in anc.body):
                 return anc, self.block_kind(anc)
             if isinstance(anc, _SCOPES) and not isinstance(anc, ast.Lambda):
                 return None
@@ -170,11 +161,9 @@ class SubsetChecker:
 
     def block_kind(self, block: ast.If) -> BlockKind:
         parent = self.parent.get(block)
-        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            first = 1 if _has_docstring(parent.body) else 0
-            if len(parent.body) > first and parent.body[first] is block:
-                return "contract"
-        if isinstance(parent, (ast.For, ast.While)) and parent.body and parent.body[0] is block:
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and contract_block(parent) is block:
+            return "contract"
+        if isinstance(parent, (ast.For, ast.While)) and loop_block(parent) is block:
             return "loop"
         return "proof"
 
@@ -264,12 +253,12 @@ class SubsetChecker:
         self.check_shadowing()
 
     def _is_contract(self, stmt: ast.stmt) -> bool:
-        return isinstance(stmt, ast.If) and _is_spec_test(stmt.test) and self.block_kind(stmt) == "contract"
+        return is_spec_block(stmt) and self.block_kind(stmt) == "contract"
 
     def _check_trusted_body(self, fn: FunctionNode) -> None:
         """The body is not checked, except that a contract in the wrong place would be ignored."""
         for node in ast.walk(fn):
-            if isinstance(node, ast.If) and _is_spec_test(node.test) and not self._is_contract(node):
+            if isinstance(node, ast.stmt) and is_spec_block(node) and not self._is_contract(node):
                 self.report("S123", node, "the contract of a `@trusted` function is its first statement")
 
     # --- 4.1 module structure ---------------------------------------------------------------------
@@ -532,19 +521,7 @@ class SubsetChecker:
         self.report("S118", node, f"`{name}` may not be raised by Adder code{extra}")
 
     def visit_If(self, node: ast.If) -> None:
-        if not _is_spec_test(node.test):
-            return
-        kind = self.block_kind(node)
-        allowed = {"contract": CONTRACT_CLAUSES, "loop": LOOP_CLAUSES}.get(kind)
-        if allowed is not None:
-            for stmt in node.body:
-                name = _call_name(stmt.value) if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) else None
-                if name not in allowed:
-                    what = "the contract block at the start of a function" if kind == "contract" \
-                        else "the specification block at the start of a loop"
-                    hint = "" if name in CONTRACT_CLAUSES | LOOP_CLAUSES else "; write a separate `if SPEC:` block below it for proof steps"
-                    self.report("S123", stmt, f"{what} may only contain {', '.join(sorted(allowed))}{hint}")
-        else:
+        if is_spec_block(node) and self.block_kind(node) == "proof":
             for stmt in node.body:
                 self._check_proof_statement(stmt)
 
@@ -930,7 +907,7 @@ class SubsetChecker:
             return
         if kind == "proof" and name not in PROOF_STATEMENTS:
             self.report("S123", node, f"`{name}` belongs in the block at the start of a "
-                                      f"{'function' if name in CONTRACT_CLAUSES else 'loop'}")
+                                      f"{'function' if name in CONTRACT_CLAUSES else 'loop'}, before any proof steps")
 
     def _check_coroutine_call(self, node: ast.Call, name: str | None) -> None:
         parent = self.parent.get(node)

@@ -1,5 +1,4 @@
 """Every axiom holds for Python values, whatever the operations return outside their domain."""
-import ast
 import random
 
 import pytest
@@ -62,7 +61,7 @@ def tables(d: Mapping[str, int], e: dict[int, bool], xs: tuple[int, ...], k: int
 
 def axioms() -> tuple[Context, list[Axiom]]:
     src = SourceFile("program.py", PROGRAM)
-    typed = check_types(src, ast.parse(PROGRAM))
+    typed = check_types(src)
     assert not typed.diagnostics
     context = Context(src, typed)
     reports = obligations(context)
