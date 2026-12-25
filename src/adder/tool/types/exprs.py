@@ -35,6 +35,16 @@ def int_literal(expr: ast.expr) -> int | None:
     return expr.value if isinstance(expr, ast.Constant) and type(expr.value) is int else None
 
 
+def _is_display(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.IfExp):
+        return _is_display(expr.body) and _is_display(expr.orelse)
+    return isinstance(expr, _DISPLAYS)
+
+
+def _is_empty(expr: ast.expr) -> bool:
+    return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values
+
+
 class Expressions:
     """Types of expressions in the current function and flow state."""
 
@@ -198,12 +208,7 @@ class Expressions:
             case ast.UnaryOp():
                 return self._sign(expr)
             case ast.IfExp():
-                holds, fails = self.condition(expr.test)
-                with self.under(holds):
-                    left = self.infer(expr.body)
-                with self.under(fails):
-                    right = self.infer(expr.orelse)
-                return self.common(expr, (left, right))
+                return self._conditional(expr)
             case ast.JoinedStr():
                 return self._fstring(expr)
             case ast.Tuple(elts=elts):
@@ -253,6 +258,20 @@ class Expressions:
         self.report("C408", expr, f"the element type of `{text}` is not known here; annotate the variable, such as "
                                   f"`xs: {example} = {text}`", fix)
         return UNKNOWN
+
+    def _conditional(self, expr: ast.IfExp) -> Ty:
+        holds, fails = self.condition(expr.test)
+        branches = [(expr.body, holds), (expr.orelse, fails)]
+        if _is_empty(expr.body):
+            branches.reverse()
+        (first, when), (second, otherwise) = branches
+        with self.under(when):
+            ty = self.infer(first)
+        with self.under(otherwise):
+            if _is_empty(second) and isinstance(ty, (ListOf, TupleOf, DictOf)):     # `[]` takes its type from the other branch
+                self.check(second, ty)
+                return ty
+            return self.common(expr, (ty, self.infer(second)))
 
     def common(self, node: ast.AST, types: Sequence[Ty]) -> Ty:
         """One type for values that may take several forms: equal types, or an optional."""
@@ -378,7 +397,8 @@ class Expressions:
                     self.check(bound, INT)
             if isinstance(base, (DictOf, MapView, TupleFix)) or not (isinstance(base, SeqView) or base == STR
                                                                      or isinstance(base, (ListOf, TupleOf, Unknown))):
-                self.report("S419", expr, f"`{show(base)}` cannot be sliced")
+                advice = "; annotate the variable as `tuple[T, ...]` to have a sequence" if isinstance(base, TupleFix) else ""
+                self.report("S419", expr, f"`{show(base)}` cannot be sliced{advice}")
                 return UNKNOWN
             self.require_copyable(expr, base)
             return base
@@ -450,14 +470,14 @@ class Expressions:
         left, right = expr.left, expr.right
         if isinstance(expr.op, ast.Add):
             # `xs + [x]`: the display takes its type from the other operand.
-            if isinstance(right, _DISPLAYS) and not isinstance(left, _DISPLAYS):
+            if _is_display(right) and not _is_display(left):
                 ty = self.infer(left)
                 if isinstance(ty, (ListOf, TupleOf)):
                     self.check(right, ty)
                     self.require_copyable(expr, ty)
                     return ty
                 return self.operator(expr, expr.op, ty, self.infer(right), left, right)
-            if isinstance(left, _DISPLAYS) and not isinstance(right, _DISPLAYS):
+            if _is_display(left) and not _is_display(right):
                 ty = self.infer(right)
                 if isinstance(ty, (ListOf, TupleOf)):
                     self.check(left, ty)
@@ -590,7 +610,7 @@ class Expressions:
     def _equality(self, node: ast.expr, left: ast.expr, right: ast.expr) -> None:
         # A display takes its type from the other side: `xs == []`.
         for one, other in ((left, right), (right, left)):
-            if isinstance(other, _DISPLAYS) and not isinstance(one, _DISPLAYS):
+            if _is_display(other) and not _is_display(one):
                 ty = self.infer(one)
                 if any(isinstance(m, (ListOf, DictOf, TupleOf, TupleFix)) for m in members(ty)):
                     self.check(other, ty)
@@ -745,7 +765,7 @@ class Expressions:
     def _check_concatenation(self, expr: ast.BinOp, want: Ty) -> bool:
         """`[None] * n` and `[] + xs`, where a display cannot be inferred alone."""
         target = next((m for m in members(want) if isinstance(m, (ListOf, TupleOf))), None)
-        displays = [e for e in (expr.left, expr.right) if isinstance(e, _DISPLAYS)]
+        displays = [e for e in (expr.left, expr.right) if _is_display(e)]
         if target is None or not displays:
             return False
         for operand in (expr.left, expr.right):
@@ -1404,7 +1424,8 @@ class Expressions:
             return ty
         if not any(ast.dump(arg) == ast.dump(loop) for loop in self.iterated):
             self.report("S424", expr, "`done(...)` takes exactly the expression that an enclosing `for` iterates over")
-        return TupleOf(self.iterable(arg))
+        elem = self.iterable(arg)
+        return STR if self.expr_types.get(arg) == STR else TupleOf(elem)
 
 
 _SYMBOLS: dict[type[ast.operator], str] = {

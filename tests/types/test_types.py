@@ -148,6 +148,8 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S407", "NOTHING: list[int] | None = None", "NOTHING: tuple[int, ...] | None = None"),
     ("C408", "def f() -> int:\n    best = None\n    return 0", "def f() -> int:\n    best: int | None = None\n    return 0"),
     ("C408", "def f() -> int:\n    xs = []\n    return len(xs)", "def f() -> int:\n    xs: list[int] = []\n    return len(xs)"),
+    ("C408", "def f(b: bool) -> int:\n    xs = [] if b else []\n    return len(xs)",
+     "def f(b: bool) -> int:\n    xs = [1] if b else []\n    return len(xs)"),
     ("C409", "def f(xs: list[int]) -> int:\n    sorted(xs)\n    return 0", "def f(xs: Mut[list[int]]) -> int:\n    xs.sort()\n    return 0"),
     ("C409", "def f(x: int) -> int:\n    x == 1\n    return 0", "def f(x: int) -> int:\n    _ = x == 1\n    return 0"),
     ("S410", "def f(x: int) -> str:\n    return x", "def f(x: int) -> str:\n    return str(x)"),
@@ -293,6 +295,12 @@ def test_every_rule_is_tested() -> None:
 
 
 ACCEPT: list[tuple[str, str]] = [
+    ("an empty literal takes its type from its context",
+     "def f(xs: tuple[int, ...], b: bool) -> bool:\n    ys = [] if b else list(xs)\n    ys += [1] if b else []\n"
+     "    return tuple(ys) == xs + ((1,) if b else ()) or xs == (() if b else (1,))"),
+    ("`done` of a text is a text",
+     "def f(s: str) -> str:\n    out = \"\"\n    for c in s:\n        if SPEC:\n            invariant(out == done(s))\n"
+     "        out += c\n    return out"),
     ("narrowing by early return",
      "def f(s: Square) -> int:\n    if s.label is None:\n        return 0\n    return len(s.label)"),
     ("narrowing through and, or and not",
