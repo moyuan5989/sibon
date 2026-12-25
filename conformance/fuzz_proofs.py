@@ -3,9 +3,10 @@
     fuzz_proofs.py [--seconds N] [--programs N] [--seed N] [--generate KIND] [--defect NAME]
 
 A failure is a function that the verifier accepts and that breaks its contract, raises an undeclared exception,
-fails an `assert` or does not end in CPython. `--generate` takes programs without contracts from another generator:
-a proof then says that a function ends without an exception. `--defect` breaks the verifier on purpose, to show that the fuzzer
-notices.
+fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
+proved, its runs may fail, but not at a goal that is proved. `--generate` takes programs without contracts from another
+generator: a proof then says that a function ends without an exception. `--defect` breaks the verifier on purpose, to
+show that the fuzzer notices.
 """
 from __future__ import annotations
 
@@ -27,6 +28,10 @@ from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from adder.tool.replay.failure import Claim  # noqa: E402
+from adder.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
+from adder.tool.replay.triage import recursive_callees  # noqa: E402
+from adder.tool.replay.values import Values  # noqa: E402
 from adder.tool.source import SourceFile  # noqa: E402
 from adder.tool.stages import check, deep_recursion  # noqa: E402
 from adder.tool.types.check import check_types  # noqa: E402
@@ -35,11 +40,11 @@ from adder.tool.vc.terms import TRUE, Term  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
 import programs  # noqa: E402
-from contracts import Contract, Skipped, proof_blocks_removed, random_value  # noqa: E402
 
 GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
 PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
 RUNS = 150
+STEPS, FEW_STEPS = 1_000_000, 10_000            # of a run that should end, and of one that may not
 type Function = ast.FunctionDef
 
 _COMPARISONS: tuple[type[ast.cmpop], ...] = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
@@ -274,51 +279,58 @@ def generated(kind: str, rng: random.Random) -> tuple[str, str]:
     return "", ""
 
 
-def proved(name: str, text: str) -> str | None:
-    """Whether the function and everything that its proof relies on are proved, or why not. None: they are."""
+def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
+    """What the verifier says about the function and everything that its proof relies on, and the goals of the function
+    with the positions of the open ones."""
     src = SourceFile("program.py", text)
     if check(src):
-        return "rejected"
+        return "rejected", [], set()
     with deep_recursion():
         typed = check_types(src, ast.parse(text))
         context = module.Context(src, typed)
-        group = {name} | context.reached(name)
-        reports = verify.verify(src, typed, group)
+        goals = verify.obligations(context, {name})[0].goals
+        reports = verify.verify(src, typed, {name} | context.reached(name))
     if any(r.verdict == "unsupported" for r in reports):
-        return "unsupported"
-    return None if all(r.verdict == "proved" and not r.assumed for r in reports) else "unproved"
+        return "unsupported", [], set()
+    claims = [Claim(g.kind, g.span, g.text) for g in goals]
+    if all(r.verdict == "proved" and not r.assumed for r in reports):
+        return "proved", claims, set()
+    own = next(r for r in reports if r.function == name)
+    names = verify.goal_names(goals)
+    usable = own.verdict in ("unproved", "unknown") and not own.assumed and all(r.verdict == "proved" for r in reports if r is not own)
+    return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
 
 
-def false_claim(name: str, text: str, rng: random.Random) -> tuple[str | None, int]:
-    """Run the function on random arguments. The first thing that is wrong, and the number of runs."""
+def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim] = (),
+                open_: frozenset[int] | set[int] = frozenset()) -> tuple[str | None, int]:
+    """Run the function on random arguments. The first thing that is wrong, and the number of runs.
+
+    If some goals are open, a run may fail, but the first thing that goes wrong must break one of those.
+    """
+    src = SourceFile("program.py", text)
     tree = ast.parse(text)
-    namespace: dict[str, Any] = {"__name__": "program"}
-    program = types_module(namespace)
-    exec(compile(proof_blocks_removed(tree), "program.py", "exec"), program)
-    function = dict(functions_of(tree))[name]
-    owner = program[name.partition(".")[0]] if "." in name else None
-    contract = Contract(function, program, owner)
-    numbers = tuple({n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value) is int})
-    runs = 0
+    program = Program(src, name, recursive_callees(check_types(src, tree), name))
+    constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
+    values = Values([c for c in constants if type(c) is int], [c for c in constants if isinstance(c, str)])
+    runs = endless = 0
     for _ in range(RUNS * 3):
-        args = [random_value(contract.hints[p], rng, numbers) for p in contract.params]
-        shown = repr(args)
+        args = [values.random(h, rng) for h in program.watching.hints]
         try:
             with limit(1):
-                wrong = contract.violation(args)
+                failures = [f"{f.what} ({f.claims[0].kind}, line {f.claims[0].span.line})" for f in program.run(args, FEW_STEPS if open_ else STEPS)[:1]
+                            if not open_ or not open_ & set(f.broken(claims))]
         except Skipped:
             continue
-        except (OverflowError, MemoryError, RecursionError):
-            continue
-        except Timeout:
-            if _largest(args) > 6:              # it can end and still take exponential time
+        except (OutOfSteps, Timeout) as error:
+            endless += 1
+            if open_ and endless > 5:
+                break
+            if open_ or error.__cause__ is not None or _largest(args) > 6:       # too large for this machine, or perhaps only slow
                 continue
-            wrong = "does not end"
-        except Exception as error:
-            wrong = f"the contract itself raises {error!r}"
+            failures = ["does not end"]
         runs += 1
-        if wrong is not None:
-            return f"{name}{shown}: {wrong}", runs
+        if failures:
+            return f"{program.watching.shown(args)}: {failures[0]}", runs
         if runs == RUNS:
             break
     return None, runs
@@ -330,30 +342,21 @@ def _largest(value: Any) -> int:
     return abs(value) if isinstance(value, int) else 0
 
 
-def types_module(namespace: dict[str, Any]) -> dict[str, Any]:
-    """Type hints are looked up in the module that a class names, so the program needs one."""
-    import types
-    created = types.ModuleType("program")
-    created.__dict__.update(namespace)
-    sys.modules["program"] = created
-    return created.__dict__
-
-
 def attempt(kind: str | None, seed: int) -> tuple[str, int, str]:
     rng = random.Random(seed)
     name, text = mutant(rng) if kind is None else generated(kind, rng)
     if not name:
         return "rejected", 0, ""
     try:
-        reason = proved(name, text)
+        outcome, claims, open_ = verdict(name, text)
     except Exception as error:
         return "crashed", 0, f"seed {seed}: the verifier fails: {error!r}\n{_text_of(name, text)}\n"
-    if reason is not None:
-        return reason, 0, ""
-    wrong, runs = false_claim(name, text, rng)
-    if wrong is None:
-        return "accepted" if runs >= 10 else "hardly_run", runs, ""
-    return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
+    if outcome not in ("proved", "unproved") or outcome == "unproved" and not open_:
+        return outcome, 0, ""
+    wrong, runs = false_claim(name, text, rng, claims, open_)
+    if wrong is not None:
+        return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
+    return outcome if outcome == "unproved" else "accepted" if runs >= 10 else "hardly_run", runs, ""
 
 
 def _text_of(name: str, text: str) -> str:

@@ -21,7 +21,7 @@ pythonVersion = "3.15"
 venvPath = "."
 venv = ".venv"
 extraPaths = ["src", "conformance", "experiments", "experiments/e2"]
-include = ["src", "examples", "tests", "experiments", "conformance/fuzz_types.py", "conformance/fuzz_values.py", "conformance/programs.py", "conformance/names.py", "conformance/flow.py", "conformance/logic.py", "conformance/contracts.py", "conformance/fuzz_proofs.py"]
+include = ["src", "examples", "tests", "experiments", "conformance/fuzz_types.py", "conformance/fuzz_values.py", "conformance/programs.py", "conformance/names.py", "conformance/flow.py", "conformance/logic.py", "conformance/fuzz_proofs.py"]
 exclude = ["experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
 defineConstant = { SPEC = true }
 
