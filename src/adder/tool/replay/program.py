@@ -144,6 +144,7 @@ class Monitor:
 
     def __init__(self, program: Program) -> None:
         self.program = program
+        self.inner: list[Arguments] | None = None               # a list collects the calls of the watched function to itself
         self.begin(RUN_STEPS)
 
     def begin(self, steps: int) -> None:
@@ -236,6 +237,8 @@ class Monitor:
                 if frame is not None and frame.f_locals.get(BEFORE) == args:
                     wrong("termination", why=" again before it returns")
                 frame = program.watched_frame(frame.f_back) if frame is not None else None
+        if self.inner is not None and contract is program.watching:
+            self.inner.append(copy.deepcopy(list(args)))
 
     def answer(self, name: str, args: tuple[Any, ...]) -> Any:
         """What a trusted function that does not run could return or raise."""

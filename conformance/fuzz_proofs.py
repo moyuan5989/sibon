@@ -31,7 +31,7 @@ from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from adder.tool.replay.failure import Claim  # noqa: E402
+from adder.tool.replay.failure import Claim, Failure  # noqa: E402
 from adder.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
 from adder.tool.replay.triage import recursive_callees  # noqa: E402
 from adder.tool.replay.values import Values  # noqa: E402
@@ -326,20 +326,34 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
                 open_: frozenset[int] | set[int] = frozenset()) -> tuple[str | None, int]:
     """Run the function on random arguments. The first thing that is wrong, and the number of runs.
 
-    If some goals are open, a run may fail, but the first thing that goes wrong must break one of those.
+    If some goals are open, a run may fail, but the first thing that goes wrong must break one of those. In a recursive
+    function that can happen in an inner call, which only a run of its own shows.
     """
     src = SourceFile("program.py", text)
     tree = ast.parse(text)
     program = Program(src, name, recursive_callees(check_types(src, tree), name))
     constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
     values = Values([c for c in constants if type(c) is int], [c for c in constants if isinstance(c, str)])
+    inner: list[list[Any]] = []
+    program.monitor.inner = inner
     runs = endless = 0
+
+    def first(args: Sequence[Any]) -> Failure | None:
+        return next(iter(program.run(args, FEW_STEPS if open_ else STEPS)), None)
+
+    def expected(failure: Failure | None) -> bool:
+        return failure is None or bool(open_ & set(failure.broken(claims)))
+
     for _ in range(RUNS * 3):
         args = [values.random(h, rng) for h in program.watching.hints]
+        inner.clear()
+        failures: list[str] = []
         try:
             with limit(1):
-                failures = [f"{f.what} ({f.claims[0].kind}, line {f.claims[0].span.line})" for f in program.run(args, FEW_STEPS if open_ else STEPS)[:1]
-                            if not open_ or not open_ & set(f.broken(claims))]
+                failure = first(args)
+                if failure is not None and not expected(failure) \
+                        and not (open_ and any(f is not None and expected(f) for f in map(first, inner[::-1]))):
+                    failures = [f"{failure.what} ({failure.claims[0].kind}, line {failure.claims[0].span.line})"]
         except Skipped:
             continue
         except (OutOfSteps, Timeout) as error:

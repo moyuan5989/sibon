@@ -1,6 +1,7 @@
 """Short, repeatable runs of the fuzzers in conformance/, which can run for longer."""
 from __future__ import annotations
 
+import random
 import re
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from fuzz_proofs import DEFECTS
+from fuzz_proofs import DEFECTS, false_claim, verdict
 
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 
@@ -43,3 +44,22 @@ def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
     trust = ["--trust"] if defect == "trusted_bodies_are_known" else []
     code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000", *trust)
     assert code == 1 and "failures: 1" in output, output
+
+
+def test_a_broken_promise_of_an_inner_call_excuses_the_outer_one() -> None:
+    text = """\
+# adder: 2027
+from adder import SPEC, decreases, ensures
+
+
+def halves(n: int) -> int:
+    if SPEC:
+        ensures(lambda r: r >= 1)
+        decreases(n)
+    return 0 if n <= 0 else 1 // halves(n // 2)
+"""
+    outcome, claims, open_ = verdict("halves", text)
+    assert outcome == "unproved" and [claims[i].kind for i in open_] == ["postcondition"]
+    assert false_claim("halves", text, random.Random(1), claims, open_)[0] is None
+    division = {i for i, c in enumerate(claims) if "ZeroDivisionError" in c.kind}
+    assert "returns 0" in (false_claim("halves", text, random.Random(1), claims, division)[0] or "")
