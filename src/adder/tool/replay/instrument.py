@@ -1,0 +1,217 @@
+"""Rewrite a module so that it reports to a monitor what happens while it runs."""
+from __future__ import annotations
+
+import ast
+import copy
+import typing
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from adder.tool.source import SourceFile, Span
+from adder.tool.types.symbols import contract_block, is_spec_block
+
+BEFORE, MEASURE, MONITOR = "_adder_before", "_adder_measure", "_adder"
+
+
+def functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
+    """The functions and methods of a module by their qualified names."""
+    found = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    return found | {f"{c.name}.{n.name}": n for c in tree.body if isinstance(c, ast.ClassDef)
+                    for n in c.body if isinstance(n, ast.FunctionDef)}
+
+
+def parameters(node: ast.FunctionDef) -> list[str]:
+    return [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
+
+
+def clauses(block: Sequence[ast.stmt], *names: str) -> list[ast.Call]:
+    return [s.value for s in block if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+            and isinstance(s.value.func, ast.Name) and s.value.func.id in names]
+
+
+def function(params: Sequence[str], body: ast.expr) -> ast.Lambda:
+    return ast.Lambda(ast.arguments([], [ast.arg(p) for p in params], None, [], [], None, []), body)
+
+
+def _method(receiver: str, name: str, *args: ast.expr) -> ast.Call:
+    return ast.Call(ast.Attribute(ast.Name(receiver, ast.Load()), name, ast.Load()), list(args), [])
+
+
+def _report(name: str, *args: ast.expr) -> ast.stmt:
+    return ast.Expr(_method(MONITOR, name, *args))
+
+
+def _tuple(items: Sequence[ast.expr]) -> ast.Tuple:
+    return ast.Tuple(list(items), ast.Load())
+
+
+class Formula(ast.NodeTransformer):
+    """`implies`, `old` and `done` as expressions of Python. `loops` maps what a loop iterates over to its record."""
+
+    def __init__(self, params: Sequence[str], loops: Mapping[str, str]) -> None:
+        self.params = params
+        self.loops = loops
+
+    def of(self, expr: ast.expr) -> ast.expr:
+        return typing.cast(ast.expr, self.visit(copy.deepcopy(expr)))
+
+    def visit_Call(self, node: ast.Call) -> ast.expr:
+        name = node.func.id if isinstance(node.func, ast.Name) else ""
+        if name == "done":
+            consumed = ast.Attribute(ast.Name(self.loops[ast.unparse(node.args[0])], ast.Load()), "consumed", ast.Load())
+            return ast.copy_location(ast.Call(ast.Name("tuple", ast.Load()), [consumed], []), node)
+        self.generic_visit(node)
+        if name == "implies":
+            return ast.copy_location(ast.BoolOp(ast.Or(), [ast.UnaryOp(ast.Not(), node.args[0]), node.args[1]]), node)
+        if name == "old":
+            before = ast.Starred(ast.Name(BEFORE, ast.Load()), ast.Load())
+            return ast.copy_location(ast.Call(function(self.params, node.args[0]), [before], []), node)
+        return node
+
+
+class Instrument(ast.NodeTransformer):
+    """Counts steps everywhere. In the watched function, specifications become checks; elsewhere they disappear.
+
+    `clauses` has the place and the text of every clause that the monitor is told about by number.
+    """
+
+    def __init__(self, src: SourceFile, watched: ast.FunctionDef) -> None:
+        self.src = src
+        self.watched = watched
+        self.inside = False
+        self.params = parameters(watched)
+        self.clauses: list[tuple[Span, str]] = []
+        self.loops: dict[str, str] = {}
+        self.count = 0
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
+        node.body = [self._function(n, f"{node.name}.{n.name}") if isinstance(n, ast.FunctionDef) else n for n in node.body]
+        if not node.bases:                                      # not an exception
+            hook = ast.arguments([], [ast.arg("self")], None, [], [], None, [])
+            node.body.append(ast.FunctionDef("__post_init__", hook, [_report("built", ast.Name("self", ast.Load()))], []))
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.stmt:
+        return self._function(node, node.name)
+
+    def _function(self, node: ast.FunctionDef, name: str) -> ast.stmt:
+        contract = contract_block(node)
+        self.inside = node is self.watched
+        body = [s for s in node.body if s is not contract]
+        start = [_report("enter", ast.Constant(name), _tuple([ast.Name(p, ast.Load()) for p in parameters(node)]))]
+        if self.inside:
+            args = _tuple([ast.Name(p, ast.Load()) for p in self.params])
+            measure = clauses(contract.body if contract is not None else [], "decreases")
+            start.append(ast.Assign([ast.Name(BEFORE, ast.Store())], _method(MONITOR, "copy", args)))
+            start.append(ast.Assign([ast.Name(MEASURE, ast.Store())], _method(MONITOR, "measured", self._measure(measure))))
+        elif any(isinstance(d, ast.Name) and d.id == "lemma" for d in node.decorator_list):
+            body = []                                           # a proof of its own
+        node.body = start + self.block(body)
+        return node
+
+    def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
+        found: list[ast.stmt] = []
+        for stmt in body:
+            result: Any = self.visit(stmt)
+            found += typing.cast(list[ast.stmt], result) if isinstance(result, list) else [result]
+        return found
+
+    # --- specifications ----------------------------------------------------------------------------------------
+
+    @property
+    def formula(self) -> Formula:
+        return Formula(self.params, self.loops)
+
+    def _measure(self, found: Sequence[ast.Call]) -> ast.expr:
+        parts = [self.formula.of(a) for c in found for a in c.args]
+        return function((), _tuple(parts)) if parts else ast.Constant(None)
+
+    def _clause(self, node: ast.expr | ast.stmt) -> ast.expr:
+        self.clauses.append((self.src.span(node), self.src.segment(node)))
+        return ast.Constant(len(self.clauses) - 1)
+
+    def check(self, node: ast.Assert) -> ast.stmt:
+        test = function((), self.formula.of(node.test))
+        return ast.copy_location(_report("check", ast.Constant("assertion"), self._clause(node), test), node)
+
+    def visit_If(self, node: ast.If) -> ast.stmt | list[ast.stmt]:
+        if not is_spec_block(node):
+            return self._parts(node)
+        return self._proof(node.body, node) if self.inside else ast.copy_location(ast.Pass(), node)
+
+    def _proof(self, body: Sequence[ast.stmt], at: ast.stmt) -> list[ast.stmt]:
+        """A proof block. What goes wrong in it does not change what the program does."""
+        kept = _Proof(self).block([s for s in body if not clauses([s], "invariant", "decreases", "assume")])
+        if not kept:
+            return []
+        error = "_adder_error"
+        handler = ast.ExceptHandler(ast.Name("Exception", ast.Load()), error, [_report("undefined", ast.Name(error, ast.Load()))])
+        return [ast.copy_location(ast.Try(kept, [handler], [], []), at)]
+
+    # --- statements with parts ---------------------------------------------------------------------------------
+
+    def visit_While(self, node: ast.While) -> ast.stmt | list[ast.stmt]:
+        return self._loop(node)
+
+    def visit_For(self, node: ast.For) -> ast.stmt | list[ast.stmt]:
+        return self._loop(node)
+
+    def _loop(self, node: ast.While | ast.For) -> ast.stmt | list[ast.stmt]:
+        if not self.inside:
+            node.body = [_report("step"), *self.block(node.body)]
+            return node
+        self.count += 1
+        record = f"_adder_loop{self.count}"
+        outer = dict(self.loops)
+        if isinstance(node, ast.For):
+            self.loops[ast.unparse(node.iter)] = record
+        first = node.body[0]
+        spec = first.body if isinstance(first, ast.If) and is_spec_block(first) else []
+        invariants = [_tuple([self._clause(c.args[0]), function((), self.formula.of(c.args[0]))]) for c in clauses(spec, "invariant")]
+        made = ast.Assign([ast.Name(record, ast.Store())], _method(MONITOR, "loop", self._clause(node)))
+        head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]
+        if isinstance(node, ast.While):
+            head.append(ast.Expr(_method(record, "turn", self._measure(clauses(spec, "decreases")))))
+        else:
+            node.iter = ast.copy_location(_method(record, "over", node.iter), node.iter)
+        node.body = [_report("step"), *head, *self.block(node.body)]
+        node.orelse = copy.deepcopy(head)                       # no loop of the language has an `else`, and `break` skips it
+        self.loops = outer
+        return [ast.copy_location(made, node), node]
+
+    def visit_Try(self, node: ast.Try) -> ast.stmt:
+        return self._parts(node)
+
+    def visit_Match(self, node: ast.Match) -> ast.stmt:
+        return self._parts(node)
+
+    def _parts(self, node: ast.stmt) -> ast.stmt:
+        for part in (node, *getattr(node, "handlers", ()), *getattr(node, "cases", ())):
+            for name in ("body", "orelse", "finalbody"):
+                block: list[ast.stmt] = getattr(part, name, [])
+                if block:
+                    setattr(part, name, self.block(block) or [ast.Pass()])
+        return node
+
+
+class _Proof(Formula):
+    """The statements of a proof block, in which `assert` is a claim and does not stop anything."""
+
+    def __init__(self, outer: Instrument) -> None:
+        super().__init__(outer.params, outer.loops)
+        self.outer = outer
+
+    def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
+        return [typing.cast(ast.stmt, self.visit(s)) for s in body]
+
+    def visit_Assert(self, node: ast.Assert) -> ast.stmt:
+        return self.outer.check(node)
+
+    def visit_Expr(self, node: ast.Expr) -> ast.AST:
+        inert = clauses([node], "assume", "invariant", "decreases")
+        return ast.copy_location(ast.Pass(), node) if inert else self.generic_visit(node)
+
+    def visit_For(self, node: ast.For) -> ast.stmt:
+        node.iter = typing.cast(ast.expr, self.visit(node.iter))
+        node.body = [_report("step"), *self.block(node.body)]
+        return node
