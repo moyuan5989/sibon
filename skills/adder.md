@@ -93,8 +93,10 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   It is a tuple, or a `str` if the loop goes through a text.
 - Proof steps can follow the clauses in the same block. No clause may come after a proof step.
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
-  `assume`, `prove`, `reveal`, lemma calls. It may not return, raise, break, await or assign a
+  `assume`, lemma calls. It may not return, raise, break, await or assign a
   variable the executable code uses.
+- That two sequences have the same elements often needs a split: after `assert xs == xs[:i] + (xs[i], xs[i + 1]) + xs[i + 2:]`
+  the checker proves `sorted(xs[:i] + (xs[i + 1], xs[i]) + xs[i + 2:]) == sorted(xs)`.
 - A `@ghost` function is a definition for specifications and proofs: executable code cannot call it. If a contract
   uses one, write the computation yourself and prove that it agrees.
 - `SPEC` is only ever written as `if SPEC:`, with no `else`.
