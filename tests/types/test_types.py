@@ -349,6 +349,8 @@ ACCEPT: list[tuple[str, str]] = [
     ("displays take their type from the context",
      "def f(n: int) -> list[tuple[int, str | None]]:\n    grid: list[list[int | None]] = [[None] * n for _ in range(n)]\n"
      "    return [(len(grid), None), (1, 'a')] + [(0, None)]"),
+    ("repeating a tuple",
+     "def f(n: int) -> tuple[int, ...]:\n    flags = n * (True, False)\n    return (0,) * n + (len(flags),)"),
     ("copying a record",
      "def f(s: Square) -> Square:\n    return replace(s, side=s.side + 1)"),
     ("refined parameters",

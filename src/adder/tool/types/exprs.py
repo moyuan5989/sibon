@@ -484,7 +484,17 @@ class Expressions:
                     self.require_copyable(expr, ty)
                     return ty
                 return self.operator(expr, expr.op, self.infer(left), ty, left, right)
+        if isinstance(expr.op, ast.Mult):
+            return self.operator(expr, expr.op, self._repeatable(left), self._repeatable(right), left, right)
         return self.operator(expr, expr.op, self.infer(left), self.infer(right), left, right)
+
+    def _repeatable(self, expr: ast.expr) -> Ty:
+        """The type of an operand of `*`. The length of `(x,) * n` is not known, so the display is a `tuple[T, ...]`."""
+        ty = self.infer(expr)
+        if isinstance(expr, ast.Tuple) and isinstance(ty, TupleFix) and ty.items and all(same(t, ty.items[0]) for t in ty.items):
+            ty = TupleOf(ty.items[0])
+            self.check(expr, ty)
+        return ty
 
     def operator(self, node: ast.AST, op: ast.operator, left: Ty, right: Ty, left_expr: ast.expr,
                  right_expr: ast.expr) -> Ty:
