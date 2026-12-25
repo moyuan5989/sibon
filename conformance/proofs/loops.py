@@ -98,3 +98,38 @@ def pluck(nodes: tuple[int, ...]) -> list[int]:
         if nodes[i] % 2 == 0 and (best == -1 or nodes[i] < nodes[best]):
             best = i
     return [] if best == -1 else [nodes[best], best]
+
+
+def vowels(text: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(1 for c in text if c in "aeiou"))
+    count = 0
+    for i, c in enumerate(text):
+        if SPEC:
+            invariant(count == sum(1 for d in text[:i] if d in "aeiou"))
+        if c in "aeiou":
+            count += 1
+    return count
+
+
+def counted(text: str) -> dict[str, int]:
+    if SPEC:
+        ensures(lambda r: all(c in r and r[c] == ord(c) for c in text))
+    codes: dict[str, int] = {}
+    for i, c in enumerate(text):
+        if SPEC:
+            invariant(codes == {d: ord(d) for d in text[:i]})
+        codes[c] = ord(c)
+    return codes
+
+
+def alphabet(text: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(1 for c in "abc" if c in text))
+    count = 0
+    for i, c in enumerate("abc"):
+        if SPEC:
+            invariant(count == sum(1 for d in "abc"[:i] if d in text))
+        if c in text:
+            count += 1
+    return count

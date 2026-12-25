@@ -203,3 +203,10 @@ def earlier(a: str, b: str) -> str:
     if SPEC:
         ensures(lambda r: r <= a and r <= b)
     return a if a < b else b
+
+
+def upper(c: str) -> str:
+    if SPEC:
+        requires(len(c) == 1 and "a" <= c <= "z")
+        ensures(lambda r: len(r) == 1 and "A" <= r <= "Z")
+    return chr(ord(c) - ord("a") + ord("A"))

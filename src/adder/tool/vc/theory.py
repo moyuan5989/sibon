@@ -267,8 +267,7 @@ class Theory:
         rule("len_nil", [], eq(self.on("len", nil), zero))
         rule("nil_unique", [s], implies(eq(size(s), zero), eq(s, nil)), size(s))
         rule("len_append", [s, x], eq(size(append(s, x)), size(s) + 1), append(s, x))
-        fits = and_((zero <= x, x < num(CODE_POINTS))) if sort == TEXT else TRUE
-        rule("at_append_last", [s, x], implies(fits, eq(at(append(s, x), size(s)), x)), append(s, x))
+        rule("at_append_last", [s, x], implies(fits(sort, x), eq(at(append(s, x), size(s)), x)), append(s, x))
         rule("at_append", [s, x, i], implies(inside, eq(at(append(s, x), i), at(s, i))), at(append(s, x), i))
         rule("len_concat", [s, t], eq(size(concat(s, t)), size(s) + size(t)), concat(s, t))
         rule("at_concat", [s, t, i],
@@ -360,6 +359,10 @@ class Theory:
         self.axiom("lt_total", [s, t], and_((or_((less(s, t), eq(s, t), less(t, s))),
                                              not_(and_((less(s, t), less(t, s)))))), less(s, t))
         self.axiom("lt_irreflexive", [s], not_(less(s, s)), less(s, s))
+        first, second, characters = self.at(s, num(0)), self.at(t, num(0)), and_((eq(self.length(s), num(1)), eq(self.length(t), num(1))))
+        self.axiom("lt_first", [s, t], implies(and_((num(0) < self.length(s), num(0) < self.length(t))),
+                                               and_((implies(first < second, less(s, t)), implies(less(s, t), first <= second),
+                                                     implies(and_((characters, eq(first, second))), eq(s, t))))), less(s, t))
         self.axiom("lt_transitive", [s, t, u], implies(and_((less(s, t), less(t, u))), less(s, u)), (less(s, t), less(t, u)))
         self.axiom("within_reflexive", [s], within(s, s), within(s, s))
         self.axiom("within_concat", [s, t, u], implies(or_((within(u, s), within(u, t))), within(u, self.concat(s, t))),
@@ -524,6 +527,11 @@ class Theory:
             chosen.update(added)
             for i in added:
                 known |= symbols_of([waiting[i].formula])
+
+
+def fits(sort: str, x: Term) -> Term:
+    """Whether `append` keeps `x`: text holds only code points."""
+    return and_((num(0) <= x, x < num(CODE_POINTS))) if sort == TEXT else TRUE
 
 
 def lexicographic(left: Sequence[Term], right: Sequence[Term]) -> Term:

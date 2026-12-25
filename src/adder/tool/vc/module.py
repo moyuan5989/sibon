@@ -16,7 +16,7 @@ from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
 )
-from adder.tool.vc.theory import Axiom, Theory, Unsupported, lexicographic
+from adder.tool.vc.theory import Axiom, Theory, Unsupported, fits, lexicographic
 from adder.tool.vc.values import Val, Values
 
 MODULE = "<module>"
@@ -265,8 +265,8 @@ class Context:
         whole = image(s)
         rule("nil", [], eq(image(theory.nil(source)), theory.nil(sort)), image(theory.nil(source)))
         longer = theory.append(whole, item)
-        if source != "Str":                             # text drops what is not a code point
-            rule("append", [s, x], eq(image(theory.append(s, x)), ite(condition, longer, whole)), image(theory.append(s, x)))
+        rule("append", [s, x], implies(fits(source, x), eq(image(theory.append(s, x)), ite(condition, longer, whole))),
+             image(theory.append(s, x)))
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
         if condition == TRUE:
             rule("len", [s], eq(size(whole), size(s)), whole)
@@ -299,9 +299,8 @@ class Context:
         there = and_((num(0) <= i, i < size(s), substitute(condition, {x: item})))
         its_key, its_value = (substitute(p, {x: item}) for p in (key, value))
         rule("nil", [], eq(image(theory.nil(source)), theory.call(f"empty.{sort}")), image(theory.nil(source)))
-        if source != "Str":                             # text drops what is not a code point
-            rule("append", [s, x], eq(image(theory.append(s, x)), ite(condition, theory.on("set", whole, key, value), whole)),
-                 image(theory.append(s, x)))
+        appended = ite(condition, theory.on("set", whole, key, value), whole)
+        rule("append", [s, x], implies(fits(source, x), eq(image(theory.append(s, x)), appended)), image(theory.append(s, x)))
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.on("merged", whole, image(t))), image(theory.concat(s, t)))
         rule("len", [s], size(theory.on("keys", whole)) <= size(s), theory.on("keys", whole))
         origin = and_((there, eq(its_key, k), eq(theory.on("get", whole, k), its_value)))

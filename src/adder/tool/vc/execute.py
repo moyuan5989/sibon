@@ -1338,8 +1338,9 @@ class Executor:
         if index is None or not (raw.op == "range" or raw.op.startswith("zip<") and raw.args[0].op == "range"):
             return []
         found: list[Term] = []
-        for value in dict.fromkeys(v.term for v in self.now.env.values() if isinstance(v, Val)):
-            if value.sort in self.theory.elements and value != raw:
+        paired = raw.args if raw.op.startswith("zip<") else ()
+        for value in dict.fromkeys((*paired, *(v.term for v in self.now.env.values() if isinstance(v, Val)))):
+            if value.op != "range" and value.sort in self.theory.elements and value != raw:
                 found.append(implies(and_((num(0) <= index.term, index.term < self.theory.length(value))),
                                      self.theory.step(value, index.term)))
         return found
