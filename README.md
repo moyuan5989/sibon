@@ -15,4 +15,15 @@ uv pip install --python .venv/bin/python -e . pytest pyright mypy
 .venv/bin/python -m pytest
 ```
 
+和普通 Python 一起用（样例 `examples/interop/`）：
+
+- Adder 调用库：写一个 `@trusted` 函数，函数体是任意 Python，契约是假设。`adder check` 列出这些假设，`adder test --run-trusted` 用随机实参测试它们。这个选项会以你的权限运行函数体，没有沙箱。
+- 普通 Python 调用 Adder：直接 import。`adder.guard.guarded(f)` 在调用前检查实参的类型、`requires` 和共享。证明只对合格的实参成立。
+
+```sh
+.venv/bin/adder check --level L3 examples/interop
+.venv/bin/adder test --run-trusted examples/interop/payout.py
+echo '{"cents": 100, "shares": {"ada": 1, "bob": 2}}' | .venv/bin/python examples/interop/main.py
+```
+
 目录：`src/adder/` 是用户代码 import 的词汇，`src/adder/tool/` 是检查器，`conformance/` 是一致性测试和漏洞语料库，`skills/adder.md` 是给 agent 的技能文件，`docs/decisions/` 记录实现时对设计的解释。

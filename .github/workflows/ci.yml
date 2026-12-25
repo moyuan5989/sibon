@@ -13,3 +13,4 @@ jobs:
       - run: .venv/bin/python -m pytest
       - run: .venv/bin/adder check --syntax-only examples conformance/accept conformance/seeds
       - run: .venv/bin/adder check examples/search.py examples/pricing.py examples/orders.py conformance/seeds
+      - run: .venv/bin/adder check --level L3 examples/interop
