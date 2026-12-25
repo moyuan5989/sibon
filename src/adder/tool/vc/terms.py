@@ -245,6 +245,40 @@ def substitute(term: Term, mapping: dict[Term, Term]) -> Term:
     return visit(term)
 
 
+def rewrite(term: Term, rule: Callable[[Term], Term | None]) -> Term:
+    """Replace subterms from the outside inwards. The rule says by what, or None to look further inside."""
+    done: dict[Term, Term] = {}
+
+    def visit(t: Term) -> Term:
+        if t not in done:
+            new = rule(t)
+            if new is not None:
+                done[t] = visit(new)
+            elif t.args:
+                patterns = tuple(tuple(visit(p) for p in pattern) for pattern in t.patterns)
+                done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, patterns)
+            else:
+                done[t] = t
+        return done[t]
+
+    return visit(term)
+
+
+def offset(term: Term, x: Term) -> tuple[int, Term] | None:
+    """`sign` and `rest` if the term is `sign * x + rest`, and `rest` does not contain `x`."""
+    if term == x:
+        return 1, num(0)
+    if term.op not in ("+", "-") or len(term.args) != 2:
+        return None
+    a, b = term.args
+    inside = [x in variables(t) for t in (a, b)]
+    if inside == [True, False] and (found := offset(a, x)) is not None:
+        return found[0], found[1] + b if term.op == "+" else found[1] - b
+    if inside == [False, True] and (found := offset(b, x)) is not None:
+        return (found[0], a + found[1]) if term.op == "+" else (-found[0], a - found[1])
+    return None
+
+
 # --- text -------------------------------------------------------------------------------------------------
 
 def symbol(name: str) -> str:

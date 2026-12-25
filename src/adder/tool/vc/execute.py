@@ -23,9 +23,10 @@ from adder.tool.vc.contracts import RESULT, Raises, clauses
 from adder.tool.vc.state import Exit, Order, State, assigned, path_condition
 from adder.tool.vc.terms import BOOL as BOOL_SORT
 from adder.tool.vc.terms import (
-    FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var, variables,
+    FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute, subterms, value_of, var,
+    variables,
 )
-from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT, Unsupported, lexicographic
+from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT, UNFOLDINGS, Unsupported, lexicographic
 from adder.tool.vc.values import Binding, Lazy, Val, View, is_mapping, is_sequence, joined
 
 if TYPE_CHECKING:
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 
 INDEX_LIMIT = 2**63
 MAX_POWER = 4
-UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
 _TOTAL_TEXT_METHODS = frozenset({
     "startswith", "endswith", "find", "rfind", "count", "removeprefix", "removesuffix", "strip", "lstrip", "rstrip",
     "upper", "lower", "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
@@ -49,21 +49,14 @@ class Goal:
     claim: Term
 
 
-def from_start(term: Term) -> Term:
-    """The term as if no index in it were negative. It serves in patterns, which need not occur in what they are for."""
-    done: dict[Term, Term] = {}
+def usual(term: Term) -> Term | None:
+    """An index that is counted from the end or cut off in some cases, as it is in all others.
 
-    def visit(t: Term) -> Term:
-        if not t.args:
-            return t
-        if t not in done:
-            if t.op == "ite" and t.args[0] == compare("<", t.args[2], num(0)):
-                done[t] = visit(t.args[2])
-            else:
-                done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, t.patterns)
-        return done[t]
-
-    return visit(term)
+    This serves in patterns, which need not occur in what they are for.
+    """
+    if term.op == "ite" and term.args[0].op == "<" and term.args[2] in term.args[0].args:
+        return term.args[2]
+    return None
 
 
 class Executor:
@@ -573,13 +566,33 @@ class Executor:
             body = clause(comprehension.clauses)
             guard = and_(guards)
         inner = implies(guard, body) if kind == "forall" else and_((guard, body))
-        return quantify(kind, bound, inner, self.triggers(bound, inner))
+        return self.quantify(kind, bound, inner)
+
+    def quantify(self, kind: Literal["forall", "exists"], bound: Sequence[Term], body: Term) -> Term:
+        """A quantifier with patterns. If it has none because it uses only `s[c + x]`, it ranges over `c + x` instead."""
+        patterns = self.triggers(bound, body)
+        for x in bound if not patterns else ():
+            body = self.shifted(x, frozenset(bound), body)
+        return quantify(kind, bound, body, patterns or self.triggers(bound, body))
+
+    def shifted(self, x: Term, bound: frozenset[Term], body: Term) -> Term:
+        """The body for another `x`, one that is by itself the index of an element. All integers are still covered."""
+        indices = [t.args[1] for t in subterms([rewrite(body, usual)]) if t.op.startswith("at.") and x in variables(t.args[1])]
+        outside = frozenset(variables(body)) - bound
+        new = var("shifted", "Int")
+        for index in () if x in indices else indices:
+            found = offset(index, x)
+            if found is not None and outside >= frozenset(variables(found[1])):
+                sign, rest = found
+                old = new - rest if sign == 1 else rest - new
+                return substitute(rewrite(body, lambda t: new if t == index else old if t == x else None), {new: x})
+        return body
 
     def triggers(self, bound: Sequence[Term], body: Term) -> list[tuple[Term, ...]]:
         """Patterns: applications of declared functions that together contain every bound variable."""
         wanted = frozenset(bound)
         candidates: list[tuple[Term, frozenset[Term]]] = []
-        for term in subterms([from_start(body)]):
+        for term in subterms([rewrite(body, usual)]):
             if term.op not in self.theory.functions or term.sort == BOOL_SORT and term.op.startswith("equal."):
                 continue
             inside = frozenset(variables(term)) & wanted
@@ -809,7 +822,7 @@ class Executor:
         self.depth -= 1
         inside, body = and_((num(0) <= k, k < view.count)), view.item(k).term
         inner = implies(inside, body) if kind == "forall" else and_((inside, body))
-        return quantify(kind, [k], inner, self.triggers([k], inner))
+        return self.quantify(kind, [k], inner)
 
     def is_instance(self, value: Val, names: Sequence[str]) -> Term:
         return or_(test for test, part in self.values.cases(value) if runtime_class(part.ty) in names)

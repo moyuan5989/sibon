@@ -44,6 +44,8 @@ class Axiom:
     needs: tuple[frozenset[str], ...]
 
 
+UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
+
 # What sequences and dictionaries consist of. Other functions, such as `sorted` or those of a program, are derived.
 _BASIC = frozenset({
     "nil", "len", "at", "append", "concat", "take", "drop", "update", "equal", "range",
@@ -275,12 +277,15 @@ class Theory:
         rule("nil_unique", [s], implies(eq(size(s), zero), eq(s, nil)), size(s))
         rule("len_append", [s, x], eq(size(append(s, x)), size(s) + 1), append(s, x))
         rule("at_append_last", [s, x], implies(fits(sort, x), eq(at(append(s, x), size(s)), x)), append(s, x))
-        rule("at_append", [s, x, i], implies(inside, eq(at(append(s, x), i), at(s, i))), at(append(s, x), i))
+        rule("at_append", [s, x, i], implies(inside, eq(at(append(s, x), i), at(s, i))), at(append(s, x), i), (at(s, i), append(s, x)))
         rule("len_concat", [s, t], eq(size(concat(s, t)), size(s) + size(t)), concat(s, t))
         rule("at_concat", [s, t, i],
              and_((implies(inside, eq(at(concat(s, t), i), at(s, i))),
                    implies(and_((size(s) <= i, i < size(s) + size(t))), eq(at(concat(s, t), i), at(t, i - size(s)))))),
              at(concat(s, t), i))
+        rule("at_concat_left", [s, t, i], implies(inside, eq(at(concat(s, t), i), at(s, i))), (at(s, i), concat(s, t)))
+        rule("at_concat_right", [s, t, i], implies(and_((zero <= i, i < size(t))), eq(at(concat(s, t), size(s) + i), at(t, i))),
+             (at(t, i), concat(s, t)))
         rule("concat_nil", [s], and_((eq(concat(s, nil), s), eq(concat(nil, s), s))), concat(s, nil), concat(nil, s))
         rule("concat_append", [s, t, x], eq(concat(s, append(t, x)), append(concat(s, t), x)), concat(s, append(t, x)))
         rule("len_take", [s, n], implies(within, eq(size(take(s, n)), n)), take(s, n))

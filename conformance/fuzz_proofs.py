@@ -501,11 +501,14 @@ def main() -> int:
     parser.add_argument("--generate", choices=GENERATORS)
     parser.add_argument("--trust", action="store_true")
     parser.add_argument("--defect", choices=DEFECTS)
+    parser.add_argument("--module", choices=[p.stem for p in PROOFS], help="change only programs from this file in proofs/")
     options = parser.parse_args()
     if options.trust and options.generate not in (None, "flow"):
         parser.error(f"--trust needs calls that pass values: there are none with --generate {options.generate}")
     if options.defect:
         DEFECTS[options.defect]()
+    if options.module:
+        PROOFS[:] = [p for p in PROOFS if p.stem == options.module]
     end = time.monotonic() + options.seconds
     counts: Counter[str] = Counter(programs=0, accepted=0, runs=0, failures=0, crashed=0)
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)

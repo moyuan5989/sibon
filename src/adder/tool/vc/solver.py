@@ -7,11 +7,14 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from adder.tool.vc.terms import BOOL, FALSE, TRUE, Term, not_, smt, subterms, symbol, value_of, variables
-from adder.tool.vc.theory import Axiom, Theory
+from adder.tool.vc.terms import (
+    BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
+)
+from adder.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 
 # proved: the negation is unsatisfiable. unproved: the solver ran out of ideas. unknown: it ran out of resources.
 type Answer = Literal["proved", "unproved", "unknown"]
@@ -22,6 +25,8 @@ _PREAMBLE = f"""(set-option :auto_config false)
 (set-option :smt.mbqi false)
 (set-option :rlimit {RESOURCES})
 """
+# Of the methods for products of unknowns, this one takes the most, and most goals do without it.
+_CHEAPER = "(set-option :smt.arith.nl.grobner false)\n"
 
 
 class SolverMissing(Exception):
@@ -36,15 +41,45 @@ def find_solver() -> str:
     return found
 
 
-def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom]) -> str:
-    """A script that is unsatisfiable exactly if the facts imply the claim."""
+def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None) -> str:
+    """A script that is unsatisfiable exactly if the facts imply the claim.
+
+    `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
+    "unproved" facts also apply to the calls that come from unfolding a definition.
+    """
     assertions = [*facts, not_(claim)]
-    assertions += [_mention(theory, t) for t in _hidden(theory, assertions)]
+    if before == "unproved":
+        assertions = [_unfolded_too(theory, t) for t in assertions]
+    assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
     axioms, _ = theory.relevant(assertions, extra)
     terms = [*(a.formula for a in axioms), *assertions]
     rename = _Names()
-    return _PREAMBLE + _declarations(theory, terms, rename) \
+    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, rename) \
         + "".join(f"(assert {smt(t, rename)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
+
+
+def _unfolded_too(theory: Theory, fact: Term) -> Term:
+    """The fact, where a pattern with `f` also matches the calls of `f` that can be unfolded less often."""
+    done: dict[Term, Term] = {}
+
+    def visit(t: Term) -> Term:
+        if t.kind == "var" or not t.args:
+            return t
+        if t not in done:
+            patterns = list(t.patterns)
+            for depth in range(UNFOLDINGS - 1, -1, -1):
+                rule = partial(_less, theory, depth)
+                lower = [tuple(rewrite(p, rule) for p in pattern) for pattern in t.patterns]
+                patterns += [p for p in lower if p not in patterns]
+            done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, tuple(patterns))
+        return done[t]
+
+    return visit(fact)
+
+
+def _less(theory: Theory, depth: int, call: Term) -> Term | None:
+    name = f"{call.op}.{depth}"
+    return Term(name, call.args, call.sort) if call.op.startswith("fn.") and name in theory.functions else None
 
 
 def _mention(theory: Theory, term: Term) -> Term:
@@ -56,7 +91,8 @@ def _mention(theory: Theory, term: Term) -> Term:
 
 
 def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
-    """The closed terms that occur only below quantifiers. Z3 does not match triggers against those."""
+    """The closed terms that Z3 does not match triggers against: those below quantifiers, and those in the definition
+    of a constant, which it replaces by the definition, also below quantifiers."""
     found: dict[Term, None] = {}
     seen: set[Term] = set()
 
@@ -70,8 +106,40 @@ def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
                 visit(arg, below or bool(term.bound))
 
     for assertion in assertions:
-        visit(assertion, False)
+        visit(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
     return list(found)
+
+
+def _at_the_ends(claim: Term) -> list[Term]:
+    """The patterns of the quantifiers in a claim, for the first and the last number of a range.
+
+    A step of a loop adds one number to a range, and often nothing else says to look at it.
+    """
+    found: dict[Term, None] = {}
+    for term in subterms([claim]):
+        for x in term.bound:
+            body = term.args[0]
+            uses = [t for pattern in term.patterns for t in pattern if variables(t) == (x,)]
+            for end in _ends(x, body.args[0] if body.op == "=>" else body) if uses else ():
+                found.update(dict.fromkeys(substitute(t, {x: end}) for t in uses))
+    return list(found)
+
+
+def _ends(x: Term, guard: Term) -> list[Term]:
+    """The closed bounds of `x` in a conjunction, both inclusive."""
+    found: list[Term] = []
+    for fact in conjuncts(guard):
+        if fact.op not in ("<=", "<"):
+            continue
+        low, high = fact.args
+        strict = int(fact.op == "<")
+        for side, other, inwards in ((high, low, strict), (low, high, -strict)):
+            place = offset(side, x)
+            if place is not None and not variables(other) and not variables(place[1]):
+                sign, rest = place
+                end = other + inwards
+                found.append(end - rest if sign == 1 else rest - end)
+    return found
 
 
 class _Names:

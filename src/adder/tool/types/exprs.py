@@ -977,7 +977,7 @@ class Expressions:
         if fn.procedure:
             self.procedure_position(expr, fn.name, statement)
         if fn.ghost and not self.ghost:
-            self.report("S424", expr, f"the lemma `{fn.name}` can only be used in a proof block" if fn.lemma else
+            self.report("S424", expr, f"a call of the lemma `{fn.name}` belongs in a proof block: write `if SPEC:` above it" if fn.lemma else
                         f"the ghost function `{fn.name}` can only be used in specifications and proofs")
         if fn.raises and self.in_finally:
             self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "

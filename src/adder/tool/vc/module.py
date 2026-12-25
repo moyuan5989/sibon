@@ -11,12 +11,12 @@ from adder.tool.types.check import TypedModule, components
 from adder.tool.types.symbols import Function
 from adder.tool.types.ty import Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
-from adder.tool.vc.execute import UNFOLDINGS, Executor
+from adder.tool.vc.execute import Executor
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
 )
-from adder.tool.vc.theory import Axiom, Theory, Unsupported, fits, lexicographic
+from adder.tool.vc.theory import UNFOLDINGS, Axiom, Theory, Unsupported, fits, lexicographic
 from adder.tool.vc.values import Val, Values
 
 MODULE = "<module>"

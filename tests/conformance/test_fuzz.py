@@ -41,8 +41,10 @@ def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
 
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
-    trust = ["--trust"] if defect == "trusted_bodies_are_known" else []
-    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000", *trust)
+    # Few programs show a defect of exceptions. Those are drawn from one file, or every new file would change the odds.
+    more = {"trusted_bodies_are_known": ["--trust"], "first_exception_wins": ["--module", "records"],
+            "finally_runs_once": ["--module", "records"]}
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000", *more.get(defect, []))
     assert code == 1 and "failures: 1" in output, output
 
 

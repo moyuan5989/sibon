@@ -58,6 +58,8 @@ class Order:
             a, b = fact.args
             if fact.op in ("<=", "<", "="):
                 self._edge(a, b)
+            if fact.op == "<" and b.op == "+" and value_of(b.args[1]) == 1:
+                self._edge(a, b.args[0])
             if fact.op == "=":
                 self._edge(b, a)
 
@@ -78,6 +80,8 @@ class Order:
                 return True
             if t.op in ("+", "*") and all(self._simple(a) for a in t.args):
                 return True
+            if t.op == "mod" or t.op == "div" and self.nonnegative(t.args[0]) or t.op == "floormod" and self.nonnegative(t.args[1]):
+                return True                                     # `mod` and `div` are used for positive divisors only
             if t.op == "-" and len(t.args) == 2 and self._reaches(t.args[1], t.args[0]):
                 return True
             stack.extend(self.below.get(t, ()))

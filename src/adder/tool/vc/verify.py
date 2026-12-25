@@ -231,11 +231,16 @@ def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) ->
 
 
 def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
-    """Whether the facts imply each claim. If they are too much for the solver, it gets only those related to the claim."""
+    """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
+    out of resources, it also gets one with only the facts that are related to the claim.
+    """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
-    fewer = {i: theory.focus(claims[i][0], claims[i][1]) for i, answer in enumerate(answers) if answer == "unknown"}
-    again = [(i, query(theory, facts, *claims[i][1:])) for i, facts in fewer.items() if len(facts) < len(claims[i][0])]
+    again: list[tuple[int, str]] = []
+    for i, (facts, claim, axioms) in enumerate(claims):
+        if answers[i] != "proved":
+            fewer = (theory.focus(facts, claim),) if answers[i] == "unknown" else ()
+            again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
     for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
         if answer == "proved":
             answers[i] = answer
