@@ -28,6 +28,7 @@ from annotated_types import Ge, MinLen
 
 from adder import (
     SPEC, Mut, Own, clone, decreases, done, ensures, implies, invariant, lemma, old, raises, requires, trace,
+    trusted,
 )
 
 
@@ -94,6 +95,19 @@ PAIRS: list[tuple[str, str, str]] = [
     ("U001", "@dataclass(slots=True)\nclass Box:\n    x: int", "@dataclass(frozen=True, slots=True)\nclass Box:\n    x: int"),
     ("U001", "def f(xs: list[Annotated[int, Ge(0)]]) -> int:\n    return 0",
      "def f(xs: tuple[Annotated[int, Ge(0)], ...]) -> int:\n    return 0"),
+    ("U001", "@lemma\n@trusted\ndef f(n: int) -> None:\n    pass", "@trusted\ndef f(n: int) -> None:\n    pass"),
+    ("S427", "@trusted\ndef f(xs: list[int]) -> int:\n    return 0", "@trusted\ndef f(xs: tuple[int, ...]) -> int:\n    return 0"),
+    ("S427", "@trusted\ndef f(x: int) -> dict[str, int]:\n    return {}",
+     "@trusted\ndef f(x: int) -> tuple[tuple[str, int], ...]:\n    return ()"),
+    ("S427", "@trusted\ndef f(g: Callable[[int], int]) -> int:\n    return g(0)", "@trusted\ndef f(x: int) -> int:\n    return x"),
+    ("S428", "def g(x: int) -> int:\n    return f(x) + 1\n@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == g(x))\n"
+     "    return x",
+     "def g(x: int) -> int:\n    return x + 1\n@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == g(x))\n"
+     "    return x + 1"),
+    ("S401", "@trusted\ndef f(x: int) -> int:\n    import json\n    return x\ndef g() -> int:\n    return json",
+     "@trusted\ndef f(x: int) -> int:\n    import json\n    return json.loads(open(str(x)).read())"),
+    ("S411", "@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == 'a')\n    return x",
+     "@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == 1)\n    return 'a'"),
     ("S401", "def f() -> int:\n    return missing", "MISSING = 1\ndef f() -> int:\n    return MISSING"),
     ("S401", "def f(xs: list[int]) -> int:\n    for _ in xs:\n        return _\n    return 0",
      "def f(xs: list[int]) -> int:\n    for x in xs:\n        return x\n    return 0"),

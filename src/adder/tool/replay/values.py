@@ -13,7 +13,7 @@ from typing import Any
 import annotated_types
 
 LETTERS = "ab0"
-MORE_LETTERS = "ab0 é"
+MORE_LETTERS = "ab0 éß"                         # `ß` becomes two letters in upper case
 DEPTH = 6                                       # of random values
 
 
@@ -43,26 +43,43 @@ def field_hints(record: type) -> dict[str, Any]:
     return {f.name: hints[f.name] for f in dataclasses.fields(record)}
 
 
+def _exactly(value: Any, cls: Any) -> bool:
+    return type(value) is cls
+
+
 def conforms(value: Any, hint: Any) -> bool:
+    return checker(hint)(value)
+
+
+@cache
+def checker(hint: Any) -> Callable[[Any], bool]:
+    """The test whether a value conforms to an annotation. Types are exact: `True` is not an `int`."""
     hint = _resolved(hint)
-    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    origin: Any = typing.get_origin(hint)
+    args: tuple[Any, ...] = typing.get_args(hint)
     if origin is typing.Annotated:
-        return conforms(value, args[0]) and all(_holds(value, bound) for bound in args[1:])
+        base, bounds = checker(args[0]), args[1:]
+        return lambda v: base(v) and all(_holds(v, bound) for bound in bounds)
     if origin in (typing.Union, types.UnionType):
-        return any(conforms(value, a) for a in args)
+        members = [*map(checker, args)]
+        return lambda v: any(test(v) for test in members)
     if origin is Callable:
-        return callable(value)
-    if origin is not None:
-        if type(value) is not origin:
-            return False
-        if origin is dict:
-            return all(conforms(k, args[0]) and conforms(v, args[1]) for k, v in value.items())
-        if origin is list or args[1:] == (...,):
-            return all(conforms(x, args[0]) for x in value)
-        return len(value) == len(args) and all(map(conforms, value, args))
-    if dataclasses.is_dataclass(hint):
-        return type(value) is hint and all(conforms(getattr(value, n), h) for n, h in field_hints(typing.cast(type, hint)).items())
-    return type(value) is hint
+        return callable
+    if origin is dict:
+        keys, items = map(checker, args)
+        return lambda v: _exactly(v, origin) and all(map(keys, v)) and all(map(items, v.values()))
+    if origin is list or origin is tuple and args[1:] == (...,):
+        if args[0] in (int, bool, str):                         # much faster than a call for every element
+            return lambda v: _exactly(v, origin) and {*map(type, v)} <= {args[0]}
+        item = checker(args[0])
+        return lambda v: _exactly(v, origin) and all(map(item, v))
+    if origin is tuple:
+        parts = [*map(checker, args)]
+        return lambda v: _exactly(v, origin) and len(v) == len(parts) and all(test(x) for test, x in zip(parts, v, strict=True))
+    record: Any = hint
+    if dataclasses.is_dataclass(hint):                          # it can be recursive, so its fields are looked up later
+        return lambda v: _exactly(v, record) and all(conforms(getattr(v, n), h) for n, h in field_hints(record).items())
+    return lambda v: _exactly(v, hint)
 
 
 def _holds(value: Any, bound: Any) -> bool:
@@ -90,6 +107,7 @@ class Values:
         near = (m + d for n in numbers for m in (n, -n) for d in (0, 1, -1))
         self.numbers = [n for n in dict.fromkeys(near) if abs(n) < 10_000]
         self.texts = [t for t in dict.fromkeys(texts) if 0 < len(t) < 50]
+        self.letters = sorted({*MORE_LETTERS, *"".join(self.texts)})
 
     # --- by size ------------------------------------------------------------------------------------------
 
@@ -150,6 +168,13 @@ class Values:
 
     # --- at random ----------------------------------------------------------------------------------------
 
+    def _changed(self, text: str, rng: random.Random) -> str:
+        """A text that is close to a known one: few random texts mean anything to a parser."""
+        for _ in range(rng.choice((1, 1, 2, 3))):
+            at, removed = rng.randrange(len(text) + 1), rng.randrange(2)
+            text = text[:at] + rng.choice(("", *self.letters)) + text[at + removed:]
+        return text
+
     def random(self, hint: Any, rng: random.Random, depth: int = 0) -> Any:
         hint = _resolved(hint)
         origin, args = typing.get_origin(hint), typing.get_args(hint)
@@ -179,7 +204,7 @@ class Values:
             return rng.choice(self.numbers) if self.numbers and rng.random() < 0.15 else rng.randrange(-4, 8)
         if hint is str:
             if self.texts and rng.random() < 0.3:
-                return rng.choice(self.texts)
+                return self._changed(rng.choice(self.texts), rng) if rng.random() < 0.5 else rng.choice(self.texts)
             return "".join(rng.choice(MORE_LETTERS) for _ in range(size))
         raise NoValues(str(hint))
 

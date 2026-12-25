@@ -214,6 +214,8 @@ class Context:
 
     def _definition(self, fn: Function, given: Mapping[str, Val], guard: Term) -> Term | None:
         """The body as a term, if it has no loops."""
+        if fn.trusted:
+            return None
         group = frozenset(n for n in self.functions if self.recursive(fn.name, n))
         executor = Executor(self, fn.name, pure=True, unfolding=group)
         executor.state = State(given).knowing(guard)

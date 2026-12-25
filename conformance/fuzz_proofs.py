@@ -1,12 +1,14 @@
 """Look for false proofs: change proved programs at random, and run every changed function that is still proved.
 
-    fuzz_proofs.py [--seconds N] [--programs N] [--seed N] [--generate KIND] [--defect NAME]
+    fuzz_proofs.py [--seconds N] [--programs N] [--seed N] [--generate KIND] [--trust] [--defect NAME]
 
 A failure is a function that the verifier accepts and that breaks its contract, raises an undeclared exception,
 fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
 proved, its runs may fail, but not at a goal that is proved. `--generate` takes programs without contracts from another
-generator: a proof then says that a function ends without an exception. `--defect` breaks the verifier on purpose, to
-show that the fuzzer notices.
+generator: a proof then says that a function ends without an exception. `--trust` marks functions that the changed one
+calls as trusted: the proof must then hold for everything that their contracts allow. Programs of the generators
+"ownership" and "names" only call functions with mutable parameters, which cannot be trusted. `--defect` breaks the
+verifier on purpose, to show that the fuzzer notices.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from adder.tool.replay.values import Values  # noqa: E402
 from adder.tool.source import SourceFile  # noqa: E402
 from adder.tool.stages import check, deep_recursion  # noqa: E402
 from adder.tool.types.check import check_types  # noqa: E402
+from adder.tool.types.ty import is_value  # noqa: E402
 from adder.tool.vc import execute, module, state, verify  # noqa: E402
 from adder.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
 import flow  # noqa: E402
@@ -280,6 +283,20 @@ def generated(kind: str, rng: random.Random) -> tuple[str, str]:
     return "", ""
 
 
+def trusting(name: str, text: str, rng: random.Random) -> str:
+    """The program with some of the functions that `name` calls marked as trusted. Empty: it calls none that can be."""
+    tree = ast.parse(text)
+    typed = check_types(SourceFile("program.py", text), tree)
+    found = [fn for n in sorted(typed.calls.get(name, set()) - {name}) if (fn := typed.module.functions.get(n)) is not None
+             and not fn.lemma and all(is_value(t) for t in (*(p.ty for p in fn.params), fn.result))]
+    if not found:
+        return ""
+    for fn in rng.sample(found, rng.randint(1, len(found))):
+        fn.node.decorator_list.append(ast.Name("trusted", ast.Load()))
+    tree.body.insert(int(ast.get_docstring(tree) is not None), ast.ImportFrom("adder", [ast.alias("trusted")], 0))
+    return "# adder: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+
+
 def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     """What the verifier says about the function and everything that its proof relies on, and the goals of the function
     with the positions of the open ones."""
@@ -294,14 +311,14 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     if any(r.verdict == "unsupported" for r in reports):
         return "unsupported", [], set()
     claims = [Claim(g.kind, g.span, g.text) for g in goals]
-    if all(r.verdict == "proved" and not r.assumed for r in reports):
+    if all(r.verdict in verify.ACCEPTED and not r.assumed for r in reports):
         return "proved", claims, set()
     own = next(r for r in reports if r.function == name)
     names = verify.goal_names(goals)
     # A run does not show that the operands of a builtin method overlap, and the goals after that rely on it.
     hidden = any(o.goal.kind == "disjoint" and o.goal.text.partition("(")[0] not in typed.module.functions for o in own.open)
     usable = own.verdict in ("unproved", "unknown") and not own.assumed and not hidden \
-        and all(r.verdict == "proved" for r in reports if r is not own)
+        and all(r.verdict in verify.ACCEPTED for r in reports if r is not own)
     return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
 
 
@@ -346,10 +363,12 @@ def _largest(value: Any) -> int:
     return abs(value) if isinstance(value, int) else 0
 
 
-def attempt(kind: str | None, seed: int) -> tuple[str, int, str]:
+def attempt(kind: str | None, trust: bool, seed: int) -> tuple[str, int, str]:
     rng = random.Random(seed)
     name, text = mutant(rng) if kind is None else generated(kind, rng)
-    if not name:
+    if name and trust:
+        text = trusting(name, text, rng) if not check(SourceFile("program.py", text)) else ""
+    if not name or not text:
         return "rejected", 0, ""
     try:
         outcome, claims, open_ = verdict(name, text)
@@ -440,6 +459,13 @@ def _defects() -> dict[str, Callable[[], None]]:
                 self.block(stmt.final)
         executor.try_statement = try_statement
 
+    def trusted_bodies_are_known() -> None:
+        original = context._definition
+
+        def definition(self: Any, fn: Any, *rest: Any) -> Any:
+            return original(self, dataclasses.replace(fn, trusted=False), *rest)
+        context._definition = definition
+
     def callee_never_raises() -> None:
         def raise_condition(self: Any, runner: Any, name: str, clause: Any, given: Any) -> Any:
             return original_condition(self, runner, name, clause, given) if name == runner.function else FALSE
@@ -447,7 +473,7 @@ def _defects() -> dict[str, Callable[[], None]]:
 
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
-                                    callee_never_raises)}
+                                    trusted_bodies_are_known, callee_never_raises)}
 
 
 DEFECTS = _defects()
@@ -459,8 +485,11 @@ def main() -> int:
     parser.add_argument("--programs", type=int, default=10**9)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--generate", choices=GENERATORS)
+    parser.add_argument("--trust", action="store_true")
     parser.add_argument("--defect", choices=DEFECTS)
     options = parser.parse_args()
+    if options.trust and options.generate not in (None, "flow"):
+        parser.error(f"--trust needs calls that pass values: there are none with --generate {options.generate}")
     if options.defect:
         DEFECTS[options.defect]()
     end = time.monotonic() + options.seconds
@@ -468,7 +497,7 @@ def main() -> int:
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
     context = multiprocessing.get_context("fork")
     with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate), seeds, chunksize=4):
+        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust), seeds, chunksize=4):
             counts["programs"] += 1
             counts[outcome] += 1
             counts["runs"] += runs

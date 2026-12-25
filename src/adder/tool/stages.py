@@ -55,10 +55,15 @@ def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
         return refute(src, typed, verify(src, typed, only))
 
 
-def run_contracts(src: SourceFile, only: Collection[str] | None = None) -> dict[str, Outcome]:
-    """Run the functions of a file in which `check` finds nothing, and compare what they do with their contracts."""
+def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trusted: bool = False) -> dict[str, Outcome]:
+    """Run the functions of a file in which `check` finds nothing, and compare what they do with their contracts.
+
+    A trusted function can do anything on this machine. Without `run_trusted`, its contract answers for it.
+    """
     with deep_recursion():
         typed = check_types(src, ast.parse(src.text, filename=src.path))
-        names = [n for n in typed.module.functions if only is None or n in only]
-        outcomes = search_all(src, [Task(n, recursive_callees(typed, n)) for n in names])
-    return dict(zip(names, outcomes, strict=True))
+        functions = {n: fn for n, fn in typed.module.functions.items() if only is None or n in only}
+        names = [n for n, fn in functions.items() if run_trusted or not fn.trusted]
+        outcomes = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])
+    skipped = Outcome({}, (), 0, reason="trusted and not run; `--run-trusted` runs it")
+    return dict.fromkeys(functions, skipped) | dict(zip(names, outcomes, strict=True))

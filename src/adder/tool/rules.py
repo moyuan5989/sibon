@@ -36,7 +36,7 @@ _ALL: tuple[Rule, ...] = (
          "keep only imports, type aliases, classes, functions and immutable constants at top level"),
     Rule("S102", "S", "4.1", "import of a module outside the whitelist",
          "import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; "
-         "reach the outside world through a capability parameter"),
+         "import a library in the body of a `@trusted` function; reach the outside world through a capability parameter"),
     Rule("S103", "S", "4.1", "`import *`, a lazy import, or an import that is not at module top level",
          "import names explicitly, at the top of the module"),
     Rule("S104", "S", "4.1, 4.2", "imported name is not available",
@@ -169,6 +169,11 @@ _ALL: tuple[Rule, ...] = (
          "for `d.get(k)`, test `k in d` and use `d[k]`", stage="types"),
     Rule("S426", "S", "4.4", "statement that can never run", "delete it; in a branch that the types exclude, write "
          "`assert_never(x)`", stage="types"),
+    Rule("S427", "S", "8.1", "a `@trusted` function shares something mutable with its caller",
+         "pass and return values: `tuple[T, ...]` instead of a list, a frozen dataclass or a tuple of pairs instead of a "
+         "dict", stage="types"),
+    Rule("S428", "S", "8.1", "the contract of a `@trusted` function can call the function itself",
+         "state the contract without it: an assumption about itself can contradict itself", stage="types"),
     # --- ownership (docs/spec/m1.md, section 4.4) ----------------------------------------------------
     Rule("S501", "S", "4.3 O2", "value used after it was handed over", "`clone(xs)` before the hand-over, or use the "
          "value first", stage="borrow"),

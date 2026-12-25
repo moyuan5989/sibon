@@ -85,6 +85,10 @@ REJECT: list[tuple[str, str, str]] = [
     ("S123", "from adder import requires\ndef f(x: int) -> int:\n    requires(x > 0)\n    return x\n", "clause outside block"),
     ("S123", "from adder import SPEC, invariant\ndef f(x: int) -> int:\n    if SPEC:\n        invariant(x > 0)\n"
              "    return x\n", "invariant in contract"),
+    ("S123", "from adder import SPEC, ensures, trusted\n@trusted\ndef f(x: int) -> int:\n    import json\n    if SPEC:\n"
+     "        ensures(True)\n    return x\n", "contract of a trusted function after another statement"),
+    ("S107", "from adder import SPEC, ensures, trusted\n@trusted\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(print(x))\n"
+     "    return x\n", "contract of a trusted function is checked"),
     ("S123", "from adder import old\ndef f(x: int) -> int:\n    return old(x)\n", "old outside spec"),
     ("S124", "from adder import SPEC, ensures\ndef f(x: int) -> int:\n    if SPEC:\n        ensures(x >= 0)\n"
              "    y = x\n    if SPEC:\n        y = 0\n    return y\n", "proof block assigns executable variable"),

@@ -25,7 +25,8 @@ type checker does not support yet; nothing is wrong with it.
 | `refuted` | the call that is shown fails when it is run | change the code, the invariant or the contract that is wrong |
 | `unproved` | not proved, and no call was found that fails | strengthen an invariant or a callee's contract, or add a lemma |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
-| `contradictory` | no arguments satisfy the `requires` clauses | correct them |
+| `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
+| `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `adder test --run-trusted`, if you may run the body |
 | `unsupported` | the verifier does not cover a construct yet: `Callable`, `key=`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
@@ -36,6 +37,27 @@ type checker does not support yet; nothing is wrong with it.
 - Do not weaken a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
   you were asked to. If you cannot meet a contract, say which one and why.
 - `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.
+
+## Calling Python libraries
+
+Call a library in the body of a `@trusted` function. The body is any Python; the contract is what proofs rely on:
+
+```python
+@trusted
+def read_amount(text: str) -> int:
+    if SPEC:                                   # first statement, also here
+        ensures(lambda r: r >= 0)
+        raises(ValueError)
+    import json
+    ...
+```
+
+- The contract assumes that the call ends, has no visible effects, gives equal results for equal arguments, and
+  raises nothing but the declared exceptions. A clock, a random number or a file that changes breaks it.
+- Parameters and result are values: tuples and frozen dataclasses, not lists or dicts (`S427`).
+- Promise little. A contract that is too weak leaves a goal open; one that is too strong makes proofs false.
+- `adder check` and `adder test` do not run the body: they invent results that the contract allows, and a failure
+  shows them. `adder test --run-trusted` runs the body, without a sandbox.
 
 ## Where specifications go
 
@@ -92,7 +114,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | X002 | X | unknown edition | use `# adder: 2027` as the first line |  | 4.1 |
 | X003 | X | the code is nested too deeply to check | split the expression or the function; a long `elif` chain can be a `match` or a dictionary |  | 4.1 |
 | S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and immutable constants at top level |  | 4.1 |
-| S102 | S | import of a module outside the whitelist | import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; reach the outside world through a capability parameter |  | 4.1 |
+| S102 | S | import of a module outside the whitelist | import only Adder modules, adder, typing, dataclasses, enum, collections.abc, annotated_types; import a library in the body of a `@trusted` function; reach the outside world through a capability parameter |  | 4.1 |
 | S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  | 4.1 |
 | S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  | 4.1, 4.2 |
 | S105 | S | dynamic feature | eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; use isinstance, match or explicit fields |  | 4.1, 4.3 O9 |
@@ -161,6 +183,8 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over |  | 5.3, 5.5 |
 | S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  | 4.3 O8 |
 | S426 | S | statement that can never run | delete it; in a branch that the types exclude, write `assert_never(x)` |  | 4.4 |
+| S427 | S | a `@trusted` function shares something mutable with its caller | pass and return values: `tuple[T, ...]` instead of a list, a frozen dataclass or a tuple of pairs instead of a dict |  | 8.1 |
+| S428 | S | the contract of a `@trusted` function can call the function itself | state the contract without it: an assumption about itself can contradict itself |  | 8.1 |
 | S501 | S | value used after it was handed over | `clone(xs)` before the hand-over, or use the value first |  | 4.3 O2 |
 | S502 | S | value changed while something still refers to it | finish the loop or the use of the view first; loop over `tuple(xs)` to change `xs` |  | 4.3 B, O6, O11 |
 | S503 | S | one call changes or takes over an argument and also receives it elsewhere | pass `clone(xs)` for one of them, or split the call |  | 4.3 O5 |

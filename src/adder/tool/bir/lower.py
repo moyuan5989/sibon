@@ -31,7 +31,7 @@ _TAKES_OWNERSHIP = frozenset({"list.append", "list.insert", "dict.pop"})
 def lower_module(src: SourceFile, typed: TypedModule) -> dict[str, ir.FunctionBody]:
     functions = [*typed.module.functions.values(),
                  *(m for r in typed.module.records.values() for m in r.methods.values())]
-    return {fn.name: Lowerer(src, typed).function(fn) for fn in functions if fn.supported and not fn.lemma}
+    return {fn.name: Lowerer(src, typed).function(fn) for fn in functions if fn.supported and not fn.lemma and not fn.trusted}
 
 
 def is_mutable(ty: Ty) -> bool:

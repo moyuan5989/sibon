@@ -12,7 +12,7 @@ from adder.tool.replay.failure import Counterexample
 from adder.tool.source import SourceFile, Span
 from adder.tool.types.check import TypedModule
 from adder.tool.types.symbols import Function
-from adder.tool.types.ty import NONE
+from adder.tool.types.ty import NONE, Exc
 from adder.tool.vc.contracts import RESULT
 from adder.tool.vc.execute import Executor, Goal
 from adder.tool.vc.module import MODULE, Context
@@ -22,9 +22,10 @@ from adder.tool.vc.terms import FALSE, conjuncts, not_, or_
 from adder.tool.vc.theory import Axiom, Unsupported
 from adder.tool.vc.values import Binding, Val
 
-# refuted: a call in CPython breaks some goal. unproved: some goal is not proved. unknown: only because the solver ran
-# out of resources.
-type Verdict = Literal["proved", "refuted", "unproved", "unknown", "contradictory", "unsupported"]
+# trusted: assumed, and at least its contract makes sense. refuted: a call in CPython breaks some goal. unproved: some
+# goal is not proved. unknown: only because the solver ran out of resources.
+type Verdict = Literal["proved", "trusted", "refuted", "unproved", "unknown", "contradictory", "unsupported"]
+ACCEPTED: frozenset[Verdict] = frozenset({"proved", "trusted"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,8 +34,9 @@ class Obligations:
     span: Span
     goals: tuple[Goal, ...] = ()
     axioms: tuple[Axiom, ...] = ()
-    consistent: Goal | None = None          # the solver must not prove it: it says that no argument is allowed
+    consistent: Goal | None = None          # the solver must not prove it: it says that nothing satisfies the contract
     assumed: tuple[Span, ...] = ()
+    trusted: bool = False
     unsupported: str = ""
 
 
@@ -56,6 +58,7 @@ class Report:
     goals: int = 0
     assumed: tuple[Span, ...] = ()                  # `assume(...)` statements that the proof relies on
     relies_on: tuple[str, ...] = ()                 # functions whose contracts it uses, and that are not proved here
+    trusts: tuple[str, ...] = ()                    # the ones among them that are trusted or contain `assume(...)`
     reason: str = ""
     tried: int = 0                                  # runs of the function in the search for counterexamples
     unfinished: str | None = None                   # a call that did not end in that search
@@ -101,6 +104,10 @@ def _function_obligations(context: Context, fn: Function) -> Obligations:
                 raise Unsupported("a refined annotation on a local variable")
         executor = Executor(context, fn.name)
         start = _enter(context, executor, fn)
+        if fn.trusted:
+            _trust(context, executor, fn)
+            consistent = Goal("consistent", span, fn.name, executor.now.facts, FALSE)
+            return Obligations(fn.name, span, tuple(executor.goals), tuple(context.axioms_for(fn.name, None)), consistent, trusted=True)
         consistent = Goal("consistent", span, fn.name, start.facts, FALSE)
         with executor.sink() as exits:
             executor.block(context.lowerer.function(fn).body)
@@ -133,6 +140,26 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
     executor.measure = context.measure(executor, fn.name, given)
     executor.catching = [frozenset(r.exception for r in contract.raises)]
     return executor.now
+
+
+def _trust(context: Context, executor: Executor, fn: Function) -> None:
+    """A contract without a proof has to be defined, and in the end some result has to satisfy it."""
+    contract = context.contract(fn.name)
+    given = {n: v for n, v in executor.entry.items() if isinstance(v, Val)}
+    before = executor.now
+    conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
+    for clause, holds in conditions:
+        if clause.then is not None:
+            executor.state = before.knowing(holds)
+            executor.defined(clause.then, given | {RESULT: executor.unknown("error", Exc(clause.exception))})
+    executor.state = before
+    executor.assume(*(not_(holds) for _, holds in conditions))
+    result = executor.unknown("result", fn.result)
+    executor.assume(context.result_condition(fn, result))
+    env = given | {RESULT: result}
+    for promise in contract.ensures:
+        executor.defined(promise, env)
+        executor.assume(executor.formula(promise, env, given))
 
 
 def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span: Span) -> None:
@@ -181,8 +208,11 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     answers = iter(_answers(context, goals))
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
-    proved = {r.function for r in reports if r.verdict == "proved"}
-    return [replace(r, relies_on=tuple(sorted(context.reached(r.function) - proved - {r.function}))) for r in reports]
+    accepted = {r.function for r in reports if r.verdict in ACCEPTED}
+    unproved = {r.function for r in reports if r.assumed} | {n for n, fn in context.functions.items() if fn.trusted}
+    others = {r.function: context.reached(r.function) - {r.function} for r in reports}
+    return [replace(r, relies_on=tuple(sorted(others[r.function] - accepted)),
+                    trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
 def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
@@ -215,9 +245,8 @@ def _report(item: Obligations, answers: Sequence[Answer], consistent: Answer | N
     if item.unsupported:
         return Report(item.function, item.span, "unsupported", reason=item.unsupported)
     left = tuple(Open(n, g, a) for n, g, a in zip(goal_names(item.goals), item.goals, answers, strict=True) if a != "proved")
-    verdict: Verdict = "contradictory" if consistent == "proved" else "proved" if not left else \
+    verdict: Verdict = "contradictory" if consistent == "proved" else ("trusted" if item.trusted else "proved") if not left else \
         "unproved" if any(o.status == "unproved" for o in left) else "unknown"
-    return Report(item.function, item.span, verdict, left, len(item.goals), item.assumed)
-
-
-
+    reason = "" if verdict != "contradictory" else "no result satisfies its contract" if item.trusted \
+        else "its preconditions exclude every argument"
+    return Report(item.function, item.span, verdict, left, len(item.goals), item.assumed, reason=reason)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -24,7 +24,7 @@ PARAMETER_TYPES = frozenset({"Mut", "Own", "Sequence", "Mapping", "Callable"})
 INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
-SUPPORTED_DECORATORS = frozenset({"lemma"})
+SUPPORTED_DECORATORS = frozenset({"lemma", "trusted"})
 
 
 class Reporter:
@@ -54,6 +54,7 @@ class Function:
     params: tuple[ParamInfo, ...]
     result: Ty
     lemma: bool = False
+    trusted: bool = False           # nobody checks its body
     raises: bool = False            # its contract declares an exception
     partial: bool = False           # it has a precondition or a refined parameter
     supported: bool = True
@@ -116,6 +117,19 @@ def contract_block(node: FunctionNode) -> ast.If | None:
 def decorator_names(node: FunctionNode | ast.ClassDef) -> list[str]:
     targets = [d.func if isinstance(d, ast.Call) else d for d in node.decorator_list]
     return [t.id if isinstance(t, ast.Name) else t.attr if isinstance(t, ast.Attribute) else "?" for t in targets]
+
+
+def checked_nodes(tree: ast.Module) -> Iterator[ast.AST]:
+    """Every node outside the bodies of `@trusted` functions. Their contracts are included."""
+    waiting: list[ast.AST] = [tree]
+    while waiting:
+        node = waiting.pop()
+        yield node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "trusted" in decorator_names(node):
+            contract = contract_block(node)
+            waiting += [c for c in ast.iter_child_nodes(node) if c not in node.body or c is contract]
+        else:
+            waiting += ast.iter_child_nodes(node)
 
 
 class Collector:
@@ -188,7 +202,8 @@ class Collector:
         name = stmt.module or ""
         known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "adder", "adder.aio")
         if not known:
-            self.report("U001", stmt, f"names imported from the module `{name}`")
+            self.report("U001", stmt, f"names imported from the module `{name}`; import a library in the body of a "
+                                      f"`@trusted` function")
         for alias in stmt.names:
             if known:
                 self.module.vocabulary[alias.asname or alias.name] = alias.name
@@ -199,7 +214,8 @@ class Collector:
     def _check_names(self) -> None:
         """S401 for names that no part of the file binds, wherever they occur: annotations and decorators too."""
         bound: set[str] = {*BUILTIN_NAMES, "_"}
-        for node in ast.walk(self.tree):
+        nodes = list(checked_nodes(self.tree))
+        for node in nodes:
             match node:
                 case ast.Name(id=name, ctx=ast.Store()) | ast.arg(arg=name) | ast.TypeVar(name=name) \
                         | ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
@@ -210,7 +226,7 @@ class Collector:
                     bound.update(alias.asname or alias.name.split(".")[0] for alias in aliases)
                 case _:
                     pass
-        for node in ast.walk(self.tree):
+        for node in nodes:
             if isinstance(node, ast.Name) and node.id not in bound:
                 home = next((m for m, names in VOCABULARY.items() if node.id in names), None)
                 advice = f"; add `from {home} import {node.id}`" if home is not None else ""
@@ -283,6 +299,9 @@ class Collector:
         for decorator in decorators:
             if decorator not in SUPPORTED_DECORATORS:
                 unsupported = f"`@{decorator}`"
+        lemma, trusted = "lemma" in decorators, "trusted" in decorators
+        if trusted and (lemma or owner is not None):
+            unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
         if unsupported is not None:
             self.report("U001", node, unsupported)
             return Function(name, node, (), UNKNOWN, supported=False)
@@ -306,14 +325,18 @@ class Collector:
             result: Ty = UNKNOWN
         else:
             result = self.value_type(node.returns)
-        lemma = "lemma" in decorators
+        if trusted:
+            shared = [(a.annotation or a, p.ty) for a, p in zip(args.posonlyargs + args.args + args.kwonlyargs, params, strict=True)]
+            for where, ty in (*shared, (node.returns or node, result)):
+                if ty != UNKNOWN and not is_value(ty):
+                    self.report("S427", where, f"`{show(ty)}` is not a value; `{node.name}` could keep or change it unseen")
         if lemma and (result != NONE and result != UNKNOWN or any(p.mode != "ro" for p in params)):
             self.report("S424", node, "a lemma returns None and has no Mut or Own parameter")
         block = contract_block(node)
         clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
-        return Function(name, node, tuple(params), result, lemma, "raises" in clauses, "requires" in clauses or refined)
+        return Function(name, node, tuple(params), result, lemma, trusted, "raises" in clauses, "requires" in clauses or refined)
 
     def _is_refined(self, arg: ast.arg) -> bool:
         """Whether a parameter annotation restricts the values of its type, directly or through an alias."""

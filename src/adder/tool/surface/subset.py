@@ -242,7 +242,7 @@ class SubsetChecker:
             if anc in self.trusted:
                 fn = anc
                 assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-                return any(self.is_within(node, s) for s in fn.body)
+                return any(self.is_within(node, s) for s in fn.body if not self._is_contract(s))
         return False
 
     # --- driver -----------------------------------------------------------------------------------
@@ -256,9 +256,21 @@ class SubsetChecker:
             if method is not None:
                 method(node)
         for node in ast.walk(self.tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node not in self.trusted:
-                self.check_function_scope(node)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node in self.trusted:
+                    self._check_trusted_body(node)
+                else:
+                    self.check_function_scope(node)
         self.check_shadowing()
+
+    def _is_contract(self, stmt: ast.stmt) -> bool:
+        return isinstance(stmt, ast.If) and _is_spec_test(stmt.test) and self.block_kind(stmt) == "contract"
+
+    def _check_trusted_body(self, fn: FunctionNode) -> None:
+        """The body is not checked, except that a contract in the wrong place would be ignored."""
+        for node in ast.walk(fn):
+            if isinstance(node, ast.If) and _is_spec_test(node.test) and not self._is_contract(node):
+                self.report("S123", node, "the contract of a `@trusted` function is its first statement")
 
     # --- 4.1 module structure ---------------------------------------------------------------------
 

@@ -1,0 +1,105 @@
+"""Trusted functions in a run: answers for the ones that must not run, and the coverage of the ones that do."""
+from __future__ import annotations
+
+import ast
+import random
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, is_dataclass
+from types import CodeType
+from typing import Any
+
+from adder.tool.replay.contract import Contract, Raises, shown
+from adder.tool.replay.values import Values, conforms, field_hints
+from adder.tool.types.symbols import contract_block
+
+SEED = 2027
+TRIES = 100
+RAISE = 0.3                                     # how often to raise an exception that can always be raised
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """What is returned, or the exception that is raised."""
+    value: Any
+
+
+class StandIns:
+    """Answers for trusted functions: anything that the contract allows, and in one run the same for equal arguments.
+
+    A failure that they lead to shows that the contract of the trusted function is too weak for the proof. What its body
+    does can still be right.
+    """
+
+    def __init__(self, values: Values) -> None:
+        self.values = values
+        self.rng = random.Random(SEED)
+        self.used = False
+        self.given: dict[tuple[str, tuple[Any, ...]], tuple[Contract, Answer]] = {}
+
+    def begin(self) -> None:
+        self.given = {}
+
+    def answer(self, contract: Contract, args: tuple[Any, ...], step: Callable[[], None]) -> Answer | None:
+        self.used = True
+        key = contract.name, args
+        if key not in self.given:
+            found = self._find(contract, args, step)
+            if found is None:
+                return None
+            self.given[key] = contract, found
+        return self.given[key][1]
+
+    def _find(self, contract: Contract, args: tuple[Any, ...], step: Callable[[], None]) -> Answer | None:
+        must = [r for r in contract.raises if r.condition is not None and _holds(r.condition.holds, args, None)]
+        can = [r for r in contract.raises if r.condition is None]
+        for _ in range(TRIES):
+            step()
+            if must or can and self.rng.random() < RAISE:
+                chosen = self.rng.choice(must + can)
+                error = self._error(chosen)
+                if chosen.then is None or _holds(chosen.then.holds, args, error):
+                    return Answer(error)
+            else:
+                value = self.values.random(contract.result, self.rng)
+                if conforms(value, contract.result) and all(_holds(c.holds, args, value) for c in contract.ensures):
+                    return Answer(value)
+        return None
+
+    def _error(self, clause: Raises) -> Exception:
+        cls = clause.exception
+        if not is_dataclass(cls):
+            return cls()
+        return cls(*(self.values.random(h, self.rng) for h in field_hints(cls).values()))
+
+    def described(self) -> str:
+        """`parse('a') returns 1 and parse('') raises ValueError()`."""
+        return " and ".join(f"{contract.brief(args)} {'raises' if isinstance(answer.value, Exception) else 'returns'} "
+                            f"{shown(answer.value)}" for (_, args), (contract, answer) in self.given.items())
+
+
+def _holds(clause: Callable[..., Any], args: tuple[Any, ...], value: Any) -> bool:
+    try:
+        return bool(clause(args, *args, value))
+    except Exception:                           # not defined for this value
+        return False
+
+
+class Lines:
+    """The lines of a trusted function that have not run yet."""
+
+    TOOL = sys.monitoring.COVERAGE_ID
+
+    def __init__(self, contract: Contract, node: ast.FunctionDef) -> None:
+        block = contract_block(node)
+        start = next((s.lineno for s in node.body if s is not block), node.lineno)
+        own = [c for c in contract.body_codes if c.co_filename == contract.src.path]
+        self.left = {line for code in own for *_, line in code.co_lines() if line is not None and line >= start}
+        sys.monitoring.use_tool_id(self.TOOL, "adder")
+        sys.monitoring.register_callback(self.TOOL, sys.monitoring.events.LINE, self._reached)
+        for code in own:
+            sys.monitoring.set_local_events(self.TOOL, code, sys.monitoring.events.LINE)
+
+    def _reached(self, _: CodeType, line: int) -> Any:
+        self.left.discard(line)
+        return sys.monitoring.DISABLE

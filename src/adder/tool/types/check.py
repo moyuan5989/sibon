@@ -104,6 +104,7 @@ class Checker(Expressions):
             if fn.supported:
                 self.check_function(fn)
         self._check_function_value_cycles()
+        self._check_trusted_contracts()
 
     def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
         target = node.targets[0] if isinstance(node, ast.Assign) else node.target
@@ -146,7 +147,7 @@ class Checker(Expressions):
                              self.module.records.get(fn.name.partition(".")[0]) if "." in fn.name else None)
 
         body = body_after_docstring(fn.node.body)
-        self.enter_function(fn.name, fn.params, bound_names(body))
+        self.enter_function(fn.name, fn.params, frozenset() if fn.trusted else bound_names(body))
         self.calls.setdefault(fn.name, set())
         self.loops = []
         self.result = fn.result
@@ -155,10 +156,12 @@ class Checker(Expressions):
         if block is not None:
             self._contract(block, fn)
             body = body[1:]
+        self.local_types[fn.name] = self.declared
+        if fn.trusted:
+            return
         self.ghost = fn.lemma
         self.old_allowed = fn.lemma
         falls_through = self.block(body)
-        self.local_types[fn.name] = self.declared
         if falls_through and fn.result not in (NONE, UNKNOWN):
             last = body[-1] if body else fn.node
             self.report("S421", last, f"`{fn.node.name}` can reach its end without returning a `{show(fn.result)}`")
@@ -170,6 +173,22 @@ class Checker(Expressions):
             if component.get(function) == component.get(target):
                 self.report("S418", node, f"`{target}` is passed as a value inside a function it can reach, so this "
                                           f"recursion would escape the termination check; call it directly")
+
+    def _check_trusted_contracts(self) -> None:
+        """S428: a contract that leads back to its own function could be a contradiction, such as f(x) == f(x) + 1."""
+        for fn in self.module.functions.values():
+            if fn.trusted and fn.name in self._reachable(fn.name):
+                self.report("S428", fn.node, f"the contract of `{fn.name}` can call `{fn.name}`")
+
+    def _reachable(self, function: str) -> set[str]:
+        found: set[str] = set()
+        waiting = [*self.calls.get(function, ())]
+        while waiting:
+            name = waiting.pop()
+            if name not in found:
+                found.add(name)
+                waiting += self.calls.get(name, ())
+        return found
 
     # --- specifications -------------------------------------------------------------------------------
 

@@ -19,7 +19,7 @@ from itertools import islice
 from typing import Any
 
 from adder.tool.replay.failure import Claim, Failure
-from adder.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped, shorten
+from adder.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from adder.tool.replay.values import NoValues, Values
 from adder.tool.source import SourceFile, Span
 
@@ -46,17 +46,20 @@ class Summary:
     runs: int
     unfinished: str | None = None               # a call that did not end within its steps
     reason: str | None = None                   # why there was no search
+    raised: int = 0                             # how many of the runs ended with an exception
+    unreached: tuple[int, ...] = ()             # lines of a trusted function that no run reached
 
 
 class Search:
     """The arguments to try, and what happened to them."""
 
-    def __init__(self, program: Program, numbers: Sequence[int], texts: Sequence[str]) -> None:
+    def __init__(self, program: Program, values: Values) -> None:
         self.program = program
         self.hints = program.watching.hints
-        self.values = Values(numbers, texts)
+        self.values = values
         self.steps = STEPS
         self.runs = 0
+        self.raised = 0
         self.unfinished: list[str] = []
 
     def _small(self) -> Iterator[Sequence[Any]]:
@@ -66,7 +69,7 @@ class Search:
 
     def _random(self) -> Iterator[Sequence[Any]]:
         rng = random.Random(SEED)
-        while self.hints:
+        while self.hints or self.program.stand_ins.used:        # without parameters, only the answers can vary
             yield [self.values.random(h, rng) for h in self.hints]
 
     def failing_runs(self) -> Iterator[tuple[str, list[Failure]]]:
@@ -84,23 +87,26 @@ class Search:
         try:
             failures = self.program.run(args, limit)
         except Skipped:
+            if self.program.stand_ins.used:                     # looking for an answer takes steps
+                self.steps -= limit - max(self.program.monitor.steps, 0)
             return
         except OutOfSteps:
-            self.unfinished.append(shorten(self.program.watching.shown(args)))
+            self.unfinished.append(self.program.watching.brief(args))
         self.runs += 1
+        self.raised += not self.program.returned
         self.steps -= limit - max(self.program.monitor.steps, 0)
         if failures:
             yield self.program.watching.shown(args), failures
 
 
-def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequence[int], texts: Sequence[str],
-           claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
+def search(src: SourceFile, name: str, recursive: Collection[str], values: Values, claims: Sequence[Claim] | None,
+           run_trusted: bool) -> Iterator[Found | Summary]:
     """A failure for every claim that a run breaks, and the first one that breaks none of them.
 
     What goes wrong in a run after it breaks a claim can be a consequence, so it only counts if it breaks a claim too.
     Without claims: the first of every distinct failure.
     """
-    trying = Search(Program(src, name, recursive), numbers, texts)
+    trying = Search(Program(src, name, recursive, values, run_trusted), values)
     broken: set[int | None] = set()
     seen: set[Claim] = set()
     try:
@@ -125,7 +131,9 @@ def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequ
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")
         return
-    yield Summary(trying.runs, trying.unfinished[0] if trying.unfinished else None)
+    lines = trying.program.lines
+    yield Summary(trying.runs, trying.unfinished[0] if trying.unfinished else None, raised=trying.raised,
+                  unreached=tuple(sorted(lines.left)) if lines is not None else ())
 
 
 def _watch_memory() -> None:
@@ -144,5 +152,6 @@ def main() -> None:
     wanted = request["claims"]
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = SourceFile(request["path"], request["text"])
-    for item in search(src, request["function"], request["recursive"], request["numbers"], request["texts"], claims):
+    values = Values(request["numbers"], request["texts"])
+    for item in search(src, request["function"], request["recursive"], values, claims, request["run_trusted"]):
         print(json.dumps(asdict(item)), flush=True)

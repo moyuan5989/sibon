@@ -28,6 +28,7 @@ class Task:
     function: str
     recursive: tuple[str, ...]
     claims: tuple[Claim, ...] | None = None
+    run_trusted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,8 @@ class Outcome:
     runs: int | None                            # None: the process was stopped
     unfinished: str | None = None
     reason: str | None = None
+    raised: int = 0
+    unreached: tuple[int, ...] = ()
 
 
 def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
@@ -48,7 +51,8 @@ def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
 
 def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
     """Look for a counterexample to every goal that is not proved."""
-    waiting = [r for r in reports if r.open and r.function in typed.module.functions and r.verdict != "contradictory"]
+    functions = {n for n, fn in typed.module.functions.items() if not fn.trusted}
+    waiting = [r for r in reports if r.open and r.function in functions and r.verdict != "contradictory"]
     tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open))
              for r in waiting]
     outcomes = {r.function: o for r, o in zip(waiting, search_all(src, tasks), strict=True)}
@@ -85,6 +89,7 @@ def _search(request: str) -> Outcome:
         except json.JSONDecodeError:            # the process was stopped while it was printing
             break
         if "call" not in item:
+            item["unreached"] = tuple(item["unreached"])
             return Outcome(refuted, tuple(failures), **item)
         example = Counterexample(item["call"], item["failure"]["what"])
         if item["claim"] is not None:

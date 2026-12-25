@@ -30,7 +30,8 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
 
 
 @pytest.mark.parametrize("options", [("--programs", "2500"), ("--generate", "ownership", "--programs", "300"),
-                                     ("--generate", "names", "--programs", "60"), ("--generate", "flow", "--programs", "600")])
+                                     ("--generate", "names", "--programs", "60"), ("--generate", "flow", "--programs", "600"),
+                                     ("--trust", "--generate", "flow", "--programs", "1000")])
 def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
     code, output, counts = fuzz("fuzz_proofs.py", *options)
     assert code == 0, output
@@ -39,5 +40,6 @@ def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
 
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
-    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000")
+    trust = ["--trust"] if defect == "trusted_bodies_are_known" else []
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--programs", "4000", *trust)
     assert code == 1 and "failures: 1" in output, output

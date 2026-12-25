@@ -6,30 +6,31 @@ evaluated. Each one that is false is a `Failure`, described in the same words as
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
-import dataclasses
 import inspect
 import sys
 import types
 import typing
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from functools import partial
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
-from adder import Mut
+from adder.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
 from adder.tool.replay.failure import Claim, Failure, contains
-from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Formula, Instrument, clauses, function, functions, parameters
-from adder.tool.replay.values import conforms, field_hints
+from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
+from adder.tool.replay.trusted import Lines, StandIns
+from adder.tool.replay.values import Values, conforms, field_hints
 from adder.tool.source import SourceFile, Span
-from adder.tool.types.symbols import contract_block
+from adder.tool.surface.names import RAISABLE
 
 RUN_STEPS = 100_000
+ANSWER_STEPS = 20                               # for each value that is tried as an answer
 LAST_STEPS = 1_000                              # after a loop has made no progress
-SHOWN = 200                                     # characters of a value in a message
 FRAMES = 50                                     # how far to look for a call with the same arguments
 WATCHED_ROUNDS = 32                             # rounds of a loop without a measure before its states are compared
 LIMITS = (MemoryError, OverflowError, RecursionError)       # of the machine: such a run says nothing
-type Arguments = list[Any]
 
 
 class Skipped(Exception):
@@ -44,12 +45,8 @@ class OutOfSteps(Stop):
     """The run takes too long. It could still end."""
 
 
-def shorten(text: str) -> str:
-    return text if len(text) <= SHOWN else text[:SHOWN] + "..."
-
-
-def shown(value: Any) -> str:
-    return shorten(repr(value))
+class NoAnswer(Stop):
+    """A trusted function does not run, and nothing was found that its contract allows."""
 
 
 def _plain(measure: tuple[int, ...]) -> str:
@@ -62,78 +59,6 @@ def smaller(new: Sequence[int], old: Sequence[int]) -> bool:
         if a != b:
             return 0 <= b and a < b
     return False
-
-
-# --- contracts -------------------------------------------------------------------------------------------------
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Clause:
-    span: Span
-    text: str
-    holds: Callable[..., Any]
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Raises:
-    exception: type[Exception]
-    condition: Clause | None
-    then: Clause | None
-
-
-class Contract:
-    """The contract of a function whose module has been executed in `namespace`.
-
-    Clauses are functions of the arguments at entry, the arguments now, and the result or the exception.
-    """
-
-    def __init__(self, src: SourceFile, name: str, node: ast.FunctionDef, namespace: dict[str, Any]) -> None:
-        self.src = src
-        self.namespace = namespace
-        owner, _, method = name.rpartition(".")
-        self.function: Callable[..., Any] = getattr(namespace[owner], method) if owner else namespace[name]
-        self.params = parameters(node)
-        self.keywords = [a.arg for a in node.args.kwonlyargs]
-        hints = typing.get_type_hints(self.function, namespace, include_extras=True)
-        if owner:
-            hints = {self.params[0]: namespace[owner], **hints}
-        self.hints = [hints[p] for p in self.params]
-        self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
-        self.result = hints["return"]
-        block = contract_block(node)
-        body = block.body if block is not None else []
-        self.requires = [self._clause(c.args[0]) for c in clauses(body, "requires")]
-        self.ensures = [self._clause(c.args[0]) for c in clauses(body, "ensures")]
-        self.decreases = [self._clause(a) for c in clauses(body, "decreases") for a in c.args]
-        self.raises = [Raises(eval(ast.unparse(c.args[0]), namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
-                              self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
-
-    def _clause(self, expr: ast.expr) -> Clause:
-        result = "_adder_result"
-        if isinstance(expr, ast.Lambda):
-            args = expr.args.posonlyargs + expr.args.args
-            result, expr = args[0].arg, expr.body
-        body = function([BEFORE, *self.params, result], Formula(self.params, {}).of(expr))
-        whole = ast.fix_missing_locations(ast.Expression(ast.copy_location(body, expr)))
-        return Clause(self.src.span(expr), self.src.segment(expr), eval(compile(whole, self.src.path, "eval"), self.namespace))
-
-    def call(self, args: Arguments) -> Any:
-        count = len(args) - len(self.keywords)
-        return self.function(*args[:count], **dict(zip(self.keywords, args[count:], strict=True)))
-
-    def shown(self, args: Sequence[Any]) -> str:
-        count = len(args) - len(self.keywords)
-        parts = [*map(repr, args[:count]), *(f"{k}={v!r}" for k, v in zip(self.keywords, args[count:], strict=True))]
-        return f"{self.function.__qualname__}({', '.join(parts)})"
-
-    @property
-    def codes(self) -> Iterator[CodeType]:
-        """The code of the function and of its clauses, with everything that is nested in them."""
-        found = [*self.requires, *self.ensures, *self.decreases, *(c for r in self.raises for c in (r.condition, r.then) if c)]
-        waiting: list[CodeType] = [typing.cast(Any, f).__code__ for f in (self.function, *(c.holds for c in found))]
-        while waiting:
-            code = waiting.pop()
-            yield code
-            waiting += [c for c in code.co_consts if isinstance(c, CodeType)]
 
 
 # --- what the instrumented program calls ------------------------------------------------------------------------
@@ -213,9 +138,10 @@ class Monitor:
     def begin(self, steps: int) -> None:
         self.failures: list[Failure] = []
         self.steps = steps
+        self.program.stand_ins.begin()
 
-    def step(self) -> None:
-        self.steps -= 1
+    def step(self, count: int = 1) -> None:
+        self.steps -= count
         if self.steps < 0:
             raise OutOfSteps
 
@@ -251,6 +177,10 @@ class Monitor:
         self._raised(error, (), " in the specification")
 
     def escaped(self, error: Exception) -> None:
+        if self.program.watching.trusted:
+            text = f"{type(error).__name__} is not declared by `raises`"
+            self.fail("raises", self.program.header, text, f"raises {shown(error)}")
+            return
         self._raised(error, (Claim("raises", self.program.header, f"{type(error).__name__} is "),), "")
 
     def _raised(self, error: Exception, others: tuple[Claim, ...], where: str) -> None:
@@ -272,7 +202,7 @@ class Monitor:
 
         def wrong(kind: str, text: str = "", why: str = "") -> NoReturn:
             """The callee can do anything now, so the run ends."""
-            self.fail(kind, program.span_of(caller), text, f"calls {shorten(contract.shown(args))}{why}")
+            self.fail(kind, program.span_of(caller), text, f"calls {contract.brief(args)}{why}")
             raise Stop
 
         if any(a is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
@@ -295,6 +225,15 @@ class Monitor:
                 if frame is not None and frame.f_locals.get(BEFORE) == args:
                     wrong("termination", why=" again before it returns")
                 frame = program.watched_frame(frame.f_back) if frame is not None else None
+
+    def answer(self, name: str, args: tuple[Any, ...]) -> Any:
+        """What a trusted function that does not run could return or raise."""
+        found = self.program.stand_ins.answer(self.program.contract(name), args, partial(self.step, ANSWER_STEPS))
+        if found is None:
+            raise NoAnswer
+        if isinstance(found.value, Exception):
+            raise found.value.with_traceback(None)
+        return found.value
 
     def built(self, record: Any) -> None:
         caller = _frame(3)                                      # this method, `__post_init__`, `__init__`
@@ -321,16 +260,22 @@ class Monitor:
 
 
 class Program:
-    """A module with one watched function. `recursive` has the functions that it calls and that can call it back."""
+    """A module with one watched function. `recursive` has the functions that it calls and that can call it back.
 
-    def __init__(self, src: SourceFile, name: str, recursive: Collection[str] = ()) -> None:
+    The bodies of trusted functions are arbitrary Python. They run only if `run_trusted`.
+    """
+
+    def __init__(self, src: SourceFile, name: str, recursive: Collection[str] = (), values: Values | None = None,
+                 run_trusted: bool = False) -> None:
         self.src = src
         self.name = name
         self.recursive = recursive
         self.given: Arguments = []
+        self.returned = False                                   # whether the last run returned normally
+        self.stand_ins = StandIns(values or Values())
         tree = ast.parse(src.text)
         self.nodes = functions(ast.parse(src.text))
-        instrument = Instrument(src, functions(tree)[name])
+        instrument = Instrument(src, functions(tree)[name], run_trusted)
         instrument.visit(tree)
         self.clauses = instrument.clauses
         self.monitor = Monitor(self)
@@ -343,6 +288,9 @@ class Program:
         self._contracts: dict[str, Contract] = {}
         self.watching = self.contract(name)
         self.codes = frozenset(self.watching.codes)
+        self.lines = Lines(self.watching, self.nodes[name]) if self.watching.trusted else None
+        self.exceptions = [getattr(builtins, e) for e in sorted(RAISABLE)] + [
+            c for c in self.namespace.values() if isinstance(c, type) and issubclass(c, Exception)]
 
     def contract(self, name: str) -> Contract:
         if name not in self._contracts:
@@ -382,6 +330,8 @@ class Program:
 
     def replaced(self, error: BaseException) -> list[Exception]:
         """The exceptions that were on their way out when a `finally` block raised the next one. The first comes first."""
+        if self.watching.trusted:
+            return []
         earlier = error.__context__
         there, here = (self.position_of(e.__traceback__) if e is not None else None for e in (earlier, error))
         if not isinstance(earlier, Exception) or there is None or here is None:
@@ -398,15 +348,20 @@ class Program:
     def run(self, args: Sequence[Any], steps: int = RUN_STEPS) -> list[Failure]:
         """Call the function and check everything. Raises `Skipped` or `OutOfSteps` if that says nothing."""
         self.given = list(args)
+        self.returned = False
         self.monitor.begin(steps)
         try:
             self._run(self.given, copy.deepcopy(self.given))
         except (OutOfSteps, *LIMITS) as error:
             if not self.monitor.failures:
                 raise OutOfSteps from error
+        except NoAnswer as error:
+            if not self.monitor.failures:
+                raise Skipped from error
         except Stop:
             pass
-        return self.monitor.failures
+        answers = self.stand_ins.described()
+        return [Failure(f.claims, f"{f.what}, if {answers}") for f in self.monitor.failures] if answers else self.monitor.failures
 
     def _run(self, before: Arguments, now: Arguments) -> None:
         contract, monitor = self.watching, self.monitor
@@ -427,15 +382,21 @@ class Program:
             raise
         except Exception as error:
             for earlier in self.replaced(error):
-                if type(earlier) not in [r.exception for r in contract.raises]:
+                if not any(isinstance(earlier, r.exception) for r in contract.raises):
                     monitor.escaped(earlier)
-            declared = [r for r in expected if type(error) is r.exception]
+            declared = [r for r in expected if isinstance(error, r.exception)]
+            kinds = [c.__name__ for c in self.exceptions if isinstance(error, c)]
             if not declared:
                 monitor.escaped(error)
+            elif len(kinds) > 1:                                # a handler for the other one would catch it
+                monitor.fail("raises", self.header, f"only one of {', '.join(kinds)}", f"raises {shown(error)}")
             for then in [r.then for r in declared if r.then is not None]:
                 self._promise("raises", then, before, now, error, f"raises {shown(error)}")
+            outcome: tuple[str, Any] = "raises", type(error).__name__
         else:
+            outcome = "returns", result
             what = f"returns {shown(result)}"
+            self.returned = True
             for missed in expected:
                 if missed.condition is not None:
                     text = f"{missed.exception.__name__} is raised if {missed.condition.text}"
@@ -444,9 +405,23 @@ class Program:
                 monitor.fail("refinement", self.header, "the returned value", what)
             for clause in contract.ensures:
                 self._promise("postcondition", clause, before, now, result, what)
+        if contract.trusted:
+            self._again(before, outcome)
         for name, hint, value in zip(contract.params, contract.hints, now, strict=True):
             if not conforms(value, hint):
                 monitor.fail("refinement", self.header, name, f"leaves {name} = {shown(value)}")
+
+    def _again(self, args: Arguments, first: tuple[str, Any]) -> None:
+        """Proofs treat a trusted function as a function of its arguments."""
+        try:
+            second = "returns", self.watching.call(copy.deepcopy(args))
+        except LIMITS:
+            raise
+        except Exception as error:
+            second = "raises", type(error).__name__
+        if first != second:
+            self.monitor.fail("deterministic", self.header, "equal arguments give equal results",
+                              f"{first[0]} {shown(first[1])}, and then {second[0]} {shown(second[1])}")
 
     def _promise(self, kind: str, clause: Clause, before: Arguments, now: Arguments, value: Any, what: str) -> None:
         try:

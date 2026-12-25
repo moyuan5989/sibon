@@ -24,6 +24,10 @@ def parameters(node: ast.FunctionDef) -> list[str]:
     return [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
 
 
+def decorated(node: ast.FunctionDef, name: str) -> bool:
+    return any(isinstance(d, ast.Name) and d.id == name for d in node.decorator_list)
+
+
 def clauses(block: Sequence[ast.stmt], *names: str) -> list[ast.Call]:
     return [s.value for s in block if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
             and isinstance(s.value.func, ast.Name) and s.value.func.id in names]
@@ -71,12 +75,14 @@ class Formula(ast.NodeTransformer):
 
 class Instrument(ast.NodeTransformer):
     """Counts steps everywhere. In the watched function, specifications become checks; elsewhere they disappear.
+    The body of a trusted function stays as it is, or the monitor answers for it if it must not run.
 
     `clauses` has the place and the text of every clause that the monitor is told about by number.
     """
 
-    def __init__(self, src: SourceFile, watched: ast.FunctionDef) -> None:
+    def __init__(self, src: SourceFile, watched: ast.FunctionDef, run_trusted: bool) -> None:
         self.src = src
+        self.run_trusted = run_trusted
         self.watched = watched
         self.inside = False
         self.params = parameters(watched)
@@ -98,13 +104,17 @@ class Instrument(ast.NodeTransformer):
         contract = contract_block(node)
         self.inside = node is self.watched
         body = [s for s in node.body if s is not contract]
-        start = [_report("enter", ast.Constant(name), _tuple([ast.Name(p, ast.Load()) for p in parameters(node)]))]
+        given = ast.Constant(name), _tuple([ast.Name(p, ast.Load()) for p in parameters(node)])
+        start = [_report("enter", *given)]
+        if decorated(node, "trusted"):
+            node.body = [*start, *(body if self.run_trusted else [ast.Return(_method(MONITOR, "answer", *given))])]
+            return node
         if self.inside:
             args = _tuple([ast.Name(p, ast.Load()) for p in self.params])
             measure = clauses(contract.body if contract is not None else [], "decreases")
             start.append(ast.Assign([ast.Name(BEFORE, ast.Store())], _method(MONITOR, "copy", args)))
             start.append(ast.Assign([ast.Name(MEASURE, ast.Store())], _method(MONITOR, "measured", self._measure(measure))))
-        elif any(isinstance(d, ast.Name) and d.id == "lemma" for d in node.decorator_list):
+        elif decorated(node, "lemma"):
             body = []                                           # a proof of its own
         node.body = start + self.block(body)
         return node

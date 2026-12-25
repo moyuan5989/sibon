@@ -1,0 +1,110 @@
+"""Contracts as Python functions, for a module that has been executed."""
+from __future__ import annotations
+
+import ast
+import dataclasses
+import typing
+from collections.abc import Callable, Iterator, Sequence
+from types import CodeType
+from typing import Any
+
+from adder import Mut
+from adder.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
+from adder.tool.source import SourceFile, Span
+from adder.tool.types.symbols import contract_block
+
+SHOWN = 200                                     # characters of a value in a message
+type Arguments = list[Any]
+
+
+def shorten(text: str) -> str:
+    return text if len(text) <= SHOWN else text[:SHOWN] + "..."
+
+
+def shown(value: Any) -> str:
+    return shorten(repr(value))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Clause:
+    span: Span
+    text: str
+    holds: Callable[..., Any]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Raises:
+    exception: type[Exception]
+    condition: Clause | None
+    then: Clause | None
+
+
+class Contract:
+    """The contract of a function whose module has been executed in `namespace`.
+
+    Clauses are functions of the arguments at entry, the arguments now, and the result or the exception.
+    """
+
+    def __init__(self, src: SourceFile, name: str, node: ast.FunctionDef, namespace: dict[str, Any]) -> None:
+        self.src = src
+        self.name = name
+        self.trusted = decorated(node, "trusted")
+        self.namespace = namespace
+        owner, _, method = name.rpartition(".")
+        self.function: Callable[..., Any] = getattr(namespace[owner], method) if owner else namespace[name]
+        self.params = parameters(node)
+        self.keywords = [a.arg for a in node.args.kwonlyargs]
+        hints = typing.get_type_hints(self.function, namespace, include_extras=True)
+        if owner:
+            hints = {self.params[0]: namespace[owner], **hints}
+        self.hints = [hints[p] for p in self.params]
+        self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
+        self.result = hints["return"]
+        block = contract_block(node)
+        body = block.body if block is not None else []
+        self.requires = [self._clause(c.args[0]) for c in clauses(body, "requires")]
+        self.ensures = [self._clause(c.args[0]) for c in clauses(body, "ensures")]
+        self.decreases = [self._clause(a) for c in clauses(body, "decreases") for a in c.args]
+        self.raises = [Raises(eval(ast.unparse(c.args[0]), namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
+                              self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
+
+    def _clause(self, expr: ast.expr) -> Clause:
+        result = "_adder_result"
+        if isinstance(expr, ast.Lambda):
+            args = expr.args.posonlyargs + expr.args.args
+            result, expr = args[0].arg, expr.body
+        body = function([BEFORE, *self.params, result], Formula(self.params, {}).of(expr))
+        whole = ast.fix_missing_locations(ast.Expression(ast.copy_location(body, expr)))
+        return Clause(self.src.span(expr), self.src.segment(expr), eval(compile(whole, self.src.path, "eval"), self.namespace))
+
+    def call(self, args: Arguments) -> Any:
+        count = len(args) - len(self.keywords)
+        return self.function(*args[:count], **dict(zip(self.keywords, args[count:], strict=True)))
+
+    def shown(self, args: Sequence[Any]) -> str:
+        count = len(args) - len(self.keywords)
+        parts = [*map(repr, args[:count]), *(f"{k}={v!r}" for k, v in zip(self.keywords, args[count:], strict=True))]
+        return f"{self.name}({', '.join(parts)})"
+
+    def brief(self, args: Sequence[Any]) -> str:
+        return shorten(self.shown(args))
+
+    @property
+    def codes(self) -> Iterator[CodeType]:
+        """The code of the function and of its clauses, with everything that is nested in them."""
+        found = [*self.requires, *self.ensures, *self.decreases, *(c for r in self.raises for c in (r.condition, r.then) if c)]
+        yield from self.body_codes
+        for clause in found:
+            yield from _nested(clause.holds)
+
+    @property
+    def body_codes(self) -> Iterator[CodeType]:
+        return _nested(self.function)
+
+
+def _nested(function_: Callable[..., Any]) -> Iterator[CodeType]:
+    waiting: list[CodeType] = [typing.cast(Any, function_).__code__]
+    while waiting:
+        code = waiting.pop()
+        yield code
+        waiting += [c for c in code.co_consts if isinstance(c, CodeType)]

@@ -23,7 +23,7 @@ from adder.tool.stages import check, prove, run_contracts
 from adder.tool.surface import fixes
 from adder.tool.vc.module import MODULE
 from adder.tool.vc.solver import SolverMissing
-from adder.tool.vc.verify import Report
+from adder.tool.vc.verify import ACCEPTED, Report
 
 MAX_FIX_ROUNDS = 200
 
@@ -82,8 +82,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         for diag in all_diags:
             print(diag.render())
-        for _, report in reports:
+        for path, report in reports:
             print(proof_text(report), end="")
+            if report.verdict == "trusted":
+                print(trust_text(report, [r for p, r in reports if p == path]))
         files = "file" if checked == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {checked} {files}"
         if args.level == "L3":
@@ -92,7 +94,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         else:
             skipped = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
             print(f"{summary} ({skipped} not checked)", file=sys.stderr)
-    verdicts = {r.verdict for _, r in reports} - {"proved"}
+    verdicts = {r.verdict for _, r in reports} - ACCEPTED
     return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else 0
 
 
@@ -103,7 +105,7 @@ def proof_text(report: Report) -> str:
     if report.verdict == "unsupported":
         lines.append(f"{at}: {report.function} is not verified: no support yet for {report.reason}")
     elif report.verdict == "contradictory":
-        lines.append(f"{at}: the preconditions of {report.function} exclude every argument")
+        lines.append(f"{at}: {report.function} is contradictory: {report.reason}")
     said: set[tuple[Span, str]] = set()
     for item in report.open:
         goal, example = item.goal, item.example
@@ -126,11 +128,17 @@ def proof_text(report: Report) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
+def trust_text(report: Report, others: Sequence[Report]) -> str:
+    users = [r.function for r in others if report.function in r.trusts]
+    used = f"; {', '.join(users)} rel{'ies' if len(users) == 1 else 'y'} on it" if users else ""
+    return f"{report.span.file}:{report.span.line}:{report.span.col}: {report.function} is trusted, not proved{used}"
+
+
 def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
     name = f"{path.stem}.{report.function}"
     yield {"schema": "adder.verdict/1", "function": name, "verdict": report.verdict, "goals": report.goals,
            "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on,
-           "tried": report.tried, "unfinished": report.unfinished,
+           "trusts": report.trusts, "tried": report.tried, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed]}
     for item in report.open:
@@ -149,7 +157,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         found = check(src)
         diags += found
         if not found:
-            outcomes += [(path, name, outcome) for name, outcome in run_contracts(src, args.fn).items()]
+            outcomes += [(path, name, outcome) for name, outcome in run_contracts(src, args.fn, args.run_trusted).items()]
     missing = set(args.fn or ()) - {name for _, name, _ in outcomes}
     if missing and not diags:
         print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)
@@ -163,13 +171,24 @@ def cmd_test(args: argparse.Namespace) -> int:
         for claim, example in outcome.failures:
             print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
             print(f"    {example.call}: {example.what}")
-        ran = outcome.reason or ("the program was stopped" if outcome.runs is None else f"{outcome.runs} runs")
-        print(f"{name}: {ran}{f'; {outcome.unfinished} did not end' if outcome.unfinished else ''}", file=sys.stderr)
+        print(f"{name}: {summary(outcome)}", file=sys.stderr)
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
 
 
+def summary(outcome: Outcome) -> str:
+    if outcome.reason is not None or outcome.runs is None:
+        return outcome.reason or "the program was stopped"
+    parts = [f"{outcome.runs} runs{f', {outcome.raised} raised' if outcome.raised else ''}"]
+    if outcome.unfinished is not None:
+        parts.append(f"{outcome.unfinished} did not end")
+    if outcome.unreached:
+        parts.append(f"no run reached line{'s' if len(outcome.unreached) > 1 else ''} {', '.join(map(str, outcome.unreached))}")
+    return "; ".join(parts)
+
+
 def test_record(path: Path, name: str, outcome: Outcome) -> dict[str, object]:
-    return {"schema": "adder.test/1", "function": f"{path.stem}.{name}", "runs": outcome.runs, "unfinished": outcome.unfinished,
+    return {"schema": "adder.test/1", "function": f"{path.stem}.{name}", "runs": outcome.runs, "raised": outcome.raised,
+            "unfinished": outcome.unfinished, "unreached": outcome.unreached,
             "reason": outcome.reason, "failures": [{"kind": c.kind, "span": asdict(c.span), "clause": c.text or None, **asdict(e)}
                                                    for c, e in outcome.failures]}
 
@@ -253,6 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
     testing.add_argument("paths", nargs="+")
     testing.add_argument("--json", action="store_true", help="one JSON object per function (schema adder.test/1)")
     testing.add_argument("--fn", action="append", metavar="NAME", help="test only this function")
+    testing.add_argument("--run-trusted", action="store_true",
+                         help="also run the bodies of trusted functions, which can do anything that Python can do")
     testing.set_defaults(run=cmd_test)
 
     fix = sub.add_parser("fix", help="apply the mechanical rewrites")
