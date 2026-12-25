@@ -1,6 +1,7 @@
 """What a run of a program can show about its proof obligations."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from adder.tool.source import Span
@@ -20,9 +21,20 @@ class Failure:
     claims: tuple[Claim, ...]
     what: str
 
-    def breaks(self, obligation: Claim) -> bool:
-        return any(c.kind == obligation.kind and obligation.text.startswith(c.text) and _same_place(c, obligation)
-                   for c in self.claims)
+    def broken(self, obligations: Sequence[Claim]) -> list[int]:
+        """The positions of the obligations that this run breaks.
+
+        CPython reports the operation that failed. The obligation can have the place of the statement around it.
+        """
+        found: set[int] = set()
+        for claim in self.claims:
+            fitting = [i for i, o in enumerate(obligations) if o.kind == claim.kind and o.text.startswith(claim.text)]
+            exact = [i for i in fitting if obligations[i].span == claim.span]
+            if not exact and claim.kind.startswith(("no ", "equal lengths", "assertion", "unreachable")):
+                around = [i for i in fitting if _contains(obligations[i].span, claim.span)]
+                exact = [i for i in around if all(_contains(obligations[j].span, obligations[i].span) for j in around)]
+            found.update(exact)
+        return sorted(found)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,8 +44,5 @@ class Counterexample:
     what: str
 
 
-def _same_place(claim: Claim, obligation: Claim) -> bool:
-    if claim.kind != "assertion":
-        return claim.span == obligation.span
-    a, b = claim.span, obligation.span                          # CPython reports the condition of an `assert`
-    return (b.line, b.col) <= (a.line, a.col) and (a.end_line, a.end_col) <= (b.end_line, b.end_col)
+def _contains(outer: Span, inner: Span) -> bool:
+    return (outer.line, outer.col) <= (inner.line, inner.col) and (inner.end_line, inner.end_col) <= (outer.end_line, outer.end_col)

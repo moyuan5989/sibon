@@ -25,7 +25,7 @@ def reports(text: str) -> dict[str, Report]:
 
 
 def open_goals(report: Report) -> list[str]:
-    return [f"{goal.kind}: {goal.text}" for _, goal, _ in report.open]
+    return [f"{o.goal.kind}: {o.goal.text}" for o in report.open]
 
 
 @pytest.mark.parametrize("path", CORRECT, ids=lambda p: p.stem)
@@ -51,8 +51,13 @@ PLANTED = {
 def test_planted_faults_of_the_prototype_are_rejected() -> None:
     found = reports("# adder: 2027\n" + (ROOT / "spike" / "mini" / "buggy.py").read_text())
     assert {n: open_goals(r) for n, r in found.items() if r.verdict != "proved"} == PLANTED
+    assert [n for n, r in found.items() if r.verdict == "unproved"] == ["lower_bound_weak_invariant"]
+    assert all(o.example is not None for r in found.values() if r.verdict == "refuted" for o in r.open)
 
 
+# The search finds nothing in the last program because no small input breaks it, and in the others because nothing is wrong
+# except that the measure is missing.
+NOT_REFUTED = {"a recursive function without a measure", "a loop without a measure", "a character that does not exist"}
 # Each program, and the kinds of the goals that must stay open.
 REJECTED = {
     "an exception that the contract does not declare": ("""\
@@ -170,8 +175,8 @@ def f(n: int) -> str:
 def test_wrong_programs_are_rejected(name: str) -> None:
     program, kinds = REJECTED[name]
     report = reports(HEADER + program)["f"]
-    assert report.verdict == "unproved"
-    assert {goal.kind for _, goal, _ in report.open} == kinds
+    assert report.verdict == ("unproved" if name in NOT_REFUTED else "refuted")
+    assert {o.goal.kind for o in report.open} == kinds
 
 
 def test_a_branch_about_a_character_says_nothing_about_the_other_branch() -> None:
@@ -182,6 +187,25 @@ def f(n: int) -> str:
     return c
 """)["f"]
     assert open_goals(report) == ["assertion: assert n >= 0"]
+
+
+def test_a_failure_of_a_callee_is_not_blamed_on_a_goal(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    path = tmp_path / "callee.py"
+    path.write_text(HEADER + """\
+def g(n: int) -> int:
+    if n < 0:
+        raise ValueError
+    return n
+
+
+def f(n: int) -> int:
+    while n > 10:
+        n -= 1
+    return g(n)
+""")
+    code, out = run(capsys, "--fn", "f", str(path))
+    assert code == 1 and "unproved f/termination#1" in out
+    assert "f relies on something that is not true" in out and "f(-1): raises ValueError()" in out
 
 
 def test_a_precondition_that_nothing_satisfies() -> None:
@@ -210,8 +234,9 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert run(capsys, str(good)) == (0, "")
     assert run(capsys, "--fn", "g", str(good)) == (0, f"{good}:6:1: g is proved if these functions are: f\n")
     assert run(capsys, "--fn", "h", str(good)) == (2, "")
-    assert run(capsys, str(bad)) == (1, f"{bad}:3:12: unproved f/no-ZeroDivisionError#1: 2 // n\n")
+    assert run(capsys, str(bad)) == (1, f"{bad}:3:12: refuted f/no-ZeroDivisionError#1: 2 // n\n"
+                                         "    f(0): raises ZeroDivisionError('division by zero')\n")
     code, out = run(capsys, "--json", str(bad))
     verdict, goal = map(json.loads, out.splitlines())
-    assert code == 1 and verdict["verdict"] == "unproved"
-    assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "unproved"
+    assert code == 1 and verdict["verdict"] == "refuted"
+    assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"

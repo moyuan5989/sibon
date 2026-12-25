@@ -1,0 +1,210 @@
+"""The search for counterexamples: what it finds, what it says, and when it stops."""
+import json
+from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from typing import Annotated, Any
+
+import pytest
+from annotated_types import Ge
+
+from adder import Mut
+from adder.tool.cli import main
+from adder.tool.replay import triage
+from adder.tool.replay.program import OutOfSteps, Program, Skipped
+from adder.tool.replay.triage import Outcome
+from adder.tool.replay.values import Values, conforms
+from adder.tool.source import SourceFile
+from adder.tool.stages import check, run_contracts
+
+HEADER = """\
+# adder: 2027
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Annotated
+from annotated_types import Ge
+from adder import SPEC, Mut, assume, decreases, done, ensures, implies, invariant, lemma, old, raises, requires
+
+
+"""
+
+
+def outcome(text: str, name: str = "f") -> Outcome:
+    src = SourceFile("program.py", HEADER + text)
+    found = check(src)
+    assert not found, [d.render() for d in found]
+    return run_contracts(src, [name])[name]
+
+
+def failures(text: str, name: str = "f") -> list[tuple[str, str, str]]:
+    return [(claim.kind, example.call, example.what) for claim, example in outcome(text, name).failures]
+
+
+# --- values -------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Leaf:
+    value: int
+
+
+@dataclass(frozen=True, slots=True)
+class Node:
+    left: "Tree"
+    right: "Tree"
+
+
+type Tree = Leaf | Node
+
+
+@pytest.mark.parametrize("hint", [int, bool, str, int | None, tuple[int, bool], tuple[int, ...], list[list[int]], dict[int, bool],
+                                  Annotated[int, Ge(1)], Mut[list[int]], Tree, list[Tree]])
+def test_small_values_are_distinct_and_of_the_type(hint: Any) -> None:
+    values = Values()
+    found = [v for size in range(6) for v in islice(values.of_size(hint, size), 2000)]
+    assert found and all(conforms(v, hint) for v in found)
+    assert len({repr(v) for v in found}) == len(found)
+
+
+# --- failures -----------------------------------------------------------------------------------------------------
+
+def test_an_invariant_that_is_false_in_a_real_run() -> None:
+    assert failures("""\
+def f(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+    i = 0
+    while i < n:
+        if SPEC:
+            invariant(i < n)
+            invariant(i % 2 == 0)
+            decreases(n - i)
+        i += 1
+    return i
+""") == [("invariant on entry", "f(0)", "is false before the first round with i = 0"),
+         ("invariant preserved", "f(1)", "is false after 1 round with i = 1"),
+         ("invariant preserved", "f(1)", "is false after 1 round with i = 1")]
+
+
+def test_the_elements_that_a_loop_has_consumed() -> None:
+    text = """\
+def f(xs: tuple[int, ...]) -> int:
+    n = 0
+    for x in xs:
+        if SPEC:
+            invariant(n == len(done(xs)){change})
+        n += 1
+    return n
+"""
+    assert failures(text.replace("{change}", "")) == []
+    assert failures(text.replace("{change}", " and len(done(xs)) < 2")) == \
+        [("invariant preserved", "f((0, 0))", "is false after 2 rounds with n = 2, x = 0")]
+
+
+def test_a_specification_can_use_old_and_implies() -> None:
+    text = """\
+def f(xs: Mut[list[int]]) -> None:
+    if SPEC:
+        ensures(implies(len(old(xs)) > 0, xs[0] == old(xs)[0]) and len(xs) == len(old(xs)) + 1)
+    xs.{change}
+"""
+    assert failures(text.replace("{change}", "append(1)")) == []
+    assert failures(text.replace("{change}", "insert(0, 1)")) == [("postcondition", "f([0])", "returns None and leaves xs = [1, 0]")]
+
+
+def test_calls_are_checked_against_the_contract_of_the_callee() -> None:
+    assert failures("""\
+def g(xs: Mut[list[int]], n: Annotated[int, Ge(0)]) -> int:
+    if SPEC:
+        requires(n < len(xs))
+    return xs.pop(n)
+
+
+def f(xs: Mut[list[int]], n: int) -> int:
+    return g(xs, n)
+""") == [("precondition", "f([], 0)", "calls g([], 0)"), ("refinement", "f([], -1)", "calls g([], -1)")]
+
+
+def test_a_record_with_a_refined_field() -> None:
+    assert failures("""\
+@dataclass(frozen=True, slots=True)
+class Price:
+    cents: Annotated[int, Ge(0)]
+
+
+def f(n: int) -> Price:
+    return Price(n)
+""") == [("refinement", "f(-1)", "makes cents = -1")]
+
+
+def test_a_proof_block_does_not_change_the_run() -> None:
+    assert failures("""\
+@lemma
+def small(n: int) -> None:
+    if SPEC:
+        requires(n < 2)
+
+
+def f(n: int) -> int:
+    m = n
+    if SPEC:
+        assert m != 1
+        assume(m == 7)
+        small(m)
+    return m
+""") == [("assertion", "f(1)", "is false with m = 1"), ("precondition", "f(2)", "calls small(2)")]
+
+
+# --- termination ----------------------------------------------------------------------------------------------------
+
+def test_a_loop_that_comes_back_to_the_same_state() -> None:
+    found = failures("""\
+def f(n: int) -> int:
+    while n != 0:
+        n = -n
+    return n
+""")
+    assert [(kind, call) for kind, call, _ in found] == [("termination", "f(1)")]
+    assert "the same state" in found[0][2]
+
+
+def test_a_recursion_with_the_same_arguments() -> None:
+    assert failures("def f(n: int) -> int:\n    return 0 if n == 0 else f(n)\n") == \
+        [("termination", "f(1)", "calls f(1) again before it returns")]
+
+
+def test_a_run_that_only_takes_long_proves_nothing() -> None:
+    found = outcome("def f(n: int) -> int:\n    while n > 0:\n        n += 1\n    return n\n")
+    assert found.failures == () and found.unfinished == "f(1)"
+    program = Program(SourceFile("program.py", "def f(n: int) -> int:\n    while n > 0:\n        n += 1\n    return n\n"), "f")
+    with pytest.raises(OutOfSteps):
+        program.run([1])
+
+
+def test_a_program_that_does_not_count_its_steps_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(triage, "SECONDS", 2)
+    found = outcome("def f(n: int) -> int:\n    return len(str(7 ** (10 ** (n + 9)))) if n > 0 else 1 // n\n")
+    assert found.runs is None                                   # and what it found before is not lost
+    assert [e.call for _, e in found.failures] == ["f(0)"]
+
+
+def test_arguments_that_the_contract_excludes_are_not_tried() -> None:
+    text = "from adder import SPEC, requires\ndef f(n: int) -> int:\n    if SPEC:\n        requires(n > 0)\n    return 1 // n\n"
+    program = Program(SourceFile("program.py", text), "f")
+    assert program.run([1]) == []
+    with pytest.raises(Skipped):
+        program.run([0])
+
+
+# --- the command line ---------------------------------------------------------------------------------------------------
+
+def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    path = tmp_path / "bad.py"
+    path.write_text("# adder: 2027\ndef f(d: dict[str, int], k: str) -> int:\n    return d[k]\n\n\ndef g(n: int) -> int:\n    return n\n")
+    assert main(["test", str(path)]) == 1
+    assert capsys.readouterr().out == f"{path}:3:12: no KeyError\n    f({{}}, ''): raises KeyError('')\n"
+    assert main(["test", "--fn", "g", str(path)]) == 0
+    assert main(["test", "--fn", "h", str(path)]) == 2
+    capsys.readouterr()
+    assert main(["test", "--json", "--fn", "f", str(path)]) == 1
+    record = json.loads(capsys.readouterr().out)
+    assert record["function"] == "bad.f" and record["failures"][0]["call"] == "f({}, '')"

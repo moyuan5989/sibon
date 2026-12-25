@@ -35,7 +35,7 @@ RECURSION = 2_000
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """A failure, and the call that shows it. `claim` is the position of the broken claim in the request."""
+    """A failure, and the call that shows it. `claim` is the position of the broken claim in the request, if there is one."""
     claim: int | None
     call: str
     failure: Failure
@@ -95,9 +95,12 @@ class Search:
 
 def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequence[int], texts: Sequence[str],
            claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
-    """A failure for every claim that a run breaks. Without claims: the first of every distinct failure."""
+    """A failure for every claim that a run breaks, and the first one that breaks none of them.
+
+    Without claims: the first of every distinct failure.
+    """
     trying = Search(Program(src, name, recursive), numbers, texts)
-    waiting = dict(enumerate(claims or ()))
+    broken: set[int | None] = set()
     seen: set[Claim] = set()
     try:
         for call, failures in trying.failing_runs():
@@ -107,10 +110,12 @@ def search(src: SourceFile, name: str, recursive: Collection[str], numbers: Sequ
                         seen.add(failure.claims[0])
                         yield Found(None, call, failure)
                     continue
-                for number in [n for n, c in waiting.items() if failure.breaks(c)]:
-                    del waiting[number]
-                    yield Found(number, call, failure)
-            if claims is not None and not waiting:
+                hits: list[int | None] = [*failure.broken(claims)]
+                for number in hits or (None,):
+                    if number not in broken:
+                        broken.add(number)
+                        yield Found(number, call, failure)
+            if claims is not None and len(broken - {None}) == len(claims):
                 break
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")

@@ -32,7 +32,7 @@ class Task:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """`refuted` maps positions in `claims` to counterexamples. `failures`: what a search without claims found."""
+    """`refuted` maps positions in `claims` to counterexamples. `failures`: what breaks none of the claims."""
     refuted: Mapping[int, Counterexample]
     failures: tuple[tuple[Claim, Counterexample], ...]
     runs: int | None                            # None: the process was stopped
@@ -59,15 +59,16 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
     left = tuple(replace(o, status="refuted", example=outcome.refuted[i]) if i in outcome.refuted else o
                  for i, o in enumerate(report.open))
     return replace(report, open=left, verdict="refuted" if outcome.refuted else report.verdict, tried=outcome.runs or 0,
-                   unfinished=outcome.unfinished)
+                   unfinished=outcome.unfinished, fails=outcome.failures[0][1] if outcome.failures else None)
 
 
 def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
     constants = [n.value for n in ast.walk(ast.parse(src.text)) if isinstance(n, ast.Constant)]
     shared = {"path": src.path, "text": src.text, "numbers": sorted({c for c in constants if type(c) is int}),
               "texts": sorted({c for c in constants if isinstance(c, str)})}
+    requests = [json.dumps(shared | asdict(task)) for task in tasks]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return list(pool.map(lambda task: _search(json.dumps(shared | asdict(task))), tasks))
+        return list(pool.map(_search, requests))
 
 
 def _search(request: str) -> Outcome:

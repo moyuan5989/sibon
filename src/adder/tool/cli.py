@@ -16,8 +16,10 @@ from pathlib import Path
 
 from adder.tool.diag import Diagnostic, to_json_lines
 from adder.tool.rules import RULES, rules_markdown
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from adder.tool.replay.program import RUN_STEPS
+from adder.tool.replay.triage import Outcome
+from adder.tool.source import SourceFile, Span
+from adder.tool.stages import check, prove, run_contracts
 from adder.tool.surface import fixes
 from adder.tool.vc.module import MODULE
 from adder.tool.vc.solver import SolverMissing
@@ -102,8 +104,22 @@ def proof_text(report: Report) -> str:
         lines.append(f"{at}: {report.function} is not verified: no support yet for {report.reason}")
     elif report.verdict == "contradictory":
         lines.append(f"{at}: the preconditions of {report.function} exclude every argument")
-    for name, goal, answer in report.open:
-        lines.append(f"{goal.span.file}:{goal.span.line}:{goal.span.col}: {answer} {report.function}/{name}: {goal.text}")
+    said: set[tuple[Span, str]] = set()
+    for item in report.open:
+        goal, example = item.goal, item.example
+        if example is not None and (goal.span, goal.text) in said:
+            continue                                            # the same clause on another path
+        said.add((goal.span, goal.text))
+        lines.append(f"{goal.span.file}:{goal.span.line}:{goal.span.col}: {item.status} {report.function}/{item.name}: {goal.text}")
+        if example is not None:
+            lines.append(f"    {example.call}: {example.what}")
+    if report.unfinished is not None and any(o.goal.kind == "termination" for o in report.open):
+        lines.append(f"{at}: {report.unfinished} did not end within {RUN_STEPS} steps")
+    if report.fails is not None:
+        lines.append(f"{at}: {report.function} relies on something that is not true, perhaps the contract of a function that it calls")
+        lines.append(f"    {report.fails.call}: {report.fails.what}")
+    elif report.tried and report.verdict in ("unproved", "unknown"):
+        lines.append(f"{at}: {report.tried} runs of {report.function} broke nothing; an invariant or a contract may be too weak")
     if report.verdict == "proved" and report.relies_on:
         lines.append(f"{at}: {report.function} is proved if these functions are: {', '.join(report.relies_on)}")
     lines += [f"{s.file}:{s.line}:{s.col}: {report.function} relies on this assumption" for s in report.assumed]
@@ -114,10 +130,48 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
     name = f"{path.stem}.{report.function}"
     yield {"schema": "adder.verdict/1", "function": name, "verdict": report.verdict, "goals": report.goals,
            "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on,
+           "tried": report.tried, "unfinished": report.unfinished,
+           "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed]}
-    for goal_name, goal, answer in report.open:
-        yield {"schema": "adder.goal/1", "id": f"{name}/{goal_name}", "kind": goal.kind, "status": answer,
-               "span": asdict(goal.span), "clause": goal.text}
+    for item in report.open:
+        yield {"schema": "adder.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
+               "span": asdict(item.goal.span), "clause": item.goal.text,
+               "counterexample": asdict(item.example) if item.example is not None else None}
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    diags: list[Diagnostic] = []
+    outcomes: list[tuple[Path, str, Outcome]] = []
+    for path, _ in iter_files(args.paths):
+        src = load(path)
+        if src.edition is None:
+            continue
+        found = check(src)
+        diags += found
+        if not found:
+            outcomes += [(path, name, outcome) for name, outcome in run_contracts(src, args.fn).items()]
+    missing = set(args.fn or ()) - {name for _, name, _ in outcomes}
+    if missing and not diags:
+        print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)
+        return 2
+    if diags:
+        print(to_json_lines(diags) if args.json else "\n".join(d.render() for d in diags))
+    for path, name, outcome in outcomes:
+        if args.json:
+            print(json.dumps(test_record(path, name, outcome), ensure_ascii=False))
+            continue
+        for claim, example in outcome.failures:
+            print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
+            print(f"    {example.call}: {example.what}")
+        ran = outcome.reason or ("the program was stopped" if outcome.runs is None else f"{outcome.runs} runs")
+        print(f"{name}: {ran}{f'; {outcome.unfinished} did not end' if outcome.unfinished else ''}", file=sys.stderr)
+    return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
+
+
+def test_record(path: Path, name: str, outcome: Outcome) -> dict[str, object]:
+    return {"schema": "adder.test/1", "function": f"{path.stem}.{name}", "runs": outcome.runs, "unfinished": outcome.unfinished,
+            "reason": outcome.reason, "failures": [{"kind": c.kind, "span": asdict(c.span), "clause": c.text or None, **asdict(e)}
+                                                   for c, e in outcome.failures]}
 
 
 def fix_text(src: SourceFile, syntax_only: bool = False) -> tuple[str, list[str]]:
@@ -194,6 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
     checking.add_argument("--level", choices=("L0", "L3"), default="L0", help="L3 also proves the contracts")
     checking.add_argument("--fn", action="append", metavar="NAME", help="with L3: verify only this function")
     checking.set_defaults(run=cmd_check)
+
+    testing = sub.add_parser("test", help="run functions on small arguments and check their contracts")
+    testing.add_argument("paths", nargs="+")
+    testing.add_argument("--json", action="store_true", help="one JSON object per function (schema adder.test/1)")
+    testing.add_argument("--fn", action="append", metavar="NAME", help="test only this function")
+    testing.set_defaults(run=cmd_test)
 
     fix = sub.add_parser("fix", help="apply the mechanical rewrites")
     fix.add_argument("paths", nargs="+")

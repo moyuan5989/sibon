@@ -30,9 +30,9 @@ def _resolved(hint: Any) -> Any:
         elif isinstance(origin, typing.TypeAliasType):
             hint = args[0]
         elif origin is Sequence:
-            return list[args[0]] | tuple[args[0], ...]
+            return types.GenericAlias(list, (args[0],)) | types.GenericAlias(tuple, (args[0], ...))
         elif origin is Mapping:
-            return dict[args[0], args[1]]
+            return types.GenericAlias(dict, args)
         else:
             return type(None) if hint is None else hint
 
@@ -68,17 +68,17 @@ def conforms(value: Any, hint: Any) -> bool:
 def _holds(value: Any, bound: Any) -> bool:
     match bound:
         case annotated_types.Ge(ge=limit):
-            return value >= limit
+            return bool(value >= limit)
         case annotated_types.Gt(gt=limit):
-            return value > limit
+            return bool(value > limit)
         case annotated_types.Le(le=limit):
-            return value <= limit
+            return bool(value <= limit)
         case annotated_types.Lt(lt=limit):
-            return value < limit
+            return bool(value < limit)
         case annotated_types.MinLen(min_length=limit):
-            return len(value) >= limit
+            return bool(len(value) >= limit)
         case annotated_types.MaxLen(max_length=limit):
-            return len(value) <= limit
+            return bool(len(value) <= limit)
         case _:
             return True
 
@@ -103,7 +103,7 @@ class Values:
             for member in args:
                 yield from self.of_size(member, size)
         elif origin in (list, dict) or origin is tuple and args[1:] == (...,):
-            item = tuple[args[0], args[1]] if origin is dict else args[0]
+            item = types.GenericAlias(tuple, args) if origin is dict else args[0]
             for items in self._sequences(item, size):
                 if origin is not dict:
                     yield origin(items)

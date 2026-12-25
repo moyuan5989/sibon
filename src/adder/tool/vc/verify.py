@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from adder.tool.bir.lower import defaults_of, field_defaults
+from adder.tool.replay.failure import Counterexample
 from adder.tool.source import SourceFile, Span
 from adder.tool.types.check import TypedModule
 from adder.tool.types.symbols import Function
@@ -21,8 +22,9 @@ from adder.tool.vc.terms import FALSE, not_, or_
 from adder.tool.vc.theory import Axiom, Unsupported
 from adder.tool.vc.values import Binding, Val
 
-# unproved: some goal is not proved. unknown: only because the solver ran out of resources.
-type Verdict = Literal["proved", "unproved", "unknown", "contradictory", "unsupported"]
+# refuted: a call in CPython breaks some goal. unproved: some goal is not proved. unknown: only because the solver ran
+# out of resources.
+type Verdict = Literal["proved", "refuted", "unproved", "unknown", "contradictory", "unsupported"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,15 +39,27 @@ class Obligations:
 
 
 @dataclass(frozen=True, slots=True)
+class Open:
+    """A goal without a proof."""
+    name: str
+    goal: Goal
+    status: Literal["refuted", "unproved", "unknown"]
+    example: Counterexample | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Report:
     function: str
     span: Span
     verdict: Verdict
-    open: tuple[tuple[str, Goal, Answer], ...] = () # goals without a proof, with their names
+    open: tuple[Open, ...] = ()
     goals: int = 0
     assumed: tuple[Span, ...] = ()                  # `assume(...)` statements that the proof relies on
     relies_on: tuple[str, ...] = ()                 # functions whose contracts it uses, and that are not proved here
     reason: str = ""
+    tried: int = 0                                  # runs of the function in the search for counterexamples
+    unfinished: str | None = None                   # a call that did not end in that search
+    fails: Counterexample | None = None             # a call that fails at none of the open goals
 
 
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
@@ -187,10 +201,9 @@ def goal_names(goals: Sequence[Goal]) -> list[str]:
 def _report(item: Obligations, answers: Sequence[Answer], consistent: Answer | None) -> Report:
     if item.unsupported:
         return Report(item.function, item.span, "unsupported", reason=item.unsupported)
-    left: tuple[tuple[str, Goal, Answer], ...] = tuple(
-        (n, g, a) for n, g, a in zip(goal_names(item.goals), item.goals, answers, strict=True) if a != "proved")
+    left = tuple(Open(n, g, a) for n, g, a in zip(goal_names(item.goals), item.goals, answers, strict=True) if a != "proved")
     verdict: Verdict = "contradictory" if consistent == "proved" else "proved" if not left else \
-        "unproved" if any(a == "unproved" for _, _, a in left) else "unknown"
+        "unproved" if any(o.status == "unproved" for o in left) else "unknown"
     return Report(item.function, item.span, verdict, left, len(item.goals), item.assumed)
 
 

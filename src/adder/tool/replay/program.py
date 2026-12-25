@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import copy
 import dataclasses
+import inspect
 import sys
 import types
 import typing
@@ -15,6 +16,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
+from adder import Mut
 from adder.tool.replay.failure import Claim, Failure
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Formula, Instrument, clauses, function, functions, parameters
 from adder.tool.replay.values import conforms, field_hints
@@ -95,6 +97,7 @@ class Contract:
         if owner:
             hints = {self.params[0]: namespace[owner], **hints}
         self.hints = [hints[p] for p in self.params]
+        self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
         self.result = hints["return"]
         block = contract_block(node)
         body = block.body if block is not None else []
@@ -188,6 +191,16 @@ def _operation(error: Exception) -> tuple[str, ...]:
             return (f"no {type(error).__name__}",)
 
 
+def _frame(depth: int) -> FrameType:
+    """The frame of a caller: 0 is the function that asks."""
+    frame = inspect.currentframe()
+    for _ in range(depth + 1):
+        assert frame is not None
+        frame = frame.f_back
+    assert frame is not None
+    return frame
+
+
 class Monitor:
     """Counts the steps of a run and collects its failures."""
 
@@ -251,7 +264,7 @@ class Monitor:
     def enter(self, name: str, args: tuple[Any, ...]) -> None:
         """A function starts. If the watched function called it, check what the caller owes."""
         self.step()
-        caller = sys._getframe(2)
+        caller = _frame(2)
         program = self.program
         if caller.f_code not in program.codes:
             return
@@ -262,6 +275,8 @@ class Monitor:
             self.fail(kind, program.span_of(caller), text, f"calls {shorten(contract.shown(args))}{why}")
             raise Stop
 
+        if any(a is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
+            wrong("disjoint")
         if not all(map(conforms, args, contract.hints)):
             wrong("refinement")
         for clause in contract.requires:
@@ -282,10 +297,12 @@ class Monitor:
                 frame = program.watched_frame(frame.f_back) if frame is not None else None
 
     def built(self, record: Any) -> None:
-        caller = sys._getframe(3)                               # this method, `__post_init__`, `__init__`
+        caller = _frame(3)                                      # this method, `__post_init__`, `__init__`
+        while caller.f_back is not None and caller.f_globals.get("__name__") == "dataclasses":     # `replace`
+            caller = caller.f_back
         if caller.f_code not in self.program.codes:
             return
-        for name, hint in field_hints(type(record)).items():
+        for name, hint in field_hints(typing.cast(Any, type(record))).items():
             value = getattr(record, name)
             if not conforms(value, hint):
                 self.fail("refinement", self.program.span_of(caller), f"{name}:", f"makes {name} = {shown(value)}")
@@ -294,12 +311,12 @@ class Monitor:
     # --- the state of the watched function -------------------------------------------------------------------
 
     def variables(self) -> dict[str, Any]:
-        frame = self.program.watched_frame(sys._getframe(1))
+        frame = self.program.watched_frame(_frame(1))
         return {n: v for n, v in frame.f_locals.items() if not n.startswith("_adder")} if frame is not None else {}
 
     def state(self) -> str:
         before = dict(zip(self.program.watching.params, self.program.given, strict=True))
-        parts = [f"{n} = {v!r}" for n, v in self.variables().items() if n not in before or v != before[n]]
+        parts = [f"{n} = {v!r}" for n, v in sorted(self.variables().items()) if n not in before or v != before[n]]
         return shorten(f" with {', '.join(parts)}") if parts else ""
 
 

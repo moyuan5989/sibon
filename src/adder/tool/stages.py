@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from adder.tool.bir.borrow import check_borrows
 from adder.tool.bir.lower import lower_module
 from adder.tool.diag import Diagnostic
+from adder.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
@@ -48,6 +49,16 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
 
 
 def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
-    """Verify the functions of a file in which `check` finds nothing."""
+    """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved."""
     with deep_recursion():
-        return verify(src, check_types(src, ast.parse(src.text, filename=src.path)), only)
+        typed = check_types(src, ast.parse(src.text, filename=src.path))
+        return refute(src, typed, verify(src, typed, only))
+
+
+def run_contracts(src: SourceFile, only: Collection[str] | None = None) -> dict[str, Outcome]:
+    """Run the functions of a file in which `check` finds nothing, and compare what they do with their contracts."""
+    with deep_recursion():
+        typed = check_types(src, ast.parse(src.text, filename=src.path))
+        names = [n for n in typed.module.functions if only is None or n in only]
+        outcomes = search_all(src, [Task(n, recursive_callees(typed, n)) for n in names])
+    return dict(zip(names, outcomes, strict=True))

@@ -82,6 +82,11 @@ class Executor:
     def assume(self, *facts: Term) -> None:
         self.state = self.now.knowing(*facts)
 
+    def missing(self, kind: str, span: Span, text: str) -> None:
+        """Record that a goal cannot even be stated. Nothing follows from it."""
+        if not self.pure:
+            self.goals.append(Goal(kind, span, text, (), FALSE))
+
     def prove(self, kind: str, claim: Term, span: Span, text: str) -> None:
         """Record a goal, and rely on it from here on."""
         if self.pure:
@@ -678,7 +683,7 @@ class Executor:
             return
         smaller = self.context.measure(self, name, given)
         if smaller is None or self.measure is None or len(smaller) != len(self.measure):
-            self.prove("termination", FALSE, span, f"{text}: a recursive function needs `decreases(...)`")
+            self.missing("termination", span, f"{text}: a recursive function needs `decreases(...)`")
             return
         self.prove("termination", lexicographic(smaller, self.measure), span, text)
 
@@ -1156,11 +1161,12 @@ class Executor:
 
         def at(state: State, point: str) -> State:
             if point == "end":
+                if not measure:
+                    self.missing("termination", stmt.span, "the loop needs `decreases(...)`")
+                    return state
                 with self.aside(state, pure=False):
                     ended = [self.formula(f, self.now.env) for f in measure]
-                    claim = lexicographic(ended, started) if measure else FALSE
-                    self.prove("termination", claim, stmt.span, "the loop ends: `decreases(...)` gets smaller"
-                               if measure else "the loop needs `decreases(...)`")
+                    self.prove("termination", lexicographic(ended, started), stmt.span, "the loop ends: `decreases(...)` gets smaller")
             return state
 
         self.loop(invariants, assigned((stmt,)), round_, at)
