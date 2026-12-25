@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 INDEX_LIMIT = 2**63
 MAX_POWER = 4
+UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
 _TOTAL_TEXT_METHODS = frozenset({
     "startswith", "endswith", "find", "rfind", "count", "removeprefix", "removesuffix", "strip", "lstrip", "rstrip",
     "upper", "lower", "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
@@ -49,9 +50,9 @@ class Goal:
 
 
 class Executor:
-    """`unfolding`: functions whose applications must not be unfolded again, because their definition is being built."""
+    """`unfolding`: how often the functions whose definition is being built can still be unfolded."""
 
-    def __init__(self, context: Context, function: str, pure: bool = False, unfolding: frozenset[str] = frozenset()) -> None:
+    def __init__(self, context: Context, function: str, pure: bool = False, unfolding: Mapping[str, int] | None = None) -> None:
         self.context = context
         self.theory = context.theory
         self.values = context.values
@@ -65,7 +66,7 @@ class Executor:
         self.handling: list[Exit] = []
         self.measure: tuple[Term, ...] | None = None
         self.pure = pure
-        self.unfolding = unfolding
+        self.unfolding = unfolding or {}
         self.depth = 0
 
     # --- the current state --------------------------------------------------------------------------------
@@ -705,7 +706,7 @@ class Executor:
             self.raised(name, given, after, changed, asserts, span, text)
         if plain:
             terms = [given[p.name].term for p in fn.params]
-            result = Val(self.context.apply(name, terms, name in self.unfolding), fn.result)
+            result = Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
         else:
             result = self.unknown(name, fn.result)
             self.assume(self.context.result_condition(fn, result))

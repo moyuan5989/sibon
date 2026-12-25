@@ -93,3 +93,23 @@ def test_axiom(axiom: Axiom) -> None:
         if seed >= 40 and relevant >= 40:
             return
     raise AssertionError(f"{axiom.label} was hardly tested: {relevant}")
+
+
+def test_a_function_is_not_assumed_in_its_own_proof() -> None:
+    """Also if it leads back to itself only through another function."""
+    src = SourceFile("program.py", """\
+# adder: 2027
+def even(n: int) -> bool:
+    return n == 0 or odd(n - 1)
+
+
+def odd(n: int) -> bool:
+    return n != 0 and even(n - 1)
+
+
+def outside(n: int) -> bool:
+    return even(n)
+""")
+    context = Context(src, check_types(src))
+    assert context.axioms_for("even", None) == []
+    assert {a.label for a in context.axioms_for("outside", None)} >= {"definition even", "folding even", "definition odd", "folding odd"}

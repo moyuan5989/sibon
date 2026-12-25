@@ -4,7 +4,7 @@ from typing import Annotated
 
 from annotated_types import Ge, Le, Lt
 
-from adder import SPEC, decreases, ensures, implies, invariant, lemma, raises, requires
+from adder import SPEC, decreases, ensures, ghost, implies, invariant, lemma, raises, requires
 
 LIMIT = 100
 WIDTH = LIMIT // 7 + 1
@@ -152,3 +152,44 @@ def count_down(n: int) -> int:
             break
         n -= 1
     return n
+
+
+@ghost
+def halves(n: int) -> bool:
+    if SPEC:
+        requires(n >= 0)
+        decreases(n)
+    return n == 0 or leaves_one(n - 1)
+
+
+@ghost
+def leaves_one(n: int) -> bool:
+    if SPEC:
+        requires(n >= 0)
+        decreases(n)
+    return n != 0 and halves(n - 1)
+
+
+@lemma
+def two_steps(n: int) -> None:
+    if SPEC:
+        requires(n >= 2)
+        ensures(halves(n) == halves(n - 2))
+
+
+@ghost
+def total(xs: tuple[int, ...], start: int) -> int:
+    if SPEC:
+        requires(0 <= start < len(xs))
+        decreases(len(xs) - start)
+    return xs[start] if start == len(xs) - 1 else xs[start] + total(xs, start + 1)
+
+
+@lemma
+def total_append(xs: tuple[int, ...], start: int, x: int) -> None:
+    if SPEC:
+        requires(0 <= start < len(xs))
+        ensures(total(xs + (x,), start) == total(xs, start) + x)
+        decreases(len(xs) - start)
+    if start < len(xs) - 1:
+        total_append(xs, start + 1, x)

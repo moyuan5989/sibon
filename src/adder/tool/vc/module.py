@@ -11,7 +11,7 @@ from adder.tool.types.check import TypedModule, components
 from adder.tool.types.symbols import Function
 from adder.tool.types.ty import Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
-from adder.tool.vc.execute import Executor
+from adder.tool.vc.execute import UNFOLDINGS, Executor
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
@@ -31,6 +31,14 @@ class Image:
     captured: tuple[Term, ...]
 
 
+def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """For each function that can lead back to itself, the functions on the way."""
+    groups: dict[int, set[str]] = {}
+    for name, number in components(calls).items():
+        groups.setdefault(number, set()).add(name)
+    return {n: group for group in groups.values() for n in group if len(group) > 1 or n in calls.get(n, ())}
+
+
 class Context:
     def __init__(self, src: SourceFile, typed: TypedModule) -> None:
         self.src = src
@@ -42,7 +50,7 @@ class Context:
         self.functions = {fn.name: fn for fn in (
             *typed.module.functions.values(), *(m for r in typed.module.records.values() for m in r.methods.values()))}
         self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term)
-        self.components = components(typed.calls)
+        self._cycles = _cycles(typed.calls)
         self.definitions: set[Term] = set()             # equations that define a new constant
         self.counter = 0
         self._contracts: dict[str, Contract] = {}
@@ -93,9 +101,7 @@ class Context:
 
     def recursive(self, caller: str, callee: str) -> bool:
         """Whether a call of `callee` in `caller` can lead back to `caller`."""
-        mine = self.components.get(caller)
-        return mine is not None and mine == self.components.get(callee) and (
-            caller != callee or caller in self.typed.calls.get(caller, ()))
+        return callee in self._cycles.get(caller, ())
 
     def measure(self, executor: Executor, name: str, given: Mapping[str, Val]) -> tuple[Term, ...] | None:
         measure = self.contract(name).decreases
@@ -127,9 +133,9 @@ class Context:
 
     # --- functions as symbols --------------------------------------------------------------------------------
 
-    def apply(self, name: str, args: Sequence[Term], folded: bool = False) -> Term:
-        """The result of a function without effects. A folded application does not trigger its definition."""
-        symbol = f"fn.{name}.folded" if folded else f"fn.{name}"
+    def apply(self, name: str, args: Sequence[Term], depth: int = UNFOLDINGS) -> Term:
+        """The result of a function without effects. `depth`: how many times its definition can be unfolded from here."""
+        symbol = f"fn.{name}" if depth == UNFOLDINGS else f"fn.{name}.{depth}"
         if symbol not in self.theory.functions:
             fn = self.functions[name]
             self.theory.declare(symbol, [self.theory.sort(p.ty) for p in fn.params], self.theory.sort(fn.result))
@@ -184,20 +190,22 @@ class Context:
                              *(executor.formula(c, env, bound) for c in self.contract(name).ensures)))
         except Unsupported:
             return []                                                   # a caller finds out by itself
-        needs = (frozenset({f"fn.{name}"}),)
         variables_ = [v for v in args if v.kind == "var"]
         found: list[Axiom] = []
 
         def add(label: str, body: Term) -> None:
             if body != TRUE:
-                found.append(Axiom(f"{label} {name}", quantify("forall", variables_, body, [(applied.term,)]), needs))
+                found.append(Axiom(f"{label} {name}", quantify("forall", variables_, body, [(applied.term,)]), (frozenset({applied.term.op}),)))
 
         add("contract", implies(guard, promised))
-        value = self._definition(fn, bound, guard)
-        if value is not None:
+        for depth in range(UNFOLDINGS, 0, -1) if self.recursive(name, name) else (UNFOLDINGS,):
+            applied = Val(self.apply(name, args, depth), fn.result)
+            value = self._definition(fn, bound, guard, depth)
+            if value is None:
+                break
             add("definition", implies(guard, eq(applied.term, value)))
             if self.recursive(name, name):
-                add("folding", eq(applied.term, self.apply(name, args, folded=True)))
+                add("folding", eq(applied.term, self.apply(name, args, depth - 1)))
         return found
 
     def _normal(self, executor: Executor, fn: Function, given: Mapping[str, Val]) -> Term:
@@ -212,12 +220,12 @@ class Context:
             executor.assume(not_(self.raise_condition(executor, fn.name, declared, given)))
         return and_(executor.now.facts)
 
-    def _definition(self, fn: Function, given: Mapping[str, Val], guard: Term) -> Term | None:
-        """The body as a term, if it has no loops."""
+    def _definition(self, fn: Function, given: Mapping[str, Val], guard: Term, depth: int) -> Term | None:
+        """The body as a term, if it has no loops. Calls that lead back to the function can be unfolded once less."""
         if fn.trusted:
             return None
         group = frozenset(n for n in self.functions if self.recursive(fn.name, n))
-        executor = Executor(self, fn.name, pure=True, unfolding=group)
+        executor = Executor(self, fn.name, pure=True, unfolding=dict.fromkeys(group, depth - 1))
         executor.state = State(given).knowing(guard)
         try:
             return executor.result_term(self.lowerer.function(fn).body, fn.result)
