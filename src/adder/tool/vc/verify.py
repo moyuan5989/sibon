@@ -18,7 +18,7 @@ from adder.tool.vc.execute import Executor, Goal
 from adder.tool.vc.module import MODULE, Context
 from adder.tool.vc.solver import Answer, query, solve_all
 from adder.tool.vc.state import Exit, State
-from adder.tool.vc.terms import FALSE, conjuncts, not_, or_
+from adder.tool.vc.terms import FALSE, Term, conjuncts, not_, or_
 from adder.tool.vc.theory import Axiom, Unsupported
 from adder.tool.vc.values import Binding, Val
 
@@ -217,16 +217,28 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
 
 def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
     """Decide every goal. If the solver finds no proof of a conjunction, it gets the parts, each with the ones before it."""
-    answers = solve_all([query(context.theory, g.facts, g.claim, axioms) for g, axioms in goals])
+    answers = _decide(context, [(g.facts, g.claim, axioms) for g, axioms in goals])
     parts = {i: conjuncts(goals[i][0].claim) for i, answer in enumerate(answers) if answer != "proved"}
-    again = [(i, query(context.theory, (*goals[i][0].facts, *claims[:n]), claim, goals[i][1]))
+    again = [(i, ((*goals[i][0].facts, *claims[:n]), claim, goals[i][1]))
              for i, claims in parts.items() if len(claims) > 1 for n, claim in enumerate(claims)]
     found: dict[int, list[Answer]] = {}
-    for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
+    for (i, _), answer in zip(again, _decide(context, [part for _, part in again]), strict=True):
         found.setdefault(i, []).append(answer)
     for i, each in found.items():
         if all(a == "proved" for a in each):
             answers[i] = "proved"
+    return answers
+
+
+def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
+    """Whether the facts imply each claim. If they are too much for the solver, it gets only those related to the claim."""
+    theory = context.theory
+    answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
+    fewer = {i: theory.focus(claims[i][0], claims[i][1]) for i, answer in enumerate(answers) if answer == "unknown"}
+    again = [(i, query(theory, facts, *claims[i][1:])) for i, facts in fewer.items() if len(facts) < len(claims[i][0])]
+    for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
+        if answer == "proved":
+            answers[i] = answer
     return answers
 
 

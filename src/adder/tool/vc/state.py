@@ -78,6 +78,8 @@ class Order:
                 return True
             if t.op in ("+", "*") and all(self._simple(a) for a in t.args):
                 return True
+            if t.op == "-" and len(t.args) == 2 and self._reaches(t.args[1], t.args[0]):
+                return True
             stack.extend(self.below.get(t, ()))
         return False
 
@@ -89,6 +91,9 @@ class Order:
                                                  for b in self.below.get(term, ()))
 
     def at_most(self, low: Term, high: Term) -> bool:
+        return self._reaches(low, high) or value_of(low) == 0 and self.nonnegative(high)
+
+    def _reaches(self, low: Term, high: Term) -> bool:
         seen: set[Term] = set()
         stack = [low]
         while stack:
@@ -98,7 +103,7 @@ class Order:
             if t not in seen:
                 seen.add(t)
                 stack.extend(self.above.get(t, ()))
-        return value_of(low) == 0 and self.nonnegative(high)
+        return False
 
 
 def path_condition(state: State) -> Term:

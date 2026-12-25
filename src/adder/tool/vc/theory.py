@@ -44,6 +44,13 @@ class Axiom:
     needs: tuple[frozenset[str], ...]
 
 
+# What sequences and dictionaries consist of. Other functions, such as `sorted` or those of a program, are derived.
+_BASIC = frozenset({
+    "nil", "len", "at", "append", "concat", "take", "drop", "update", "equal", "range",
+    "empty", "has", "get", "keys", "values", "place", "set", "without", "merged", "same",
+})
+
+
 def symbols_of(terms: Iterable[Term]) -> frozenset[str]:
     return frozenset(t.op for t in subterms(terms) if t.kind == "app")
 
@@ -538,6 +545,14 @@ class Theory:
             chosen.update(added)
             for i in added:
                 known |= symbols_of([waiting[i].formula])
+
+    def focus(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
+        """The facts, without those about derived functions that the claim does not mention."""
+        def derived(name: str) -> bool:
+            return bool(self.functions.get(name, ((), ""))[0]) and name.split(".")[0] not in _BASIC
+
+        known = symbols_of([claim])
+        return tuple(f for f in facts if not any(derived(n) for n in symbols_of([f]) - known))
 
 
 def fits(sort: str, x: Term) -> Term:

@@ -49,6 +49,23 @@ class Goal:
     claim: Term
 
 
+def from_start(term: Term) -> Term:
+    """The term as if no index in it were negative. It serves in patterns, which need not occur in what they are for."""
+    done: dict[Term, Term] = {}
+
+    def visit(t: Term) -> Term:
+        if not t.args:
+            return t
+        if t not in done:
+            if t.op == "ite" and t.args[0] == compare("<", t.args[2], num(0)):
+                done[t] = visit(t.args[2])
+            else:
+                done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, t.patterns)
+        return done[t]
+
+    return visit(term)
+
+
 class Executor:
     """`unfolding`: how often the functions whose definition is being built can still be unfolded."""
 
@@ -562,7 +579,7 @@ class Executor:
         """Patterns: applications of declared functions that together contain every bound variable."""
         wanted = frozenset(bound)
         candidates: list[tuple[Term, frozenset[Term]]] = []
-        for term in subterms([body]):
+        for term in subterms([from_start(body)]):
             if term.op not in self.theory.functions or term.sort == BOOL_SORT and term.op.startswith("equal."):
                 continue
             inside = frozenset(variables(term)) & wanted

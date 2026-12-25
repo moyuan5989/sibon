@@ -278,3 +278,27 @@ def slices(xs: tuple[int, ...], n: int) -> None:
         assert (xs + (n,))[:n] == xs[:n]
         assert (xs + (n,))[n:] == xs[n:] + (n,)
         assert (xs + xs)[n:] == xs[n:] + xs
+
+
+def end_of_upper_half(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(len(xs) > 0)
+        requires(all(xs[i] >= 0 for i in range(len(xs) // 2, len(xs))))
+        ensures(lambda r: r >= 0)
+    return xs[len(xs) - 1]
+
+
+def largest_of_sorted_end(xs: tuple[int, ...], k: int) -> int:
+    if SPEC:
+        requires(0 < k <= len(xs))
+        requires(all(xs[i] <= xs[j] for i in range(len(xs) - k, len(xs)) for j in range(i, len(xs))))
+        ensures(lambda r: all(xs[i] <= r for i in range(len(xs) - k, len(xs))))
+    return xs[len(xs) - 1]
+
+
+def padded(xs: tuple[int, ...], n: int) -> tuple[int, ...]:
+    if SPEC:
+        requires(0 <= n < 1000)
+        ensures(lambda r: len(r) == len(xs) + n)
+        ensures(lambda r: all(r[i] == 0 for i in range(len(xs), len(r))))
+    return xs + (0,) * n

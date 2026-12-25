@@ -1,6 +1,6 @@
 # adder: 2027
 """Loops whose invariants name the loop counter, and sorting: every function is proved."""
-from adder import SPEC, done, ensures, implies, invariant, requires
+from adder import SPEC, done, ensures, implies, invariant, lemma, requires
 
 
 def distance(a: int, b: int) -> int:
@@ -155,3 +155,38 @@ def vowels_by_letter(s: str) -> int:
             invariant(n == sum(s.count(w) for w in done("aeiou")))
         n += s.count(v)
     return n
+
+
+@lemma
+def swap_neighbours(a: tuple[int, ...], j: int) -> None:
+    if SPEC:
+        requires(0 <= j < len(a) - 1)
+        ensures(sorted(a[:j] + (a[j + 1], a[j]) + a[j + 2:]) == sorted(a))
+        assert a == a[:j] + (a[j], a[j + 1]) + a[j + 2:]
+
+
+def sort_neighbours(v: tuple[int, ...]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: all(r[i] <= r[j] for i in range(len(r)) for j in range(i, len(r))))
+        ensures(lambda r: sorted(r) == sorted(v))
+    r = list(v)
+    n = len(r)
+    for i in range(n):
+        if SPEC:
+            invariant(0 <= i <= n and n == len(r) and sorted(r) == sorted(v))
+            invariant(all(r[a] <= r[b] for a in range(n - i, n) for b in range(a, n)))
+            invariant(all(r[a] <= r[b] for a in range(0, n - i) for b in range(n - i, n)))
+        for j in range(n - 1 - i):
+            if SPEC:
+                invariant(0 <= j <= n - 1 - i and n == len(r) and sorted(r) == sorted(v))
+                invariant(all(r[a] <= r[b] for a in range(n - i, n) for b in range(a, n)))
+                invariant(all(r[a] <= r[b] for a in range(0, n - i) for b in range(n - i, n)))
+                invariant(all(r[a] <= r[j] for a in range(0, j)))
+            if r[j] > r[j + 1]:
+                if SPEC:
+                    before = tuple(r)
+                r[j], r[j + 1] = r[j + 1], r[j]
+                if SPEC:
+                    assert tuple(r) == before[:j] + (before[j + 1], before[j]) + before[j + 2:]
+                    swap_neighbours(before, j)
+    return r
