@@ -288,6 +288,17 @@ class Theory:
              (at(s, i), drop(s, n)))
         rule("drop_ends", [s, n], and_((implies(eq(n, size(s)), eq(drop(s, n), nil)), implies(eq(n, zero), eq(drop(s, n), s)))),
              drop(s, n))
+        # Slices of slices, and slices of what was put together. Each rule moves a slice inwards, so none can go on forever.
+        m = var("m", INT)
+        rule("take_take", [s, n, m], implies(and_((within, zero <= m, m <= n)), eq(take(take(s, n), m), take(s, m))), take(take(s, n), m))
+        rest = and_((within, zero <= m, m <= size(s) - n))
+        rule("drop_drop", [s, n, m], implies(rest, eq(drop(drop(s, n), m), drop(s, n + m))), drop(drop(s, n), m))
+        rule("take_drop", [s, n, m], implies(rest, eq(take(drop(s, n), m), drop(take(s, n + m), n))), take(drop(s, n), m))
+        rule("take_append", [s, x, n], implies(within, eq(take(append(s, x), n), take(s, n))), take(append(s, x), n))
+        rule("drop_append", [s, x, n], implies(within, eq(drop(append(s, x), n), append(drop(s, n), x))), drop(append(s, x), n))
+        rule("take_concat", [s, t, n], implies(within, eq(take(concat(s, t), n), take(s, n))), take(concat(s, t), n))
+        rule("drop_concat", [s, t, n], implies(within, eq(drop(concat(s, t), n), concat(drop(s, n), t))), drop(concat(s, t), n))
+
         equal = self.on("equal", s, t)
         same = quantify("forall", [i], implies(inside, eq(at(s, i), at(t, i))), [(at(s, i),), (at(t, i),)])
         rule("equal", [s, t], eq(equal, and_((eq(size(s), size(t)), same))), equal)

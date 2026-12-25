@@ -1,6 +1,6 @@
 # adder: 2027
 """Tuples and lists: every function is proved."""
-from adder import SPEC, Mut, done, ensures, implies, invariant, old, raises, requires, decreases
+from adder import SPEC, Mut, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
 
 
 def is_sorted(xs: tuple[int, ...]) -> bool:
@@ -234,3 +234,47 @@ def remove_all(xs: Mut[list[int]]) -> int:
         xs.pop()
         count += 1
     return count
+
+
+@ghost
+def evens(xs: tuple[int, ...]) -> int:
+    """How many even numbers there are, counted from the end."""
+    if SPEC:
+        decreases(len(xs))
+    if len(xs) == 0:
+        return 0
+    return evens(xs[:-1]) + (1 if xs[-1] % 2 == 0 else 0)
+
+
+@lemma
+def evens_step(xs: tuple[int, ...], k: int) -> None:
+    if SPEC:
+        requires(0 <= k < len(xs))
+        ensures(evens(xs[:k + 1]) == evens(xs[:k]) + (1 if xs[k] % 2 == 0 else 0))
+
+
+def count_evens(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        ensures(lambda r: r == evens(xs))
+    count = 0
+    for i in range(len(xs)):
+        if SPEC:
+            invariant(0 <= i <= len(xs))
+            invariant(count == evens(xs[:i]))
+            evens_step(xs, i)
+        if xs[i] % 2 == 0:
+            count += 1
+    return count
+
+
+def slices(xs: tuple[int, ...], n: int) -> None:
+    if SPEC:
+        requires(0 <= n <= len(xs))
+        m = n // 2
+        assert xs[:n][:m] == xs[:m]
+        assert xs[m:][n - m:] == xs[n:]
+        assert xs[m:n][:n - m] == xs[m:n]
+        assert xs[m:][:n - m] == xs[m:n]
+        assert (xs + (n,))[:n] == xs[:n]
+        assert (xs + (n,))[n:] == xs[n:] + (n,)
+        assert (xs + xs)[n:] == xs[n:] + xs
