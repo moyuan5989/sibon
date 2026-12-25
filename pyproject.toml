@@ -22,7 +22,7 @@ venvPath = "."
 venv = ".venv"
 extraPaths = ["src", "conformance", "experiments", "experiments/e2"]
 include = ["src", "examples", "tests", "experiments", "conformance/fuzz_types.py", "conformance/fuzz_values.py", "conformance/programs.py", "conformance/names.py", "conformance/flow.py", "conformance/logic.py", "conformance/fuzz_proofs.py"]
-exclude = ["experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
+exclude = ["experiments/e1/tasks", "experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
 defineConstant = { SPEC = true }
 
 [tool.mypy]
