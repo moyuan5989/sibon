@@ -38,7 +38,7 @@ type checker does not support yet; nothing is wrong with it.
   you were asked to. If you cannot meet a contract, say which one and why.
 - `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.
 
-## Calling Python libraries
+## Ordinary Python on either side
 
 Call a library in the body of a `@trusted` function. The body is any Python; the contract is what proofs rely on:
 
@@ -58,6 +58,10 @@ def read_amount(text: str) -> int:
 - Promise little. A contract that is too weak leaves a goal open; one that is too strong makes proofs false.
 - `adder check` and `adder test` do not run the body: they invent results that the contract allows, and a failure
   shows them. `adder test --run-trusted` runs the body, without a sandbox.
+
+Ordinary Python imports an Adder module and calls it. Nothing checks `requires` there, so wrap the function:
+`split = guarded(payout.split)`, with `guarded` from `adder.guard`. It raises `BrokenContract` instead of calling the
+function with arguments that the proof does not cover.
 
 ## Where specifications go
 

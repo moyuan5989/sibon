@@ -1,0 +1,198 @@
+"""Calls from ordinary Python: what `guarded` lets through, and what goes wrong without it."""
+import importlib.util
+import subprocess
+import sys
+from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from adder import clone
+from adder.guard import BrokenContract, guarded
+from adder.tool.source import SourceFile
+from adder.tool.stages import check, prove
+
+ROOT = Path(__file__).resolve().parents[2]
+TEXT = """\
+# adder: 2027
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Annotated
+
+from annotated_types import Ge
+
+from adder import SPEC, Mut, Own, clone, done, ensures, invariant, requires
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    size: Annotated[int, Ge(1)]
+
+    def half(self, by: int = 2) -> int:
+        if SPEC:
+            requires(by > 0)
+        return self.size // by
+
+
+def per(total: int, items: tuple[Item, ...], *, spare: int = 0) -> int:
+    if SPEC:
+        requires(len(items) + spare > 0)
+    return total // (len(items) + spare)
+
+
+def first_row_grows(rows: list[list[int]]) -> int:
+    if SPEC:
+        requires(len(rows) == 2)
+        ensures(lambda r: r == len(rows[1]))
+    mine = clone(rows)
+    mine[0].append(1)
+    return len(mine[1])
+
+
+def copy_into(xs: Mut[list[int]], ys: Sequence[int]) -> None:
+    if SPEC:
+        ensures(len(xs) == len(ys) + 1)
+    xs.clear()
+    for y in ys:
+        if SPEC:
+            invariant(len(xs) == len(done(ys)))
+        xs.append(y)
+    xs.append(0)
+
+
+def grow_first(rows: Mut[list[list[int]]]) -> None:
+    if SPEC:
+        requires(len(rows) == 2)
+        ensures(len(rows) == 2)
+    rows[0].append(1)
+
+
+def take(xs: Own[list[int]]) -> list[int]:
+    xs.append(0)
+    return xs
+
+
+def count(table: dict[str, int]) -> int:
+    return len(table)
+
+
+def first(xs: tuple[int, ...]) -> int:
+    if SPEC:
+        requires(xs[0] > 0)
+    return 1
+"""
+
+
+@pytest.fixture(scope="module")
+def module(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
+    path = tmp_path_factory.mktemp("guard") / "guarded_example.py"
+    path.write_text(TEXT)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    loaded: ModuleType = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = loaded
+    spec.loader.exec_module(loaded)
+    yield loaded
+    del sys.modules[path.stem]
+
+
+def test_the_functions_are_proved() -> None:
+    src = SourceFile("example.py", TEXT)
+    assert check(src) == []
+    assert {r.function for r in prove(src) if r.verdict != "proved"} == {"first"}       # `xs[0]` can fail
+
+
+def test_allowed_calls_behave_as_before(module: Any) -> None:
+    item = module.Item(3)
+    assert guarded(module.per)(10, (item,)) == 10
+    assert guarded(module.per)(10, items=(), spare=5) == 2
+    assert guarded(module.Item.half)(item) == 1
+    assert guarded(module.count)({"a": 1}) == 1
+    with pytest.raises(TypeError, match="missing a required argument"):
+        guarded(module.per)(10)
+    assert guarded(module.per).__name__ == "per"
+
+
+NOT_ALLOWED: list[tuple[str, tuple[Any, ...], str]] = [
+    ("per", (1, ()), "requires len(items) + spare > 0"),
+    ("per", (True, ()), "`total` does not have the type"),
+    ("per", (1, []), "`items` does not have the type"),
+    ("count", (defaultdict(int),), "`table` does not have the type"),
+    ("count", ({"a": None},), "`table` does not have the type"),
+    ("first", ((0,),), "requires xs[0] > 0"),
+    ("first", ((),), "cannot be evaluated"),
+]
+
+
+@pytest.mark.parametrize(("name", "args", "message"), NOT_ALLOWED)
+def test_arguments_that_are_not_allowed(module: Any, name: str, args: tuple[Any, ...], message: str) -> None:
+    with pytest.raises(BrokenContract) as caught:
+        guarded(getattr(module, name))(*args)
+    assert message in str(caught.value) and str(caught.value).startswith(f"{name}(")
+
+
+def test_a_record_with_a_field_that_breaks_its_refinement(module: Any) -> None:
+    with pytest.raises(BrokenContract):
+        guarded(module.per)(1, (module.Item(0),))
+
+
+def test_sharing_matters_only_for_what_changes(module: Any) -> None:
+    row: list[int] = []
+    assert module.first_row_grows([row, row]) == 0              # `clone` separates the rows
+    assert guarded(module.first_row_grows)([row, row]) == 0
+    xs = [1, 2]
+    with pytest.raises(BrokenContract, match="reachable in two ways"):
+        guarded(module.copy_into)(xs, xs)
+    with pytest.raises(BrokenContract, match="reachable in two ways"):
+        guarded(module.grow_first)([row, row])
+    assert xs == [1, 2] and row == []
+    guarded(module.copy_into)(xs, (7,))
+    assert xs == [7, 0]
+
+
+def test_what_a_function_takes_over_is_copied(module: Any) -> None:
+    xs = [1]
+    assert guarded(module.take)(xs) == [1, 0] and xs == [1]
+
+
+@pytest.mark.parametrize("function", [len, subprocess.run, lambda: 0])
+def test_only_functions_of_adder_modules(function: Any) -> None:
+    with pytest.raises(TypeError, match="is not a function of an Adder module"):
+        guarded(function)
+
+
+def test_the_solver_is_not_loaded() -> None:
+    code = "import sys, adder.guard; print('z3' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout == "False\n"
+
+
+def test_the_example_program() -> None:
+    def run(text: str) -> tuple[int, str, str]:
+        found = subprocess.run([sys.executable, ROOT / "examples" / "interop" / "main.py"], input=text, capture_output=True, text=True)
+        return found.returncode, found.stdout, found.stderr
+
+    assert run('{"cents": 100, "shares": {"ada": 1, "bob": 2, "eve": 3}}') == (0, "ada: 16\nbob: 34\neve: 50\n", "")
+    for bad in ("", "[]", '{"cents": -1, "shares": {"a": 1}}', '{"cents": 1, "shares": {}}', '{"cents": 1, "shares": {"a": true}}'):
+        code, out, error = run(bad)
+        assert code == 1 and out == "" and error.startswith("bad request: "), bad
+
+
+# --- clone ------------------------------------------------------------------------------------------------------------
+
+@dataclass(slots=True)
+class Box:
+    items: list[int]
+
+
+def test_clone_shares_nothing() -> None:
+    row = [1]
+    value = ([row, row], {"a": row}, Box(row), {3})
+    copied = clone(value)
+    assert copied == value
+    parts = [copied[0][0], copied[0][1], copied[1]["a"], copied[2].items]
+    assert len({id(p) for p in [*parts, row]}) == 5
+    assert copied[3] is not value[3]

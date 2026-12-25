@@ -11,7 +11,9 @@ Calling a specification function at run time is a bug in the caller (spec code o
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Annotated, Any, NoReturn, Protocol, overload
+from dataclasses import fields, is_dataclass
+from types import NoneType
+from typing import Annotated, Any, NoReturn, Protocol, cast, overload
 
 __all__ = [
     "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
@@ -168,11 +170,31 @@ def trace(*values: object) -> None:
 def clone[T](value: T, /) -> T:
     """An independent copy of a mutable value. In the value semantics this is the identity
     function; at run time it is a deep copy, so the result shares no mutable state with `value`.
+    Two parts of the result do not share any either, unlike after ``copy.deepcopy``. That matters
+    only if ordinary Python passes in such a value.
 
     Not available on a type that contains a capability: a capability stands for an external
     resource, and copying the object does not copy the resource."""
+    return cast(T, _copied(value))
+
+
+def _copied(value: Any) -> Any:
+    cls = cast(Any, type(value))
+    if cls is list:
+        return [_copied(item) for item in value]
+    if cls is dict:
+        return {key: _copied(item) for key, item in value.items()}
+    if cls is tuple:
+        return tuple([_copied(item) for item in value])
+    if cls in (int, bool, str, NoneType) or is_dataclass(cls) and getattr(cls, "__dataclass_params__").frozen:
+        return value                            # a frozen record has only values in it
     import copy
-    return copy.deepcopy(value)
+    if not is_dataclass(cls):
+        return copy.deepcopy(value)
+    result = copy.copy(value)
+    for part in fields(cls):
+        setattr(result, part.name, _copied(getattr(value, part.name)))
+    return result
 
 
 # --- capabilities --------------------------------------------------------------------------------
