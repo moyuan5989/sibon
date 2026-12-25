@@ -462,10 +462,19 @@ class Theory:
             low, high = self.at(whole, i), self.at(whole, j)
             ordered = low <= high if element == INT else not_(self.on("lt", high, low))
             self.axiom(f"len_{name}", [t], eq(self.length(whole), self.length(t)), whole)
-            self.axiom(f"count_{name}", [t, x], eq(self.on("count", whole, x), self.on("count", t, x)), self.on("count", whole, x))
-            self.axiom(f"contains_{name}", [t, x], eq(self.contains(whole, x), self.contains(t, x)), self.contains(whole, x))
-            self.axiom(f"element_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(t, low)), low)
+            for label, holds in ("count", self.on("count", whole, x)), ("contains", self.contains(whole, x)):
+                same = self.on(label, t, x)
+                self.axiom(f"{label}_{name}", [t, x], eq(holds, same), holds, (same, whole))
+            for label, a, b in ("element", whole, t), ("origin", t, whole):
+                self.axiom(f"{label}_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(b, self.at(a, i))),
+                           self.at(a, i) if a == whole else (self.at(a, i), whole))
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
+            # The same length, and every element of `t` as often in `u`, so there is no room in `u` for anything else.
+            u, item = var("u", s.sort), self.at(t, i)
+            differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
+                               [(item,)])
+            self.axiom(f"permutation_{name}", [t, u], or_((eq(whole, self.call(name, u)), not_(eq(self.length(t), self.length(u))), differs)),
+                       (whole, self.call(name, u)))
         return self.call(name, s)
 
     def extremum(self, which: str, s: Term) -> Term:

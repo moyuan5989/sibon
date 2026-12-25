@@ -60,7 +60,8 @@ def declare_map(theory: Theory, sort: str, key: str, value: str) -> None:
     rule("value_of", [d, k], implies(has(d, k), eq(at(values(d), place), get(d, k))), (get(d, k), values(d)))
 
     rule("has_empty", [k], not_(has(empty, k)), has(empty, k))
-    rule("keys_empty", [], and_((eq(keys(empty), theory.nil(keys_sort)), eq(values(empty), theory.nil(values_sort)))))
+    rule("keys_empty", [], eq(keys(empty), theory.nil(keys_sort)), keys(empty))
+    rule("values_empty", [], eq(values(empty), theory.nil(values_sort)), values(empty))
 
     new = theory.on("set", d, k, v)
     rule("set", [d, k, v], and_((has(new, k), eq(get(new, k), v))), new)
