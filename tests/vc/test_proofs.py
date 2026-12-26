@@ -38,6 +38,78 @@ def test_correct_programs_are_proved(path: Path) -> None:
         assert wrong is None and runs > 10, (name, wrong, runs)
 
 
+COMMON_SUBSEQUENCE = '''\
+# adder: 2027
+from adder import SPEC, decreases, ensures, ghost, invariant, lemma, requires
+
+
+@ghost
+def common(s: str, t: str) -> int:
+    if SPEC:
+        decreases(len(s) + len(t))
+    if len(s) == 0 or len(t) == 0:
+        return 0
+    if s[len(s) - 1] == t[len(t) - 1]:
+        return 1 + common(s[:len(s) - 1], t[:len(t) - 1])
+    return max(common(s[:len(s) - 1], t), common(s, t[:len(t) - 1]))
+
+
+@lemma
+def one_step(s: str, t: str, a: int, b: int) -> None:
+    if SPEC:
+        requires(1 <= a <= len(s) and 1 <= b <= len(t))
+        ensures(common(s[:a], t[:b]) == (1 + common(s[:a - 1], t[:b - 1]) if s[a - 1] == t[b - 1]
+                                         else max(common(s[:a - 1], t[:b]), common(s[:a], t[:b - 1]))))
+
+
+@lemma
+def nothing_in_common(s: str, t: str) -> None:
+    if SPEC:
+        ensures(all(common(s[:0], t[:k]) == 0 for k in range(len(t) + 1)))
+
+
+@lemma
+def nothing_in_nothing(s: str, t: str) -> None:
+    if SPEC:
+        ensures(common(s, t[:0]) == 0)
+
+
+def longest_common(s: str, t: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == common(s, t))
+    n = len(s)
+    m = len(t)
+    if SPEC:
+        nothing_in_common(s, t)
+    row: tuple[int, ...] = tuple(0 for _ in range(m + 1))
+    for i in range(n):
+        if SPEC:
+            invariant(0 <= i <= n)
+            invariant(len(row) == m + 1)
+            invariant(all(row[j] == common(s[:i], t[:j]) for j in range(m + 1)))
+            nothing_in_nothing(s[:i + 1], t)
+        new = [0]
+        for j in range(m):
+            if SPEC:
+                invariant(0 <= j <= m)
+                invariant(len(new) == j + 1)
+                invariant(all(new[k] == common(s[:i + 1], t[:k]) for k in range(j + 1)))
+            if s[i] == t[j]:
+                new.append(row[j] + 1)
+            else:
+                if SPEC:
+                    one_step(s, t, i + 1, j + 1)
+                new.append(max(row[j + 1], new[j]))
+        row = tuple(new)
+    return row[m]
+'''
+
+
+def test_lemmas_are_enough_when_unfolding_a_definition_is_too_much() -> None:
+    """Every unfolding triples the calls. The file is not in the corpus, because running `common` takes as long."""
+    assert {r.verdict for r in reports(COMMON_SUBSEQUENCE).values()} == {"proved"}
+
+
 PLANTED = {
     "lower_bound_off_by_one": ["postcondition: all(x >= target for x in xs[r:])"],
     "lower_bound_weak_invariant": ["postcondition: all(x >= target for x in xs[r:])"],

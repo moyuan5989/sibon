@@ -232,15 +232,19 @@ def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) ->
 
 def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
-    out of resources, it also gets one with only the facts that are related to the claim.
+    out of resources, it also gets one with only the facts that are related to the claim, and one without the
+    definitions of recursive functions, whose unfolding can grow exponentially.
     """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
     again: list[tuple[int, str]] = []
     for i, (facts, claim, axioms) in enumerate(claims):
         if answers[i] != "proved":
-            fewer = (theory.focus(facts, claim),) if answers[i] == "unknown" else ()
+            exhausted = answers[i] == "unknown"
+            fewer = (theory.focus(facts, claim),) if exhausted else ()
             again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
+            if exhausted and any(a.unfolds for a in axioms):
+                again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
     for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
         if answer == "proved":
             answers[i] = answer

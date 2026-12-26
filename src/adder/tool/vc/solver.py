@@ -41,17 +41,19 @@ def find_solver() -> str:
     return found
 
 
-def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None) -> str:
+def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None,
+          *, unfold: bool = True) -> str:
     """A script that is unsatisfiable exactly if the facts imply the claim.
 
     `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
-    "unproved" facts also apply to the calls that come from unfolding a definition.
+    "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
+    the definitions of recursive functions; without them it depends on lemmas.
     """
     assertions = [*facts, not_(claim)]
     if before == "unproved":
         assertions = [_unfolded_too(theory, t) for t in assertions]
     assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
-    axioms, _ = theory.relevant(assertions, extra)
+    axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
     rename = _Names()
     return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, rename) \

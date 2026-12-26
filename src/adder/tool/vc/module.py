@@ -193,19 +193,21 @@ class Context:
         variables_ = [v for v in args if v.kind == "var"]
         found: list[Axiom] = []
 
-        def add(label: str, body: Term) -> None:
+        def add(label: str, body: Term, unfolds: bool = False) -> None:
             if body != TRUE:
-                found.append(Axiom(f"{label} {name}", quantify("forall", variables_, body, [(applied.term,)]), (frozenset({applied.term.op}),)))
+                formula = quantify("forall", variables_, body, [(applied.term,)])
+                found.append(Axiom(f"{label} {name}", formula, (frozenset({applied.term.op}),), unfolds))
 
         add("contract", implies(guard, promised))
-        for depth in range(UNFOLDINGS, 0, -1) if self.recursive(name, name) else (UNFOLDINGS,):
+        recursive = self.recursive(name, name)
+        for depth in range(UNFOLDINGS, 0, -1) if recursive else (UNFOLDINGS,):
             applied = Val(self.apply(name, args, depth), fn.result)
             value = self._definition(fn, bound, guard, depth)
             if value is None:
                 break
-            add("definition", implies(guard, eq(applied.term, value)))
-            if self.recursive(name, name):
-                add("folding", eq(applied.term, self.apply(name, args, depth - 1)))
+            add("definition", implies(guard, eq(applied.term, value)), recursive)
+            if recursive:
+                add("folding", eq(applied.term, self.apply(name, args, depth - 1)), recursive)
         return found
 
     def _normal(self, executor: Executor, fn: Function, given: Mapping[str, Val]) -> Term:

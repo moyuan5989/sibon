@@ -42,6 +42,8 @@ class Axiom:
     label: str
     formula: Term
     needs: tuple[frozenset[str], ...]
+    unfolds: bool = False                       # the definition of a recursive function
+    late: bool = False                          # costly, so only for a goal that has no proof without it
 
 
 UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
@@ -75,11 +77,11 @@ class Theory:
     def call(self, name: str, *args: Term) -> Term:
         return app(name, args, self.functions[name][1])
 
-    def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
+    def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...], late: bool = False) -> None:
         """Without a pattern, the axiom is about constants and matters when all its symbols occur."""
         triggers = [p if isinstance(p, tuple) else (p,) for p in patterns]
         needs = tuple(self.declared(symbols_of(p)) for p in triggers) or (self.declared(symbols_of([body])),)
-        self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs))
+        self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs, late=late))
 
     def declared(self, names: Iterable[str]) -> frozenset[str]:
         return frozenset(n for n in names if n in self.functions)
@@ -193,6 +195,10 @@ class Theory:
                 eq(n, mul(quotient, d) + remainder), implies(zero < d, and_((zero <= remainder, remainder < d))),
                 implies(d < zero, and_((d < remainder, remainder <= zero))))))
             self.axiom("division", [n, d], law, quotient, remainder)
+            # It follows, but only by reasoning about products of unknowns.
+            near = and_(implies(and_((mul(num(q), d) <= n, n < mul(num(q + 1), d))), and_((eq(quotient, num(q)), eq(remainder, n - mul(num(q), d)))))
+                        for q in (-1, 0, 1))
+            self.axiom("division_near", [n, d], implies(zero < d, near), quotient, remainder, late=True)
         return self.call("floordiv", a, b), self.call("floormod", a, b)
 
     # --- operations on sequences and dictionaries --------------------------------------------------------------------------
@@ -226,6 +232,14 @@ class Theory:
 
     def equal(self, s: Term, t: Term) -> Term:
         return TRUE if s == t else self.on("equal", s, t)
+
+    def only_element(self, s: Term) -> Term | None:
+        """`x`, if `s` is written as a sequence of only `x`. In text, `x` must be sure to be a code point."""
+        if s.op != f"append.{s.sort}" or s.args[0] != self.nil(s.sort):
+            return None
+        x = s.args[1]
+        known = value_of(x)
+        return x if s.sort != TEXT or x.op == f"at.{TEXT}" or known is not None and 0 <= known < CODE_POINTS else None
 
     def contains(self, s: Term, x: Term) -> Term:
         return self.on("contains", s, x)
@@ -351,6 +365,12 @@ class Theory:
         rule("count_update", [s, i, x, y],
              implies(inside, eq(count(update(s, i, x), y), count(s, y) - one(at(s, i), y) + one(x, y))),
              count(update(s, i, x), y))
+        for label, part in ("take", take), ("drop", drop):
+            # Loops that take elements from the front of a rest `s[n:]` compare it with `s[n + 1:]`.
+            short, long = (part(s, n), part(s, n + 1)) if part is take else (part(s, n + 1), part(s, n))
+            step = eq(count(long, x), count(short, x) + one(at(s, n), x))
+            rule(f"count_{label}_step", [s, n, m, x], implies(and_((zero <= n, n < size(s), eq(m, n + 1))), step),
+                 (count(part(s, n), x), count(part(s, m), x)))
 
     def sum_axioms(self, sort: str) -> None:
         s, t, x, i = var("s", sort), var("t", sort), var("x", INT), var("i", INT)
@@ -538,10 +558,11 @@ class Theory:
 
     # --- queries -------------------------------------------------------------------------------------------
 
-    def relevant(self, terms: Iterable[Term], extra: Sequence[Axiom] = ()) -> tuple[list[Axiom], frozenset[str]]:
+    def relevant(self, terms: Iterable[Term], extra: Sequence[Axiom] = (), *, unfold: bool = True,
+                 late: bool = True) -> tuple[list[Axiom], frozenset[str]]:
         """The axioms whose triggers can match, and every symbol used. The order is that of declaration."""
         known = set(symbols_of(terms))
-        waiting = [*self.axioms, *extra]
+        waiting = [a for a in (*self.axioms, *extra) if (unfold or not a.unfolds) and (late or not a.late)]
         chosen: set[int] = set()
         while True:
             added = [i for i, a in enumerate(waiting) if i not in chosen and any(n <= known for n in a.needs)]

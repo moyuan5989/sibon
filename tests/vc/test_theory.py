@@ -76,7 +76,7 @@ CONTEXT, AXIOMS = axioms()
 def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
-            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "keys_set", "sum_same", "merged_set"} <= labels
+            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

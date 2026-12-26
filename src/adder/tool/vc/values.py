@@ -226,7 +226,8 @@ class Values:
             return theory.on("same", a, b)
         if a.sort in theory.elements:
             self.require_plain(ty)
-            return theory.equal(a, b)
+            x, y = theory.only_element(a), theory.only_element(b)
+            return theory.equal(a, b) if x is None or y is None else eq(x, y)
         items = ty.items if isinstance(ty, TupleFix) else \
             [f.ty for f in theory.module.records[ty.name].fields] if isinstance(ty, Record) else None
         if items is not None and depth > 0 and a != b:

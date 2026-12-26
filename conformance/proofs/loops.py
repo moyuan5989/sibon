@@ -1,6 +1,6 @@
 # adder: 2027
 """Loops whose invariants name the loop counter, and sorting: every function is proved."""
-from adder import SPEC, done, ensures, implies, invariant, lemma, requires
+from adder import SPEC, Mut, decreases, done, ensures, implies, invariant, lemma, old, requires
 
 
 def distance(a: int, b: int) -> int:
@@ -190,3 +190,37 @@ def sort_neighbours(v: tuple[int, ...]) -> list[int]:
                     assert tuple(r) == before[:j] + (before[j + 1], before[j]) + before[j + 2:]
                     swap_neighbours(before, j)
     return r
+
+
+def rotate_left(xs: Mut[list[int]], places: int) -> None:
+    """The last element comes from position 0, because `(n - 1 + k + 1) % n == k`."""
+    if SPEC:
+        requires(0 <= places < len(xs))
+        ensures(lambda _: len(xs) == len(old(xs)))
+        ensures(lambda _: all(xs[i] == old(xs)[(i + places) % len(xs)] for i in range(len(xs))))
+    for k in range(places):
+        if SPEC:
+            invariant(len(xs) == len(old(xs)))
+            invariant(all(xs[i] == old(xs)[(i + k) % len(old(xs))] for i in range(len(xs))))
+        x = xs.pop(0)
+        xs.append(x)
+
+
+def merge(a: tuple[int, ...], b: tuple[int, ...]) -> list[int]:
+    """The rests `a[i:]` and `b[j:]` lose their first elements one by one."""
+    if SPEC:
+        ensures(lambda r: sorted(r) == sorted(a + b))
+    out: list[int] = []
+    i, j = 0, 0
+    while i < len(a) or j < len(b):
+        if SPEC:
+            invariant(0 <= i <= len(a) and 0 <= j <= len(b))
+            invariant(sorted(tuple(out) + a[i:] + b[j:]) == sorted(a + b))
+            decreases(len(a) - i + len(b) - j)
+        if j == len(b) or (i < len(a) and a[i] <= b[j]):
+            out.append(a[i])
+            i += 1
+        else:
+            out.append(b[j])
+            j += 1
+    return out
