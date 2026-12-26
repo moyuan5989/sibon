@@ -9,6 +9,7 @@ from __future__ import annotations
 import operator
 import random
 from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from adder.tool.vc.module import Context
 from adder.tool.vc.terms import BOOL, INT, Term, value_of
@@ -45,6 +46,8 @@ class Model:
             return tuple(rng.choice((0, 48, 49, 57, 97, 98, 0x10FFFF)) for _ in range(rng.randrange(4)))
         if sort in self.theory.elements:
             return tuple(self.value(self.theory.elements[sort], rng, depth - 1) for _ in range(rng.randrange(4) if depth > 0 else 0))
+        if sort in self.theory.arrows:
+            return ("table", rng.randrange(1 << 30))
         if sort in self.theory.maps:
             key, value = self.theory.maps[sort]
             return tuple({self.value(key, rng, depth - 1): self.value(value, rng, depth - 1) for _ in range(rng.randrange(4))}.items())
@@ -133,6 +136,10 @@ class Model:
             return self.texts[op]
         if op in self.functions:
             return self.functions[op](*args)
+        if op in self.context.arrows.made:
+            return (op, *args)
+        if op.partition(".")[2] in self.theory.arrows:
+            return self._function(op.partition(".")[0], op, sort, args)
         if op in self.context.images:
             return self._image(op, args)
         for cases in self.theory.datatypes.values():
@@ -147,6 +154,27 @@ class Model:
                         assert isinstance(args[0], tuple)
                         return args[0][i + 1] if args[0][0] == case.name else self.arbitrary(sort, op, *args)
         return self._builtin(op.partition("<")[0] if op.startswith("zip<") else op.partition(".")[0], op, sort, args)
+
+    def _function(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
+        function, *rest = args
+        assert isinstance(function, tuple)
+        if name == "apply":
+            made = self.context.arrows.made.get(str(function[0]))
+            if made is None:
+                return self.arbitrary(sort, op, *args)
+            return self.run(made.result, dict(zip((*made.captured, *made.params), (*function[1:], *rest), strict=True)))
+        [items] = rest
+        assert isinstance(items, tuple)
+        arrow = op.partition(".")[2]
+
+        def rank(x: Value) -> Any:
+            return self._function("apply", f"apply.{arrow}", self.theory.arrows[arrow][1], [function, x])
+
+        if name.startswith("sorted"):
+            return tuple(sorted(items, key=rank, reverse=name == "sorted_down"))
+        if not items:
+            return self.arbitrary(sort, op, *args)
+        return min(items, key=rank) if name == "min_by" else max(items, key=rank)
 
     def _image(self, op: str, args: list[Value]) -> Value:
         image = self.context.images[op]

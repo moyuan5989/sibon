@@ -12,6 +12,7 @@ from adder.tool.types.symbols import Function
 from adder.tool.types.ty import Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from adder.tool.vc.execute import Executor
+from adder.tool.vc.orders import Functions
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
@@ -44,8 +45,10 @@ class Context:
         self.src = src
         self.typed = typed
         self.module = typed.module
+        self.nowhere = Span(src.path, 1, 1, 1, 1)         # of an operation that no obligation belongs to
         self.theory = Theory(typed.module)
         self.values = Values(self.theory)
+        self.arrows = Functions(self.values)
         self.lowerer = Lowerer(src, typed)
         self.functions = {fn.name: fn for fn in (
             *typed.module.functions.values(), *(m for r in typed.module.records.values() for m in r.methods.values()))}

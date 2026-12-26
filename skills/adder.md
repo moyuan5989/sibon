@@ -27,7 +27,7 @@ type checker does not support yet; nothing is wrong with it.
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
 | `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `adder test --run-trusted`, if you may run the body |
-| `unsupported` | the verifier does not cover a construct yet: `Callable`, `key=`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
+| `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, `range` with a step, most text methods | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
 `adder.verdict/1`, `adder.goal/1` (with the counterexample) and, from `adder test`, `adder.test/1`.

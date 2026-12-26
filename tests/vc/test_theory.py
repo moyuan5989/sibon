@@ -13,7 +13,7 @@ from logic import INTEGERS, Model
 # One use of everything that declares axioms.
 PROGRAM = '''\
 # adder: 2027
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 
@@ -65,6 +65,13 @@ def sets(s: set[int], t: frozenset[int], names: set[str], xs: tuple[int, ...], k
     if v <= u and len(v) == len(xs) or sorted(names) == ["a"] or u.isdisjoint(xs):
         return sum(u) + len(sorted(s))
     return len(names)
+
+
+def functions(f: Callable[[int], int], g: Callable[[Item], tuple[int, str]], items: list[Item], xs: list[int], k: int) -> int:
+    a = sorted(items, key=g) == sorted(items, key=lambda i: i.size + k, reverse=True)
+    b = sorted(items, key=lambda i: (i.name, f(i.size))) == items
+    c = min(items, key=g).size + max(xs, key=f, default=k) + min(xs, key=lambda x: f(x) - k)
+    return c if a or b else f(k)
 '''
 
 
@@ -86,7 +93,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
             "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
-            "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising"} <= labels
+            "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

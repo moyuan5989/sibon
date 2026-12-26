@@ -14,7 +14,17 @@ from fuzz_proofs import false_claim
 ROOT = Path(__file__).resolve().parents[2]
 CORRECT = [*sorted((ROOT / "conformance" / "proofs").glob("*.py")), ROOT / "examples" / "search.py", ROOT / "examples" / "pricing.py",
            ROOT / "examples" / "orders.py"]
-HEADER = "# adder: 2027\nfrom adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires\n\n\n"
+HEADER = """\
+# adder: 2027
+from collections.abc import Callable
+from typing import Annotated
+
+from annotated_types import Ge
+
+from adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires
+
+
+"""
 
 
 def reports(text: str) -> dict[str, Report]:
@@ -127,9 +137,9 @@ def test_planted_faults_of_the_prototype_are_rejected() -> None:
     assert all(o.example is not None for r in found.values() if r.verdict == "refuted" for o in r.open)
 
 
-# The search finds nothing in the last program because no small input breaks it, and in the others because nothing is wrong
-# except that the measure is missing.
-NOT_REFUTED = {"a recursive function without a measure", "a loop without a measure", "a character that does not exist"}
+# No small input breaks the last program. No input breaks the others: what they lack is a measure, or a contract for `Callable`.
+NOT_REFUTED = {"a recursive function without a measure", "a loop without a measure",
+               "a lambda that fails for an argument that its receiver can choose", "a character that does not exist"}
 # Each program, and the kinds of the goals that must stay open.
 REJECTED = {
     "an exception that the contract does not declare": ("""\
@@ -293,6 +303,30 @@ def f(xs: Mut[list[int]], n: int) -> int:
     xs.append(n)
     return 1 // n
 """, {"raises"}),
+    "a key that fails for an element": ("""\
+def f(xs: list[int]) -> list[int]:
+    return sorted(xs, key=lambda x: 10 // x)
+""", {"no ZeroDivisionError"}),
+    "a lambda that fails for an argument that its receiver can choose": ("""\
+def g(h: Callable[[int], int], x: int) -> int:
+    return h(x)
+
+
+def f(x: int) -> int:
+    return g(lambda y: 10 // y, 1 + x * x)
+""", {"no ZeroDivisionError"}),
+    "the order of elements with equal keys": ("""\
+def f(xs: list[int]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: all(r[i] <= r[j] for i in range(len(xs)) for j in range(i, len(xs))))
+    return sorted(xs, key=lambda x: x // 2)
+""", {"postcondition"}),
+    "a promise about any function": ("""\
+def f(g: Callable[[int], int], x: int) -> int:
+    if SPEC:
+        ensures(lambda r: r >= x)
+    return g(x)
+""", {"postcondition"}),
     "a character that does not exist": ("""\
 def f(n: int) -> str:
     return chr(n) if n >= 0 else ""
@@ -396,7 +430,7 @@ def test_a_precondition_that_nothing_satisfies() -> None:
 
 @pytest.mark.parametrize("program", [
     "def f(a: list[dict[str, int]], b: list[dict[str, int]]) -> bool:\n    return a == b\n",
-    "def f(xs: list[int]) -> int:\n    return max(xs, key=lambda x: -x) if len(xs) > 0 else 0\n",
+    "type Nat = Annotated[int, Ge(0)]\n\n\ndef f(g: Callable[[Nat], int], x: int) -> int:\n    return g(x)\n",
 ])
 def test_what_has_no_model_yet_is_reported(program: str) -> None:
     report = reports(HEADER + program)["f"]

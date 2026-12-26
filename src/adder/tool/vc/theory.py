@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    Choice, DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+    Choice, DictOf, Exc, Fn, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, runtime_class, show,
 )
 from adder.tool.vc.maps import declare_map
 from adder.tool.vc.sets import declare_set
@@ -69,6 +69,7 @@ class Theory:
         self.elements: dict[str, str] = {}                      # of each sequence sort
         self.maps: dict[str, tuple[str, str]] = {}              # the key and the value of each dictionary sort
         self.sets: dict[str, str] = {}                          # the element of each set sort
+        self.arrows: dict[str, tuple[tuple[str, ...], str]] = {}    # the arguments and the result of each function sort
         self.axioms: list[Axiom] = []
         self.texts: dict[str, Term] = {}
 
@@ -110,6 +111,8 @@ class Theory:
                 return self.map_of(self.sort(key), self.sort(value))
             case SetOf(elem):
                 return self.set_of(self.sort(elem))
+            case Fn(params, result):
+                return self.arrow([self.sort(p) for p in params], self.sort(result))
             case TupleFix(items):
                 return self.product([self.sort(t) for t in items])
             case Record(name):
@@ -147,6 +150,13 @@ class Theory:
         if sort not in self.sets:
             self.sets[sort] = element
             declare_set(self, sort, element)
+        return sort
+
+    def arrow(self, params: Sequence[str], result: str) -> str:
+        sort = f"Fn<{','.join((*params, result))}>"
+        if sort not in self.arrows:
+            self.arrows[sort] = tuple(params), result
+            self.declare(f"apply.{sort}", (sort, *params), result)
         return sort
 
     def product(self, items: Sequence[str]) -> str:
@@ -523,13 +533,7 @@ class Theory:
             whole = self.call(name, t)
             low, high = self.at(whole, i), self.at(whole, j)
             ordered = low <= high if element == INT else not_(self.on("lt", high, low))
-            self.axiom(f"len_{name}", [t], eq(self.length(whole), self.length(t)), whole)
-            for label, holds in ("count", self.on("count", whole, x)), ("contains", self.contains(whole, x)):
-                same = self.on(label, t, x)
-                self.axiom(f"{label}_{name}", [t, x], eq(holds, same), holds, (same, whole))
-            for label, a, b in ("element", whole, t), ("origin", t, whole):
-                self.axiom(f"{label}_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(b, self.at(a, i))),
-                           self.at(a, i) if a == whole else (self.at(a, i), whole))
+            self.permuted(name, [], t, whole, x)
             if element == INT:
                 self.axiom(f"sum_{name}", [t], eq(self.on("sum", whole), self.on("sum", t)), self.on("sum", whole))
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
@@ -540,6 +544,17 @@ class Theory:
             self.axiom(f"permutation_{name}", [t, u], or_((eq(whole, self.call(name, u)), not_(eq(self.length(t), self.length(u))), differs)),
                        (whole, self.call(name, u)))
         return self.call(name, s)
+
+    def permuted(self, name: str, others: Sequence[Term], t: Term, whole: Term, x: Term) -> None:
+        """`whole`, a function of `t` and `others`, has the elements of `t` in some order."""
+        i = var("i", INT)
+        self.axiom(f"len_{name}", [*others, t], eq(self.length(whole), self.length(t)), whole)
+        for label, holds in ("count", self.on("count", whole, x)), ("contains", self.contains(whole, x)):
+            same = self.on(label, t, x)
+            self.axiom(f"{label}_{name}", [*others, t, x], eq(holds, same), holds, (same, whole))
+        for label, a, b in ("element", whole, t), ("origin", t, whole):
+            self.axiom(f"{label}_{name}", [*others, t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(b, self.at(a, i))),
+                       self.at(a, i) if a == whole else (self.at(a, i), whole))
 
     def sorted_set(self, s: Term) -> Term:
         """`sorted(s)` for a set: no element occurs twice."""

@@ -10,6 +10,7 @@ from typing import Any
 
 from adder import Mut
 from adder.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
+from adder.tool.replay.values import Table
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import contract_block
 
@@ -30,7 +31,7 @@ def literal(value: Any) -> str:
     if type(value) in (set, frozenset) and value:
         inner = f"{{{', '.join(sorted(map(literal, value), key=lambda s: (len(s), s)))}}}"
         return inner if type(value) is set else f"frozenset({inner})"
-    return repr(value)
+    return value.shown(literal) if isinstance(value, Table) else repr(value)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

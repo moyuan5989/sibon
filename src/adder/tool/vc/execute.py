@@ -16,7 +16,7 @@ from adder.tool.bir import ir
 from adder.tool.source import Span
 from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
     members, runtime_class, show,
 )
 from adder.tool.vc.contracts import RESULT, Raises, clauses
@@ -224,6 +224,48 @@ class Executor:
                 return self.whole(self.view(source))
             case _:
                 raise Unsupported("functions as values")
+
+    # --- functions as values ----------------------------------------------------------------------------------
+
+    def function_of(self, arg: ir.Arg, params: Sequence[Ty], result: Ty | None = None) -> Val:
+        """A function that is given as an argument. `result`: its type, if the parameter that receives it says so."""
+        if isinstance(arg, ir.Use):
+            own = self.value(arg)
+            if isinstance(own.ty, Fn) and own.ty == Fn(tuple(params), result or own.ty.result):
+                return own
+        self.depth += 1
+        names = [var(f"a@{self.depth}.{i}", self.theory.sort(p)) for i, p in enumerate(params)]
+        with self.aside(self.now, pure=True):
+            returned = self.applied(arg, [Val(n, p) for n, p in zip(names, params, strict=True)])
+        self.depth -= 1
+        if result is not None:
+            returned = self.values.coerce(returned, result)
+        return self.context.arrows.make(names, returned.term, Fn(tuple(params), returned.ty))
+
+    def applied(self, arg: ir.Arg, args: Sequence[Val]) -> Val:
+        """The result of a function value. The body of a lambda is executed in the current state."""
+        match arg:
+            case ir.Closure(params, _, body, result):
+                for name, value in zip(params, args, strict=True):
+                    self.state = self.now.bind(name, value)
+                self.block(body)
+                return self.value(result)
+            case ir.FunctionRef(name) | ir.BoundMethod(_, name):
+                given = [self.value(arg.receiver), *args] if isinstance(arg, ir.BoundMethod) else [*args]
+                fn = self.context.functions.get(name)
+                if fn is None:
+                    return self.compute(ir.Op(name, ()), given, {}, UNKNOWN, self.context.nowhere)
+                terms = [self.values.coerce(a, p.ty).term for p, a in zip(fn.params, given, strict=True)]
+                return Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
+            case _:
+                return self.context.arrows.apply(self.value(arg), args)
+
+    def check_function(self, arg: ir.Arg, args: Sequence[Val], *known: Term) -> None:
+        """A lambda must be defined for the arguments that it can get. Any other function value is, by rule S417."""
+        if not self.pure and isinstance(arg, ir.Closure):
+            with self.aside(self.now, pure=False):
+                self.assume(*known, *(self.context.refinements.of_type(a) for a in args))
+                self.applied(arg, args)
 
     def value(self, arg: ir.Arg) -> Val:
         found = self.binding(arg)
@@ -711,8 +753,11 @@ class Executor:
                 with self.aside(replace(self.now, env={**self.now.env, **self.entry}), self.pure):
                     self.block(before)
                     return self.binding(arg)
-            case ir.CallValue():
-                raise Unsupported("functions as values")
+            case ir.CallValue(name, args):
+                returned = self.context.arrows.apply(self.root(name), [self.value(a) for a in args])
+                if not self.pure:
+                    self.assume(self.context.refinements.of_type(returned))
+                return returned
 
     def build(self, kind: str, args: Sequence[Val], ty: Ty, span: Span) -> Val:
         if kind == "tuple":
@@ -751,7 +796,7 @@ class Executor:
         if self.pure and not plain:
             raise Unsupported(f"a call of `{name}` in a definition")
         self.separate(args, span)
-        given = {p.name: self.values.coerce(self.value(a), p.ty) for p, a in zip(fn.params, args, strict=True)}
+        given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         text = self.context.source(span)
         for param in fn.params:
             self.prove("refinement", self.context.parameter_condition(fn, param.name, given[param.name]), span, text)
@@ -779,6 +824,12 @@ class Executor:
         for place, changed_name in changed:
             self.update(place, after[changed_name])
         return result
+
+    def argument(self, arg: ir.Arg, ty: Ty) -> Val:
+        if not isinstance(ty, Fn):
+            return self.values.coerce(self.value(arg), ty)
+        self.check_function(arg, [self.fresh("arg", p) for p in ty.params])
+        return self.function_of(arg, ty.params, ty.result)
 
     def raised(self, name: str, given: Mapping[str, Val], after: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]],
                asserts: bool, span: Span, text: str) -> None:
@@ -830,6 +881,8 @@ class Executor:
                 self.assume(self.truth(op.args[0]))
             return self.values.constant(None)
         self.separate(op.args, span)
+        if op.name in ("sorted", "list.sort", "min", "max"):
+            return self.ordered(op, span)
         args = [self.value(a) for a in op.args]
         for arg in op.args:
             if isinstance(arg, ir.Iterate):
@@ -843,6 +896,74 @@ class Executor:
             self.update(first.place, new)
             return result
         return self.compute(op, args[:count], keywords, ty, span)
+
+    def ordered(self, op: ir.Op, span: Span) -> Val:
+        """`sorted`, `list.sort`, `min` and `max`."""
+        count = len(op.args) - len(op.names)
+        keywords = dict(zip(op.names, op.args[count:], strict=True))
+        key = keywords.pop("key", None)
+        args = [self.value(a) for a in op.args[:count]]
+        for arg in op.args[:count]:
+            if isinstance(arg, ir.Iterate):
+                self.check_iterator(arg.source, span)
+        if op.name in ("min", "max") and count > 1:
+            return self.best_of(op.name, args, key)
+        base = self.whole(self.view_of(args[0])) if args[0].ty == STR else self.indexable(args[0])
+        elem = element(base.ty)
+        assert elem is not None
+        size = self.theory.length(base.term)
+        if key is not None:
+            k = self.context.fresh("k", "Int")
+            self.check_function(key, [Val(self.theory.at(base.term, k), elem)], num(0) <= k, k < size)
+        given = {n: self.value(a) for n, a in keywords.items()}
+        plain = key is None and elem in (INT, STR)
+        by = None if plain else self.context.arrows.identity(elem) if key is None else self.function_of(key, [elem])
+        if op.name in ("min", "max"):
+            result = Val(self.theory.extremum(op.name, base.term) if by is None and elem == INT else
+                         self.context.arrows.extremum(op.name, base.term, by or self.context.arrows.identity(elem)), elem)
+            return self.or_default(result, num(0) < size, given.get("default"), op.asserts, span)
+
+        def arranged(descending: bool) -> Term:
+            if by is not None:
+                return self.context.arrows.sorted(base.term, by, descending)
+            whole = self.theory.sorted_set(args[0].term) if isinstance(args[0].ty, SetOf) else self.theory.sorted(base.term)
+            return self.theory.on("reversed", whole) if descending else whole      # equal elements cannot be told apart
+
+        down = given["reverse"].term if "reverse" in given else FALSE
+        term = arranged(down == TRUE) if down in (TRUE, FALSE) else ite(down, arranged(True), arranged(False))
+        if op.name == "sorted":
+            return Val(term, ListOf(elem))
+        first = op.args[0]
+        assert isinstance(first, ir.Use)
+        self.update(first.place, Val(term, base.ty))
+        return self.values.constant(None)
+
+    def best_of(self, name: str, args: Sequence[Val], key: ir.Arg | None) -> Val:
+        """`min(a, b)`: the first of the best."""
+        want = args[0].ty
+        for arg in args[1:]:
+            want = joined(want, arg.ty)
+        best, *others = [self.values.coerce(a, want) for a in args]
+        by: Val | None = None
+        if key is not None:
+            for arg in (best, *others):
+                self.check_function(key, [arg])
+            by = self.function_of(key, [want])
+
+        def rank(value: Val) -> Val:
+            return value if by is None else self.context.arrows.apply(by, [value])
+
+        for other in others:
+            a, b = (other, best) if name == "min" else (best, other)
+            best = Val(ite(self.values.less(rank(a), rank(b), True), other.term, best.term), want)
+        return best
+
+    def or_default(self, best: Val, filled: Term, default: Val | None, asserts: bool, span: Span) -> Val:
+        if default is not None:
+            want = joined(best.ty, default.ty)
+            return Val(ite(filled, self.values.coerce(best, want).term, self.values.coerce(default, want).term), want)
+        self.succeeds(filled, "ValueError", asserts, span, self.context.source(span))
+        return best
 
     def quantifier(self, op: ir.Op) -> Term:
         kind: Literal["forall", "exists"] = "forall" if op.name == "all" else "exists"
@@ -944,19 +1065,10 @@ class Executor:
                 if isinstance(args[0].ty, SetOf):
                     return Val(theory.on("card", args[0].term), INT)
                 return Val(theory.length(self.indexable(args[0]).term), INT)
-            case "min" | "max":
-                return self.extremum(name, args, keywords, op.asserts, span, text)
             case "sum":
                 total = theory.on("sum", values.coerce(self.indexable(args[0]), TupleOf(INT)).term)
                 start = args[1] if len(args) > 1 else keywords.get("start")
                 return Val(total if start is None else start.term + total, INT)
-            case "sorted" if not keywords:
-                base = self.indexable(args[0])
-                elem = element(base.ty)
-                assert elem is not None
-                if isinstance(args[0].ty, SetOf):
-                    return Val(theory.sorted_set(args[0].term), ListOf(elem))
-                return Val(theory.sorted(base.term), ListOf(elem))
             case "list" | "tuple":
                 return self.converted(name, args, ty)
             case "int":
@@ -1104,25 +1216,6 @@ class Executor:
         self.succeeds(valid, "ValueError", asserts, span, text)
         return Val(result, INT)
 
-    def extremum(self, name: str, args: Sequence[Val], keywords: dict[str, Val], asserts: bool, span: Span, text: str) -> Val:
-        if "key" in keywords:
-            raise Unsupported(f"`{name}` with `key`")
-        if len(args) > 1:
-            best = args[0]
-            for other in args[1:]:
-                better = self.values.less(other, best, True) if name == "min" else self.values.less(best, other, True)
-                best = Val(ite(better, other.term, best.term), best.ty)
-            return best
-        base = self.indexable(args[0])
-        filled = num(0) < self.theory.length(base.term)
-        result = Val(self.theory.extremum(name, base.term), INT)
-        default = keywords.get("default")
-        if default is not None:
-            want = joined(INT, default.ty)
-            return Val(ite(filled, self.values.coerce(result, want).term, self.values.coerce(default, want).term), want)
-        self.succeeds(filled, "ValueError", asserts, span, text)
-        return result
-
     def converted(self, name: str, args: Sequence[Val], ty: Ty) -> Val:
         wanted = next((m for m in members(ty) if isinstance(m, ListOf if name == "list" else TupleOf)), None)
         if not args:
@@ -1182,8 +1275,6 @@ class Executor:
                 return done, values.sequence((), base.ty)
             case "list.reverse":
                 return done, Val(theory.on("reversed", xs), base.ty)
-            case "list.sort" if not keywords:
-                return done, Val(theory.sorted(xs), base.ty)
             case "list.pop":
                 index = values.coerce(args[0], INT).term if args else num(-1)
                 self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)

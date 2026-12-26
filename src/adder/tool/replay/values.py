@@ -1,6 +1,7 @@
 """Python values of an annotation: whether a value conforms to it, all values of a size, and random values."""
 from __future__ import annotations
 
+import copy
 import dataclasses
 import enum
 import random
@@ -20,6 +21,34 @@ DEPTH = 6                                       # of random values
 
 class NoValues(Exception):
     """There is no way to make values of this annotation."""
+
+
+class Table:
+    """A function: the results for some arguments, and one for all others. It prints as a lambda."""
+
+    def __init__(self, count: int, entries: Mapping[tuple[Any, ...], Any], default: Any) -> None:
+        self.count = count
+        self.entries = entries
+        self.default = default
+
+    def __call__(self, *args: Any) -> Any:
+        assert len(args) == self.count
+        return copy.deepcopy(self.entries.get(args, self.default) if self.entries else self.default)
+
+    def __deepcopy__(self, _: object) -> Table:
+        return self                                             # nothing can change it
+
+    def shown(self, literal: Callable[[Any], str]) -> str:
+        names = ", ".join("abcdefgh"[:self.count])
+        head = f"lambda {names}:" if names else "lambda:"
+        if not self.entries:
+            return f"{head} {literal(self.default)}"
+        single = self.count == 1
+        table = ", ".join(f"{literal(k[0] if single else k)}: {literal(v)}" for k, v in self.entries.items())
+        return f"{head} {{{table}}}.get({names if single else f'({names})'}, {literal(self.default)})"
+
+    def __repr__(self) -> str:
+        return self.shown(repr)
 
 
 def _resolved(hint: Any) -> Any:
@@ -121,6 +150,8 @@ class Values:
         elif origin in (typing.Union, types.UnionType):
             for member in args:
                 yield from self.of_size(member, size)
+        elif origin is Callable:
+            yield from self._functions(args[0], args[1], size)
         elif origin in (set, frozenset):
             costs = [(cost + 1, v) for cost in range(size) for v in self.of_size(args[0], cost)]
             yield from map(origin, _choices(costs, size))
@@ -153,6 +184,14 @@ class Values:
                 yield from self.texts
         else:
             raise NoValues(str(hint))
+
+    def _functions(self, params: Sequence[Any], result: Any, size: int) -> Iterator[Table]:
+        """Constant functions, and functions that differ from one for one list of arguments."""
+        yield from (Table(len(params), {}, default) for default in self.of_size(result, size))
+        if params and size > 0:
+            for args, value, default in self.together([types.GenericAlias(tuple, tuple(params)), result, result], size - 1):
+                if value != default and _hashable(args):
+                    yield Table(len(params), {args: value}, default)
 
     def together(self, hints: Sequence[Any], size: int) -> Iterator[tuple[Any, ...]]:
         """Tuples whose components have this size in total."""
@@ -193,6 +232,11 @@ class Values:
             record = typing.cast(type, hint)
             return record(*(self.random(h, rng, depth + 1) for h in field_hints(record).values()))
         size = 0 if depth > DEPTH else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
+        if origin is Callable:
+            params, result = args
+            given = [tuple(self.random(p, rng, depth + 1) for p in params) for _ in range(size if params else 0)]
+            entries = {a: self.random(result, rng, depth + 1) for a in given if _hashable(a)}
+            return Table(len(params), entries, self.random(result, rng, depth + 1))
         if origin is dict:
             return {self.random(args[0], rng, depth + 1): self.random(args[1], rng, depth + 1) for _ in range(size)}
         if origin in (set, frozenset):
@@ -218,6 +262,14 @@ class Values:
                 return self._changed(rng.choice(self.texts), rng) if rng.random() < 0.5 else rng.choice(self.texts)
             return "".join(rng.choice(MORE_LETTERS) for _ in range(size))
         raise NoValues(str(hint))
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
 
 
 def _choices(costs: Sequence[tuple[int, Any]], total: int) -> Iterator[tuple[Any, ...]]:
