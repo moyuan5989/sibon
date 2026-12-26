@@ -17,7 +17,7 @@ from adder.tool.types.flow import State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
 
@@ -219,7 +219,9 @@ class Checker(Expressions):
     def _measure(self, call: ast.Call) -> None:
         with self.specification(old=False):
             for arg in call.args:
-                self.check(arg, INT)
+                ty = self.infer(arg)
+                if ty in (BOOL, NONE) or isinstance(ty, (Fn, Choice)):
+                    self.report("S410", arg, f"a measure is an integer or a value that has parts, not `{show(ty)}`")
 
     def _loop_specification(self, loop: LoopNode) -> list[ast.stmt]:
         """Check the clauses at the start of a loop, and return the rest of its body."""

@@ -862,10 +862,12 @@ class Executor:
         if not self.context.recursive(self.function, name):
             return
         smaller = self.context.measure(self, name, given)
-        if smaller is None or self.measure is None or len(smaller) != len(self.measure):
+        if smaller is None or self.measure is None:
             self.missing("termination", span, f"{text}: a recursive function needs `decreases(...)`")
             return
-        self.prove("termination", lexicographic(smaller, self.measure), span, text)
+        stated = self.context.contract(self.function).decreases
+        self.prove("termination", lexicographic(smaller, self.measure), span,
+                   text if stated else f"{text}: no argument gets smaller; say what does with `decreases(...)`")
 
     # --- operations -----------------------------------------------------------------------------------------------------------
 
@@ -1484,7 +1486,7 @@ class Executor:
             if self.state is not None:
                 for formula in measure:
                     self.defined(formula, self.now.env)
-                started.extend(self.formula(f, self.now.env) for f in measure)
+                started.extend(self.context.weight(self.meaning(f, self.now.env)) for f in measure)
                 self.block(proof)
                 self.block(stmt.body)
             return head.branch(not_(test))
@@ -1495,7 +1497,7 @@ class Executor:
                     self.missing("termination", stmt.span, "the loop needs `decreases(...)`")
                     return state
                 with self.aside(state, pure=False):
-                    ended = [self.formula(f, self.now.env) for f in measure]
+                    ended = [self.context.weight(self.meaning(f, self.now.env)) for f in measure]
                     self.prove("termination", lexicographic(ended, started), stmt.span, "the loop ends: `decreases(...)` gets smaller")
             return state
 

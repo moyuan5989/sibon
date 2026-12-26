@@ -70,8 +70,12 @@ def raises(
     _spec_only("raises")
 
 
-def decreases(*measure: int) -> None:
-    """Termination measure (lexicographic), for a recursive function or a loop."""
+def decreases(*measure: object) -> None:
+    """Termination measure (lexicographic), for a recursive function or a loop.
+
+    An integer counts itself, and any other value the number of its parts, so ``decreases(tree)`` allows calls for its
+    subtrees. A recursive function without a measure uses all its parameters.
+    """
     _spec_only("decreases")
 
 

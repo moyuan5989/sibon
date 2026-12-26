@@ -16,6 +16,8 @@ PROGRAM = '''\
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from adder import SPEC, decreases
+
 
 @dataclass(frozen=True, slots=True)
 class Item:
@@ -72,6 +74,24 @@ def functions(f: Callable[[int], int], g: Callable[[Item], tuple[int, str]], ite
     b = sorted(items, key=lambda i: (i.name, f(i.size))) == items
     c = min(items, key=g).size + max(xs, key=f, default=k) + min(xs, key=lambda x: f(x) - k)
     return c if a or b else f(k)
+
+
+@dataclass(frozen=True, slots=True)
+class Tree:
+    names: frozenset[str]
+    left: Tree | None
+    others: tuple[Tree, ...]
+    table: tuple[tuple[int, ...], ...]
+
+
+def trees(t: Tree, todo: list[Tree], known: dict[str, Tree], groups: set[tuple[int, str]]) -> int:
+    if SPEC:
+        decreases(t, todo, known, groups)
+    if len(todo) > 1 and "a" in known:
+        rest = todo[:len(todo) - 1]
+        rest.extend(t.others)
+        return trees(t, rest + todo[1:], known, groups) + trees(todo[-1], [], known, groups)
+    return 0 if t.left is None else trees(t.left, [t], known, groups) + sum(trees(o, [], known, groups) for o in t.others)
 '''
 
 
@@ -93,7 +113,8 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
             "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
-            "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by"} <= labels
+            "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
+            "size_made", "size_parts", "sum_first"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

@@ -407,6 +407,9 @@ class Theory:
         self.axiom(f"sum_nil.{sort}", [], eq(total(self.nil(sort)), num(0)))
         self.axiom(f"sum_append.{sort}", [s, x], eq(total(self.append(s, x)), total(s) + x), total(self.append(s, x)))
         self.axiom(f"sum_concat.{sort}", [s, t], eq(total(self.concat(s, t)), total(s) + total(t)), total(self.concat(s, t)))
+        rest = self.drop(s, i)
+        self.axiom(f"sum_first.{sort}", [s, i], implies(and_((eq(i, num(1)), i <= self.length(s))),
+                                                        eq(total(s), self.at(s, num(0)) + total(rest))), total(rest))
         negative = quantify("exists", [i], and_((num(0) <= i, i < self.length(s), self.at(s, i) < 0)), [(self.at(s, i),)])
         self.axiom(f"sum_nonneg.{sort}", [s], or_((num(0) <= total(s), negative)), total(s))
         self.axiom(f"sum_update.{sort}", [s, i, x],
@@ -632,9 +635,13 @@ def fits(sort: str, x: Term) -> Term:
 
 
 def lexicographic(left: Sequence[Term], right: Sequence[Term]) -> Term:
-    """The measure `left` is smaller than `right`, which is not negative."""
+    """The measure `left` is smaller than `right`, which is not negative.
+
+    If one has more components, they do not count. That is still well-founded: a component that some calls ignore grows only
+    when an earlier one has become smaller.
+    """
     result = not_(TRUE)
-    for a, b in reversed(list(zip(left, right, strict=True))):
+    for a, b in reversed(list(zip(left, right))):
         result = or_((and_((num(0) <= b, compare("<", a, b))), and_((eq(a, b), result))))
     return result
 

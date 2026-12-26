@@ -9,10 +9,12 @@ from adder.tool.bir.lower import Lowerer
 from adder.tool.source import SourceFile, Span
 from adder.tool.types.check import TypedModule, components
 from adder.tool.types.symbols import Function
+from adder.tool.types.ty import INT as INTEGER
 from adder.tool.types.ty import Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from adder.tool.vc.execute import Executor
 from adder.tool.vc.orders import Functions
+from adder.tool.vc.sizes import size, varies
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
@@ -107,8 +109,16 @@ class Context:
         return callee in self._cycles.get(caller, ())
 
     def measure(self, executor: Executor, name: str, given: Mapping[str, Val]) -> tuple[Term, ...] | None:
-        measure = self.contract(name).decreases
-        return tuple(executor.formula(f, given, given) for f in measure) or None
+        """What gets smaller with every recursive call. By default: the sizes of the arguments, and then the integers."""
+        stated = self.contract(name).decreases
+        if stated:
+            return tuple(self.weight(executor.meaning(f, given, given)) for f in stated)
+        values = list(given.values())
+        sized = [v for v in values if varies(self.theory, v.term.sort)]
+        return tuple(self.weight(v) for v in (*sized, *(v for v in values if v.ty == INTEGER))) or None
+
+    def weight(self, value: Val) -> Term:
+        return value.term if value.ty == INTEGER else size(self.theory, value.term)
 
     # --- constants ----------------------------------------------------------------------------------------
 
@@ -184,7 +194,7 @@ class Context:
             guard = self._normal(executor, fn, bound)
             if below is not None:
                 measure = self.measure(executor, name, bound)
-                if measure is None or len(measure) != len(below):
+                if measure is None:
                     return []
                 guard = and_((guard, lexicographic(measure, below)))
             executor.state = State(bound).knowing(guard)

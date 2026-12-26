@@ -17,6 +17,7 @@ CORRECT = [*sorted((ROOT / "conformance" / "proofs").glob("*.py")), ROOT / "exam
 HEADER = """\
 # adder: 2027
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated
 
 from annotated_types import Ge
@@ -166,7 +167,23 @@ def f(n: int) -> int:
 """, {"raises"}),
     "a recursive function without a measure": ("""\
 def f(n: int) -> int:
-    return 0 if n <= 0 else f(n - 1)
+    return 0 if n >= 9 else f(n + 1)
+""", {"termination"}),
+    "a recursive call for the same tree": ("""\
+@dataclass(frozen=True, slots=True)
+class Node:
+    left: Node | None
+
+
+def f(t: Node) -> int:
+    return 0 if t.left is None else f(t)
+""", {"termination"}),
+    "a stack that grows": ("""\
+def f(xs: list[int]) -> None:
+    while len(xs) > 0:
+        if SPEC:
+            decreases(xs)
+        xs = xs[1:] + [0]
 """, {"termination"}),
     "a loop without a measure": ("""\
 def f(n: int) -> int:

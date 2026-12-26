@@ -272,6 +272,24 @@ def _hashable(value: Any) -> bool:
     return True
 
 
+def weight(value: Any) -> int:
+    """What a value counts in a measure: see `vc/sizes.py`."""
+    return value if type(value) is int else _size(value)
+
+
+def _size(value: Any) -> int:
+    parts: Any = value
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return sum(1 + _size(v) for v in parts)
+    if isinstance(value, dict):
+        return sum(1 + _size(k) + _size(v) for k, v in parts.items())
+    if dataclasses.is_dataclass(value):
+        return sum(1 + _size(getattr(value, f.name)) for f in dataclasses.fields(value))
+    return 0
+
+
 def _choices(costs: Sequence[tuple[int, Any]], total: int) -> Iterator[tuple[Any, ...]]:
     """The selections of values, without repetition or regard to order, whose costs add up to `total`."""
     if total == 0:

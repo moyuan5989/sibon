@@ -22,7 +22,7 @@ from adder.tool.replay.contract import Arguments, Clause, Contract, shorten, sho
 from adder.tool.replay.failure import Claim, Failure, contains
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
 from adder.tool.replay.trusted import Lines, StandIns
-from adder.tool.replay.values import Values, conforms, field_hints
+from adder.tool.replay.values import Values, conforms, field_hints, weight
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import parse
 from adder.tool.surface.names import RAISABLE
@@ -57,7 +57,7 @@ def _plain(measure: tuple[int, ...]) -> str:
 
 def smaller(new: Sequence[int], old: Sequence[int]) -> bool:
     """The order of measures, which has no infinite descent."""
-    for a, b in zip(new, old, strict=True):
+    for a, b in zip(new, old):
         if a != b:
             return 0 <= b and a < b
     return False
@@ -104,7 +104,7 @@ class Loop:
             self.monitor.check(kind, clause, holds, f"is false {when}")
         self.rounds += 1
 
-    def turn(self, measure: Callable[[], tuple[int, ...]] | None) -> None:
+    def turn(self, measure: Callable[[], tuple[Any, ...]] | None) -> None:
         """Whether the loop makes progress."""
         monitor = self.monitor
         if measure is not None:
@@ -182,9 +182,9 @@ class Monitor:
         if not value:
             self.fail(kind, span, text, what + self.state())
 
-    def measured(self, measure: Callable[[], tuple[int, ...]] | None) -> tuple[int, ...] | None:
+    def measured(self, measure: Callable[[], tuple[Any, ...]] | None) -> tuple[int, ...] | None:
         try:
-            return None if measure is None else measure()
+            return None if measure is None else tuple(map(weight, measure()))
         except LIMITS:
             raise
         except Exception as error:
@@ -235,8 +235,8 @@ class Monitor:
         if name not in program.recursive or frame is None:
             return
         old = frame.f_locals.get(MEASURE)
-        new = tuple(c.holds(args, *args, None) for c in contract.decreases)
-        if old is not None and len(new) == len(old):
+        new = tuple(weight(c.holds(args, *args, None)) for c in contract.decreases)
+        if old and new:
             if not smaller(new, old):
                 wrong("termination", why=f": the measure goes from {_plain(old)} to {_plain(new)}")
         elif contract is program.watching:

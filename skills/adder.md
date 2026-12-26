@@ -87,6 +87,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 
 - Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
 - Loop block: `invariant`, `decreases`. A `for` loop needs no `decreases`.
+- A recursive function needs `decreases` only if its arguments do not get smaller: subtrees, `xs[1:]` and `n - 1` are recognized. `decreases(x)` also takes a tree, a list or a text, and then counts its parts.
 - In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
   round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no
   value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.

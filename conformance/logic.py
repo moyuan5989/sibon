@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from adder.tool.vc.module import Context
+from adder.tool.vc.sizes import varies
 from adder.tool.vc.terms import BOOL, INT, Term, value_of
 from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT
 
@@ -53,7 +54,8 @@ class Model:
             return tuple({self.value(key, rng, depth - 1): self.value(value, rng, depth - 1) for _ in range(rng.randrange(4))}.items())
         if sort in self.theory.sets:
             return frozenset(self.value(self.theory.sets[sort], rng, depth - 1) for _ in range(rng.randrange(4)))
-        case = rng.choice(self.theory.datatypes[sort])
+        cases = self.theory.datatypes[sort]
+        case = min(cases, key=lambda c: varies(self.theory, c.fields[0][1]) if c.fields else False) if depth <= 0 else rng.choice(cases)
         return (case.name, *(self.value(s, rng, depth - 1) for _, s in case.fields))
 
     def sample(self, sort: str) -> Value:
@@ -247,9 +249,29 @@ class Model:
             case _:
                 return self.arbitrary(sort, op, *args)
 
+    def size(self, sort: str, value: Value) -> int:
+        theory = self.theory
+        if sort in theory.elements:
+            assert isinstance(value, tuple)
+            return sum(1 + self.size(theory.elements[sort], v) for v in value)
+        if sort in theory.maps:
+            key, item = theory.maps[sort]
+            return sum(1 + self.size(key, k) + self.size(item, v) for k, v in _entries(value).items())
+        if sort in theory.sets:
+            assert isinstance(value, frozenset)
+            return sum(1 + self.size(theory.sets[sort], v) for v in value)
+        if sort not in theory.datatypes:
+            return 0
+        assert isinstance(value, tuple)
+        case = next(c for c in theory.datatypes[sort] if c.name == value[0])
+        parts = [self.size(s, v) for (_, s), v in zip(case.fields, value[1:], strict=True)]
+        return sum(parts) if sort.startswith("Union<") else sum(1 + p for p in parts)
+
     def _builtin(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
         if op == DIGIT_LIMIT:
             return 10**4300
+        if name == "size":
+            return self.size(op.partition(".")[2], args[0])
         if op.partition(".")[2] in self.theory.maps:
             return self._table(name, op, sort, args)
         if op.partition(".")[2] in self.theory.sets:
