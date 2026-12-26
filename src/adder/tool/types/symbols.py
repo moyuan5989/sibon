@@ -12,7 +12,7 @@ from adder.tool.surface.blocks import FunctionNode, contract_block
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, DictOf, Fn, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, TupleFix, TupleOf, Ty, Union,
     indistinguishable, is_value, members, runtime_class, show, union,
 )
 
@@ -77,6 +77,21 @@ class RecordInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class EnumInfo:
+    name: str
+    node: ast.ClassDef
+    members: dict[str, Member]
+
+    @property
+    def ty(self) -> Choice:
+        return Choice(self.name, tuple(self.members))
+
+    @property
+    def value_type(self) -> Ty:
+        return next((STR if isinstance(m.value, str) else INT for m in self.members.values()), UNKNOWN)
+
+
+@dataclass(frozen=True, slots=True)
 class ExceptionInfo:
     name: str
     node: ast.ClassDef | None
@@ -91,6 +106,7 @@ BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None)
 class Module:
     functions: dict[str, Function] = field(default_factory=dict[str, Function])
     records: dict[str, RecordInfo] = field(default_factory=dict[str, RecordInfo])
+    enums: dict[str, EnumInfo] = field(default_factory=dict[str, EnumInfo])
     exceptions: dict[str, ExceptionInfo] = field(default_factory=lambda: dict(BUILTIN_EXCEPTIONS))
     constants: dict[str, Ty] = field(default_factory=dict[str, Ty])
     constant_nodes: list[ast.Assign | ast.AnnAssign] = field(default_factory=list[ast.Assign | ast.AnnAssign])
@@ -252,11 +268,44 @@ class Collector:
             self.module.records[node.name] = RecordInfo(node.name, node, ())
             classes.append(node)
             return
+        elif [self.module.vocabulary.get(b) for b in bases] == ["Enum"]:
+            self.module.enums[node.name] = EnumInfo(node.name, node, self._members(node))
+            return
         else:
-            what = "Enum classes" if "Enum" in bases else "Protocol classes" if "Protocol" in bases \
+            what = "Protocol classes" if "Protocol" in bases \
                 else "mutable dataclasses"
         self.module.unsupported.add(node.name)
         self.report("U001", node, what)
+
+    def _members(self, node: ast.ClassDef) -> dict[str, Member]:
+        """The members of an `Enum` class. Two with equal values would be the same object."""
+        found: dict[str, Member] = {}
+        for stmt in node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.report("U001", stmt, "methods of Enum classes; write a function")
+            if not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
+                continue
+            name = stmt.targets[0].id
+            values = [m.value for m in found.values()]
+            numbers = [v for v in values if isinstance(v, int)]
+            value: int | str | None = int_literal(stmt.value)
+            if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                value = stmt.value.value
+            elif isinstance(stmt.value, ast.Call):
+                value = max(numbers, default=0) + 1         # `auto()`
+            if name.startswith("_") or name in ("name", "value"):
+                self.report("S403", stmt, f"`{name}` has a meaning of its own in an Enum class; use another name")
+            elif value is None:
+                self.report("U001", stmt.value, "Enum values other than integer and string literals")
+            elif name in found:
+                self.report("S403", stmt, f"`{node.name}` already has a member `{name}`")
+            elif value in values or len({type(v) for v in (*values, value)}) > 1:
+                self.report("S405", stmt, "the values of an Enum are different and all `int` or all `str`")
+            else:
+                found[name] = Member(node.name, name, value)
+        if not found:
+            self.report("S404", node, "an Enum class needs members")
+        return found
 
     def _collect_fields(self, node: ast.ClassDef) -> None:
         fields: list[ParamInfo] = []
@@ -430,6 +479,8 @@ class Collector:
             return self._alias(name, ann)
         if name in module.records:
             return Record(name), False
+        if name in module.enums:
+            return module.enums[name].ty, False
         if name in module.unsupported:
             return UNKNOWN, False
         if name in module.exceptions:
@@ -525,6 +576,13 @@ class Collector:
         if isinstance(base, Union):
             self.report("S404", ann, "refine the members of a union, not the union")
         return base, True
+
+
+def int_literal(expr: ast.expr) -> int | None:
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
+        inner = int_literal(expr.operand)
+        return None if inner is None else -inner
+    return expr.value if isinstance(expr, ast.Constant) and type(expr.value) is int else None
 
 
 def _is_int_constant(expr: ast.expr) -> bool:

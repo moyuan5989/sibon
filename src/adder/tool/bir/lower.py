@@ -11,10 +11,10 @@ from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block
 from adder.tool.types import table
 from adder.tool.types.check import TypedModule
-from adder.tool.types.exprs import int_literal, is_none
-from adder.tool.types.symbols import Function, ParamInfo, loop_counter
+from adder.tool.types.exprs import is_none
+from adder.tool.types.symbols import Function, ParamInfo, int_literal, loop_counter
 from adder.tool.types.ty import (
-    UNKNOWN, DictOf, Exc, Fn, MapView, Record, SeqView, TupleFix, Ty, element, is_value, runtime_class,
+    UNKNOWN, DictOf, Exc, Fn, MapView, Member, Record, SeqView, TupleFix, Ty, element, is_value, runtime_class,
 )
 
 type Reading = Literal["ro", "move", "take"]
@@ -123,6 +123,12 @@ class Lowerer:
     def type_of(self, expr: ast.expr) -> Ty:
         return self.types.get(expr, UNKNOWN)
 
+    def enum_member(self, expr: ast.expr) -> Member | None:
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) and expr.value.id not in self.names \
+                and expr.value.id in self.module.enums:
+            return self.module.enums[expr.value.id].members[expr.attr]
+        return None
+
     def mutable(self, expr: ast.expr) -> bool:
         match expr:
             case ast.Constant():
@@ -150,6 +156,9 @@ class Lowerer:
             return ir.Const(expr.value)
         if self.mutable(expr):
             return self.reference(expr, reading)
+        member = self.enum_member(expr)
+        if member is not None:
+            return ir.Const(member)
         match expr:
             case ast.Name(id=name):
                 if name in self.names:
@@ -765,7 +774,7 @@ class Lowerer:
                 assert value is None or isinstance(value, bool)
                 return ir.LiteralPattern(value)
             case ast.MatchValue(value=value):
-                literal = int_literal(value)
+                literal = self.enum_member(value) or int_literal(value)
                 if literal is None:
                     assert isinstance(value, ast.Constant) and isinstance(value.value, str)
                     return ir.LiteralPattern(value.value)

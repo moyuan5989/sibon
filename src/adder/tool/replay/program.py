@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import builtins
 import copy
+import enum
 import inspect
 import sys
 import types
@@ -305,6 +306,9 @@ class Program:
         self.namespace[MONITOR] = self.monitor
         self.codes: frozenset[CodeType] = frozenset()           # nothing is checked while the module is imported
         exec(compile(ast.fix_missing_locations(tree), src.path, "exec"), self.namespace)
+        for value in self.namespace.values():
+            if isinstance(value, enum.EnumType) and value.__module__ == module.__name__:
+                setattr(value, "__repr__", enum.Enum.__str__)   # as a program writes it
         self._contracts: dict[str, Contract] = {}
         self.watching = self.contract(name)
         self.codes = frozenset(self.watching.codes)

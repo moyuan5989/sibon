@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from adder.tool.bir import ir
 from adder.tool.types.symbols import Module
+from adder.tool.types.ty import Member
 
 INDEX_LIMIT = 2**63
 
@@ -38,7 +39,7 @@ class FunctionValue:
     call: Callable[..., Value]
 
 
-type Value = int | bool | str | None | tuple[Value, ...] | ListValue | DictValue | RecordValue | FunctionValue
+type Value = int | bool | str | Member | None | tuple[Value, ...] | ListValue | DictValue | RecordValue | FunctionValue
 
 
 class Raised(Exception):
@@ -86,7 +87,7 @@ def class_name(value: Value) -> str:
             return "list"
         case DictValue():
             return "dict"
-        case RecordValue(name):
+        case RecordValue(name) | Member(name):
             return name
         case None:
             return "None"
@@ -136,6 +137,8 @@ class Interpreter:
 
     def project(self, value: Any, projection: ir.Projection, env: Env) -> Any:
         match projection:
+            case ir.Field(name) if isinstance(value, Member):
+                return value.name if name == "name" else value.value
             case ir.Field(name):
                 return dict(value.fields)[name]
             case ir.Item(index):

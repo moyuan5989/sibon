@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from adder.tool.types.ty import BOOL, NONE, Never, Record, TupleFix, Ty, Union, runtime_class
+from adder.tool.types.ty import BOOL, NONE, Choice, Never, Record, TupleFix, Ty, Union, runtime_class
 
 type Key = tuple[str, object]
 
@@ -37,6 +37,10 @@ def member_key(ty: Ty) -> Key:
     return ("is", runtime_class(ty))
 
 
+def option_key(ty: Choice, option: str) -> Key:
+    return "option", f"{ty.name}.{option}"
+
+
 def _constructors(ty: Ty, fields: Fields) -> list[tuple[Key, tuple[Ty, ...]]] | None:
     """The constructors of a type and their parts, or None if there are infinitely many."""
     match ty:
@@ -44,6 +48,8 @@ def _constructors(ty: Ty, fields: Fields) -> list[tuple[Key, tuple[Ty, ...]]] | 
             return [(member_key(m), (m,)) for m in members]
         case Record(name):
             return [(("record", name), fields(name))]
+        case Choice():
+            return [(option_key(ty, option), ()) for option in ty.options]
         case TupleFix(items):
             return [(("tuple", len(items)), items)]
         case Never():
@@ -112,4 +118,4 @@ def _describe(key: Key, parts: Sequence[str]) -> str:
         return f"{value}({', '.join(parts) if any(p != '_' for p in parts) else ''})"
     if kind == "tuple":
         return f"({', '.join(parts)}{',' if len(parts) == 1 else ''})"
-    return repr(value)
+    return str(value) if kind == "option" else repr(value)

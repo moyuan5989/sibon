@@ -87,6 +87,10 @@ def _call_name(call: ast.Call) -> str | None:
     return call.func.id if isinstance(call.func, ast.Name) else None
 
 
+def _is_auto(expr: ast.expr) -> bool:
+    return isinstance(expr, ast.Call) and _call_name(expr) == "auto" and not expr.args and not expr.keywords
+
+
 def _is_inert(expr: ast.expr) -> bool:
     """Whether evaluating the expression can neither fail nor change anything."""
     if isinstance(expr, ast.UnaryOp):
@@ -691,7 +695,7 @@ class SubsetChecker:
                             self.report("S129", kw.value, f"field option `{kw.arg}` is not in the subset: "
                                                           f"construction and equality must involve every field")
                 continue
-            if isinstance(stmt, ast.Assign) and enum and self._is_constant_expr(stmt.value):
+            if isinstance(stmt, ast.Assign) and enum and (self._is_constant_expr(stmt.value) or _is_auto(stmt.value)):
                 continue
             self.report("S129", stmt, "class attributes are shared mutable state (design 4.3 O10)")
 

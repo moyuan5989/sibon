@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+    Choice, DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
 )
 from adder.tool.vc.maps import declare_map
 from adder.tool.vc.terms import (
@@ -110,6 +110,10 @@ class Theory:
             case Record(name):
                 info = self.module.records[name]
                 return self.record(name, [(f.name, f.ty) for f in info.fields])
+            case Choice(name, options):
+                sort = f"class.{name}"
+                self.datatypes[sort] = tuple(Constructor(f"{sort}.{option}", ()) for option in options)
+                return sort
             case Exc(name):
                 return self.record(name, [(f.name, f.ty) for f in self.module.exceptions[name].fields or ()])
             case Union(parts):

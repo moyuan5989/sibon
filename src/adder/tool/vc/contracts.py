@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from adder.tool.bir import ir
 from adder.tool.bir.lower import Lowerer
 from adder.tool.surface.blocks import contract_block
-from adder.tool.types.exprs import int_literal
-from adder.tool.types.symbols import Function, Module
+from adder.tool.types.symbols import Function, Module, int_literal
 from adder.tool.types.ty import DictOf, MapView, Record, TupleFix, TupleOf, Ty, Union, element, runtime_class
 from adder.tool.vc.terms import INT, Term, and_, implies, num, quantify, var
 from adder.tool.vc.theory import Unsupported

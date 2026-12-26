@@ -6,10 +6,10 @@ from dataclasses import dataclass
 
 from adder.tool.bir import ir
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Never, Record, SeqView, TupleFix, TupleOf, Ty, Union, Unknown,
+    BOOL, INT, NEVER, NONE, STR, Choice, DictOf, Exc, ListOf, MapView, Member, Never, Record, SeqView, TupleFix, TupleOf, Ty, Union, Unknown,
     element, is_subtype, members, runtime_class, show, union,
 )
-from adder.tool.vc.terms import TRUE, Term, and_, compare, eq, ite, num, or_, truth
+from adder.tool.vc.terms import TRUE, Term, and_, app, compare, eq, ite, num, or_, truth
 from adder.tool.vc.theory import TEXT, Theory, Unsupported
 
 
@@ -159,7 +159,11 @@ class Values:
 
     # --- construction --------------------------------------------------------------------------------------
 
-    def constant(self, value: int | bool | str | None) -> Val:
+    def constant(self, value: int | bool | str | Member | None) -> Val:
+        if isinstance(value, Member):
+            ty = self.theory.module.enums[value.choice].ty
+            sort = self.theory.sort(ty)
+            return Val(app(f"{sort}.{value.name}", (), sort), ty)
         if value is None:
             return Val(self.theory.none(), NONE)
         if isinstance(value, bool):
@@ -199,12 +203,16 @@ class Values:
             return [(f.name, f.ty) for f in found]
 
         def read(part: Val) -> Val:
+            if isinstance(part.ty, Choice):
+                each = self.theory.module.enums[part.ty.name].members.values()
+                found = [(eq(part.term, self.constant(m).term), self.constant(m.name if name == "name" else m.value)) for m in each]
+                return self.choose(found, found[0][1].ty)
             names = [n for n, _ in fields(part.ty)]
             index = names.index(name)
             self.theory.sort(part.ty)
             return Val(self.theory.part(part.term, index), fields(part.ty)[index][1])
 
-        return self.over(value, lambda ty: any(n == name for n, _ in fields(ty)), read)
+        return self.over(value, lambda ty: isinstance(ty, Choice) or any(n == name for n, _ in fields(ty)), read)
 
     def character(self, point: Term) -> Val:
         return Val(self.theory.append(self.theory.nil(TEXT), point), STR)

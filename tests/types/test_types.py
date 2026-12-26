@@ -22,6 +22,7 @@ PRELUDE = """\
 # adder: 2027
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
 from typing import Annotated, assert_never
 
 from annotated_types import Ge, MinLen
@@ -47,6 +48,11 @@ class Square:
 
 
 type Shape = Circle | Square
+
+
+class Light(Enum):
+    RED = "red"
+    GREEN = "green"
 
 
 class Refused(Exception):
@@ -205,6 +211,12 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S420", "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r\n        case _:\n            assert_never(s)",
      "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r\n        case Square():\n"
      "            return 0\n        case _:\n            assert_never(s)"),
+    ("S420", "def f(x: Light) -> int:\n    match x:\n        case Light.RED:\n            return 1",
+     "def f(x: Light) -> int:\n    match x:\n        case Light.RED:\n            return 1\n        case Light.GREEN:\n            return 2"),
+    ("S411", "def f(x: Light) -> bool:\n    return x == 'red'", "def f(x: Light) -> bool:\n    return x.value == 'red'"),
+    ("S412", "def f(x: Light) -> bool:\n    return x < Light.RED", "def f(x: Light) -> bool:\n    return x.name < Light.RED.name"),
+    ("S405", "class Bad(Enum):\n    A = 1\n    B = 1", "class Bad(Enum):\n    A = 1\n    B = 2"),
+    ("U001", "def f(s: str) -> Light:\n    return Light(s)", "def f(s: str) -> Light:\n    return Light.RED if s == 'red' else Light.GREEN"),
     ("S421", "def f(x: int) -> int:\n    if x > 0:\n        return 1", "def f(x: int) -> int:\n    if x > 0:\n        return 1\n    raise Refused"),
     ("S421", "def f(x: int) -> int:\n    while x > 0:\n        return 1", "def f(x: int) -> int:\n    while True:\n        return 1"),
     ("S422", "def f() -> int:\n    raise Circle(1)", "def f() -> int:\n    raise Limited(1)"),

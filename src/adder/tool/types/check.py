@@ -12,12 +12,12 @@ from adder.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
 )
 from adder.tool.types import table
-from adder.tool.types.exprs import Expressions, int_literal, is_none
+from adder.tool.types.exprs import Expressions, is_none
 from adder.tool.types.flow import State, join
-from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing
-from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, loop_counter
+from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
+from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, ListOf, MapView, Member, Record, SeqView, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
 
@@ -745,6 +745,11 @@ class Checker(Expressions):
                 if ty == (NONE if value is None else BOOL):
                     return Built(("literal", value), ())
             case ast.MatchValue(value=value):
+                option = self.enum_member(value)
+                if isinstance(option, Unknown):
+                    return WILD
+                if isinstance(option, Member) and isinstance(ty, Choice) and ty.name == option.choice:
+                    return Built(option_key(ty, option.name), ())
                 literal = int_literal(value)
                 if literal is not None and ty == INT:
                     return Built(("literal", literal), ())
@@ -787,7 +792,10 @@ class Checker(Expressions):
             case ast.MatchSingleton(value=value):
                 wanted: str | None = "None" if value is None else "bool"
             case ast.MatchValue(value=value):
-                wanted = "int" if int_literal(value) is not None else "str"
+                named = self.enum_member(value)
+                if isinstance(named, Unknown):
+                    return UNKNOWN
+                wanted = named.choice if named is not None else "int" if int_literal(value) is not None else "str"
             case ast.MatchSequence():
                 if any(isinstance(m, ListOf) for m in ty.members):
                     self.report("S410", node, "a sequence pattern also matches a `list`; separate the two with "

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from adder.tool.source import Span
-from adder.tool.types.ty import UNKNOWN, Ty
+from adder.tool.types.ty import UNKNOWN, Member, Ty
 
 # --- places and operands ----------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ type Mode = Literal["copy", "ro", "mut", "move", "take"]
 
 @dataclass(frozen=True, slots=True)
 class Const:
-    value: int | bool | str | None
+    value: int | bool | str | Member | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +220,7 @@ class AnyPattern:
 
 @dataclass(frozen=True, slots=True)
 class LiteralPattern:
-    value: int | bool | str | None
+    value: int | bool | str | Member | None
 
 
 @dataclass(frozen=True, slots=True)

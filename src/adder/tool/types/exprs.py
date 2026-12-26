@@ -11,9 +11,9 @@ from adder.tool.source import SourceFile
 from adder.tool.surface.names import BUILTIN_NAMES
 from adder.tool.types import table
 from adder.tool.types.flow import Path, State, join
-from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter
+from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Never, Record, SeqView, TupleFix,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, TupleFix,
     TupleOf, Ty, Union, Unknown, element, fits_argument, has_equality, is_ordered, is_subtype, is_value, members,
     runtime_class, same, show, union, without,
 )
@@ -26,13 +26,6 @@ _LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict"})
 
 def is_none(expr: ast.expr) -> bool:
     return isinstance(expr, ast.Constant) and expr.value is None
-
-
-def int_literal(expr: ast.expr) -> int | None:
-    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
-        inner = int_literal(expr.operand)
-        return None if inner is None else -inner
-    return expr.value if isinstance(expr, ast.Constant) and type(expr.value) is int else None
 
 
 def _is_display(expr: ast.expr) -> bool:
@@ -327,7 +320,7 @@ class Expressions:
             return UNKNOWN
         if name in module.functions or self.is_builtin(name):
             self.report("S417", expr, f"the function `{name}` can only be called, or passed to a `Callable` parameter")
-        elif name in module.records or name in module.exceptions or name in _LITERAL_CLASSES:
+        elif name in module.records or name in module.exceptions or name in module.enums or name in _LITERAL_CLASSES:
             self.report("S417", expr, f"the class `{name}` is not a value")
         elif name in UNSUPPORTED_TYPES:
             self.report("U001", expr, f"`{name}`")
@@ -355,10 +348,26 @@ class Expressions:
                                       f"`old({name})`")
         return self.state.narrowed.get((name,), self.declared.get(name, UNKNOWN))
 
+    def enum_member(self, expr: ast.expr) -> Member | Unknown | None:
+        """The member that `Color.RED` names. None: it is not an expression about an Enum class."""
+        if not isinstance(expr, ast.Attribute) or not isinstance(expr.value, ast.Name) or self.is_variable(expr.value.id):
+            return None
+        info = self.module.enums.get(expr.value.id)
+        if info is None:
+            return None
+        if expr.attr not in info.members:
+            self.report("S401", expr, f"`{info.name}` has no member `{expr.attr}`; it has {', '.join(info.members)}")
+        return info.members.get(expr.attr, UNKNOWN)
+
     def _attribute(self, expr: ast.Attribute) -> Ty:
+        member = self.enum_member(expr)
+        if member is not None:
+            return self.module.enums[member.choice].ty if isinstance(member, Member) else UNKNOWN
         base = self.infer(expr.value)
         if isinstance(base, Unknown):
             return UNKNOWN
+        if isinstance(base, Choice) and expr.attr in ("name", "value"):
+            return STR if expr.attr == "name" else self.module.enums[base.name].value_type
         if isinstance(base, Exc):
             fields = self.module.exceptions[base.name].fields or ()
             found = next((f.ty for f in fields if f.name == expr.attr), None)
@@ -687,7 +696,7 @@ class Expressions:
     def class_name(self, expr: ast.expr) -> str | None:
         """The run-time class named in `isinstance` or a class pattern."""
         if isinstance(expr, ast.Name) and not self.is_variable(expr.id):
-            if expr.id in self.module.records or expr.id in _LITERAL_CLASSES:
+            if expr.id in self.module.records or expr.id in self.module.enums or expr.id in _LITERAL_CLASSES:
                 return expr.id
         return None
 
@@ -940,6 +949,8 @@ class Expressions:
             info = self.module.records[name]
             self.bind_arguments(expr, name, info.fields)
             return Record(name)
+        elif name in self.module.enums:
+            self.report("U001", expr, f"finding a member with `{name}(...)`; use `match` on the value")
         elif name in self.module.exceptions:
             self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
         elif self.is_builtin(name):

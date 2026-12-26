@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 import random
 import types
 import typing
@@ -133,6 +134,8 @@ class Values:
             if size > 0:                                        # a record costs one, so that recursive records end
                 record = typing.cast(type, hint)
                 yield from (record(*parts) for parts in self.together(list(field_hints(record).values()), size - 1))
+        elif isinstance(hint, enum.EnumType):
+            yield from hint if size == 0 else ()
         elif hint is type(None):
             yield from (None,) if size == 0 else ()
         elif hint is bool:
@@ -196,6 +199,8 @@ class Values:
             return items if origin is list else tuple(items)
         if origin is tuple:
             return tuple(self.random(a, rng, depth + 1) for a in args)
+        if isinstance(hint, enum.EnumType):
+            return rng.choice([*hint])
         if hint is type(None):
             return None
         if hint is bool:

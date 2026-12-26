@@ -40,6 +40,21 @@ class Record:
 
 
 @dataclass(frozen=True, slots=True)
+class Choice:
+    """An `Enum` class with the names of its members."""
+    name: str
+    options: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    """A member of an `Enum` class, as a constant."""
+    choice: str
+    name: str
+    value: int | str
+
+
+@dataclass(frozen=True, slots=True)
 class Union:
     """At least two members, none of them a union. Build it with `union`."""
     members: tuple[Ty, ...]
@@ -81,7 +96,7 @@ class Unknown:
     """The type of an expression that already has a diagnostic. It fits everywhere."""
 
 
-type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | Record | Union | SeqView | MapView | Fn | Exc | Never
+type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Never
            | Unknown)
 
 INT = Prim("int")
@@ -128,7 +143,7 @@ def runtime_class(ty: Ty) -> str:
             return "list"
         case DictOf():
             return "dict"
-        case Record(name) | Exc(name):
+        case Record(name) | Exc(name) | Choice(name):
             return name
         case _:
             return "?"
@@ -151,7 +166,7 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
 def is_value(ty: Ty) -> bool:
     """`val`: deeply immutable, so it can be shared."""
     match ty:
-        case Prim() | Record() | Never() | Unknown():
+        case Prim() | Record() | Choice() | Never() | Unknown():
             return True
         case TupleOf(elem):
             return is_value(elem)
@@ -245,7 +260,7 @@ def element(ty: Ty) -> Ty | None:
 
 def show(ty: Ty) -> str:
     match ty:
-        case Prim(name) | Record(name) | Exc(name):
+        case Prim(name) | Record(name) | Exc(name) | Choice(name):
             return name
         case TupleOf(elem):
             return f"tuple[{show(elem)}, ...]"
