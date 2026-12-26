@@ -193,3 +193,22 @@ def total_append(xs: tuple[int, ...], start: int, x: int) -> None:
         decreases(len(xs) - start)
     if start < len(xs) - 1:
         total_append(xs, start + 1, x)
+
+
+def in_nanoseconds(seconds: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == seconds * 1000000000)
+    return seconds * 10**9
+
+
+def receipt_number(n: int) -> str:
+    if SPEC:
+        requires(0 <= n < 10**9)
+        ensures(lambda r: r.startswith("no. "))
+    return f"no. {n}"
+
+
+def any_number_with_digits(n: int) -> str:
+    if SPEC:
+        requires(abs(n) < 10**4300)
+    return str(n)

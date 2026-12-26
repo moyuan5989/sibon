@@ -146,6 +146,21 @@ class Instrument(ast.NodeTransformer):
         self.generic_visit(node)
         return _implication(node) if isinstance(node.func, ast.Name) and node.func.id == "implies" else node
 
+    def visit_BinOp(self, node: ast.BinOp) -> ast.expr:
+        self.generic_visit(node)
+        node.right = self._exponent(node.op, node.right)
+        return node
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
+        self.generic_visit(node)
+        node.value = self._exponent(node.op, node.value)
+        return node
+
+    def _exponent(self, op: ast.operator, value: ast.expr) -> ast.expr:
+        if not isinstance(op, ast.Pow) or isinstance(value, ast.Constant):
+            return value
+        return ast.copy_location(_method(MONITOR, "exponent", value), value)
+
     def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
         found: list[ast.stmt] = []
         for stmt in body:

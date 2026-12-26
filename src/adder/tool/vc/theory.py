@@ -471,13 +471,17 @@ class Theory:
         sort = self.sort(Prim("str"))
         if "digits" not in self.functions:
             self.declare("digits", (INT,), sort)
-            self.declare(DIGIT_LIMIT, (), INT)
             m, k = var("n", INT), var("m", INT)
             text = self.call("digits", m)
             self.axiom("digits_len", [m], num(1) <= self.length(text), text)
             self.axiom("digits_injective", [m, k], implies(eq(text, self.call("digits", k)), eq(m, k)), (text, self.call("digits", k)))
-            self.axiom("digit_limit", [], num(DIGIT_LIMIT_AT_LEAST) <= self.call(DIGIT_LIMIT))
         return self.call("digits", n)
+
+    def digit_limit(self) -> Term:
+        if DIGIT_LIMIT not in self.functions:
+            self.declare(DIGIT_LIMIT, (), INT)
+            self.axiom("digit_limit", [], num(DIGIT_LIMIT_AT_LEAST) <= self.call(DIGIT_LIMIT))
+        return self.call(DIGIT_LIMIT)
 
     # --- iterators as sequences ----------------------------------------------------------------------------
 
@@ -620,7 +624,7 @@ class Theory:
             self.declare("numeric", (TEXT,), BOOL)
             n = var("n", INT)
             shown = self.digits(n)
-            limit = self.call(DIGIT_LIMIT)
+            limit = self.digit_limit()
             self.axiom("number_digits", [n], implies(and_((num(0) - limit < n, n < limit)), and_((
                 self.call("numeric", shown), eq(self.call("number", shown), n)))), shown)
         return self.call("numeric", text), self.call("number", text)

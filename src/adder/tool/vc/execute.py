@@ -28,7 +28,7 @@ from adder.tool.vc.terms import (
     variables,
 )
 from adder.tool.vc.texts import text_method
-from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT, UNFOLDINGS, Unsupported, lexicographic
+from adder.tool.vc.theory import CODE_POINTS, TEXT, UNFOLDINGS, Unsupported, lexicographic
 from adder.tool.vc.values import Binding, Lazy, Val, View, is_mapping, is_sequence, joined
 
 if TYPE_CHECKING:
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 INDEX_LIMIT = 2**63
 MAX_POWER = 4
+MAX_CONSTANT_BITS = 1000
 _SET_OPERATIONS = {
     "or": "union", "set.union": "union", "and": "both", "set.intersection": "both", "sub": "minus", "set.difference": "minus",
     "xor": "differ", "set.symmetric_difference": "differ", "set.issubset": "subset", "set.issuperset": "superset",
@@ -1153,7 +1154,12 @@ class Executor:
             case "pow":
                 a, b = integers()
                 self.prove("exponent is not negative", num(0) <= b, span, text)
-                exponent = value_of(b)
+                number, exponent = value_of(a), value_of(b)
+                if (number is not None and exponent is not None and exponent >= 0
+                        and exponent * number.bit_length() <= MAX_CONSTANT_BITS):
+                    return Val(num(number**exponent), INT)
+                if (number, exponent) == (10, 4300):
+                    return Val(theory.digit_limit(), INT)
                 if exponent is None or exponent > MAX_POWER:
                     return Val(theory.opaque("pow", (a, b), "Int"), INT)
                 result = num(1)
@@ -1341,7 +1347,7 @@ class Executor:
         if value.ty != INT:
             raise Unsupported(f"`str` of `{show(value.ty)}`")
         result = theory.digits(value.term)
-        limit = theory.call(DIGIT_LIMIT)
+        limit = theory.digit_limit()
         self.succeeds(and_((num(0) - limit < value.term, value.term < limit)), "ValueError", asserts, span,
                       f"{text}: str(n) needs abs(n) < 10**4300")
         return Val(result, STR)

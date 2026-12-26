@@ -122,11 +122,12 @@ class Mutator:
             for name, value in ast.iter_fields(node):
                 if isinstance(value, ast.expr) and not isinstance(getattr(value, "ctx", None), ast.Store) and name not in ("func", "target", "annotation"):
                     places.append((node, name, None))
-                elif name in ("args", "elts", "comparators", "values") and not isinstance(node, ast.Lambda):
+                elif name in ("args", "elts", "comparators", "values") and not isinstance(node, (ast.Lambda, ast.JoinedStr)):
                     parts: Any = value
                     places += [(node, name, i) for i, v in enumerate(parts) if isinstance(v, ast.expr)]
         place = self.pick(places)
-        source = self.pick([n for n in self.nodes(ast.expr) if not isinstance(getattr(n, "ctx", None), ast.Store) and not isinstance(n, ast.Lambda)])
+        source = self.pick([n for n in self.nodes(ast.expr) if not isinstance(getattr(n, "ctx", None), ast.Store)
+                            and not isinstance(n, (ast.Lambda, ast.FormattedValue))])
         if place is None or source is None:
             return False
         node, name, index = place

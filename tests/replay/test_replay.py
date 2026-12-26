@@ -246,9 +246,15 @@ def test_a_run_that_only_takes_long_proves_nothing() -> None:
 
 def test_a_program_that_does_not_count_its_steps_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(triage, "SECONDS", 2)
-    found = outcome("def f(n: int) -> int:\n    return len(str(7 ** (10 ** (n + 9)))) if n > 0 else 1 // n\n")
+    found = outcome("def f(n: int) -> int:\n    return sum(range(10 ** (n + 10))) if n > 0 else 1 // n\n")
     assert found.runs is None                                   # and what it found before is not lost
     assert [e.call for _, e in found.failures] == ["f(0)"]
+
+
+def test_a_negative_exponent() -> None:
+    kind = "exponent is not negative"
+    assert failures("def f(n: int) -> int:\n    return 2 ** n\n") == [(kind, "f(-1)", "has the exponent -1")]
+    assert failures("def f(n: int) -> int:\n    n **= n - 1\n    return n\n") == [(kind, "f(0)", "has the exponent -1")]
 
 
 def test_arguments_that_the_contract_excludes_are_not_tried() -> None:

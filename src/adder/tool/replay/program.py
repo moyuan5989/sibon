@@ -28,6 +28,7 @@ from adder.tool.surface.blocks import parse
 from adder.tool.surface.names import RAISABLE
 
 RUN_STEPS = 100_000
+LARGEST_EXPONENT = 100_000
 ANSWER_STEPS = 20                               # for each value that is tried as an answer
 LAST_STEPS = 1_000                              # after a loop has made no progress
 FRAMES = 50                                     # how far to look for a call with the same arguments
@@ -260,6 +261,17 @@ class Monitor:
         if isinstance(found.value, Exception):
             raise found.value.with_traceback(None)
         return found.value
+
+    def exponent(self, n: int) -> int:
+        """The right side of `**`. CPython would go on with a float if it is negative."""
+        if n > LARGEST_EXPONENT:
+            raise OutOfSteps
+        if n < 0:
+            caller = _frame(1)
+            if caller.f_code in self.program.codes:
+                self.fail("exponent is not negative", self.program.span_of(caller), "", f"has the exponent {n}")
+            raise Stop
+        return n
 
     def built(self, record: Any) -> None:
         caller = _frame(3)                                      # this method, `__post_init__`, `__init__`

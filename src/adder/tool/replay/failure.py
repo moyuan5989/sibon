@@ -8,7 +8,7 @@ from adder.tool.source import Span
 
 
 # The kinds whose obligation can have the place of the statement around the operation or the call.
-_INSIDE = ("no ", "equal lengths", "assertion", "unreachable", "precondition", "refinement", "class invariant", "disjoint", "termination")
+_INSIDE = ("no ", "equal lengths", "exponent", "assertion", "unreachable", "precondition", "refinement", "class invariant", "disjoint", "termination")
 
 
 @dataclass(frozen=True, slots=True)
