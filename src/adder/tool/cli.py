@@ -66,7 +66,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             continue
         checked += 1
         diags = check(src, args.syntax_only)
-        all_diags.extend(diags)
+        all_diags.extend(d for d in diags if d not in all_diags)
         if args.level == "L3" and not diags:
             reports += [(path, r) for r in prove(src, args.fn) if r.function != MODULE or r.verdict != "proved"]
     missing = set(args.fn or ()) - {r.function for _, r in reports}
@@ -199,7 +199,7 @@ def fix_text(src: SourceFile, syntax_only: bool = False) -> tuple[str, list[str]
     applied: list[str] = []
     for _ in range(MAX_FIX_ROUNDS):
         current = SourceFile(src.path, text)
-        candidates = [d for d in check(current, syntax_only) if d.fix is not None]
+        candidates = [d for d in check(current, syntax_only) if d.fix is not None and d.span.file == src.path]
         if not candidates:
             break
         diag = candidates[0]

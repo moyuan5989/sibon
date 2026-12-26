@@ -65,7 +65,7 @@ class Context:
 
     def source(self, span: Span) -> str:
         """The first line of the source text of a span."""
-        lines = self.src.lines[span.line - 1:span.end_line]
+        lines = self.src.lines_of(span.file)[span.line - 1:span.end_line]
         if len(lines) == 1:
             return lines[0][span.col - 1:span.end_col - 1]
         return lines[0][span.col - 1:].strip() + " ..."

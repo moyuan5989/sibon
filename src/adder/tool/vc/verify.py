@@ -68,7 +68,7 @@ class Report:
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
     found = [_module_obligations(context)] if only is None else []
     for name, fn in context.functions.items():
-        if only is None or name in only:
+        if context.src.owns(fn.node) and (only is None or name in only):
             found.append(_function_obligations(context, fn))
     return found
 
@@ -94,8 +94,7 @@ def _module_obligations(context: Context) -> Obligations:
 
 def _function_obligations(context: Context, fn: Function) -> Obligations:
     context.counter = 0
-    span = context.src.span(fn.node)
-    span = Span(span.file, span.line, span.col, span.line, len(context.src.lines[span.line - 1].rstrip()) + 1)
+    span = context.src.header(fn.node)
     try:
         if not fn.supported or isinstance(fn.node, ast.AsyncFunctionDef):
             raise Unsupported("this kind of function")

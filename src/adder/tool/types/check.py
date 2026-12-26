@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import SourceFile
 from adder.tool.surface.blocks import (
-    FunctionNode, LoopNode, body_after_docstring, contract_block, is_spec_block, loop_block, parse,
+    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
 )
 from adder.tool.types import table
 from adder.tool.types.exprs import Expressions, int_literal, is_none
@@ -20,9 +20,6 @@ from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, DictOf, Exc, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
-
-_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-
 
 @dataclass(frozen=True, slots=True)
 class TypedModule:
@@ -57,29 +54,6 @@ def check_types(src: SourceFile) -> TypedModule:
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     return TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                        tuple(ordered))
-
-
-def bound_names(stmts: Iterable[ast.stmt]) -> frozenset[str]:
-    """Names assigned by the statements, not counting comprehension variables."""
-    found: set[str] = set()
-
-    def visit(node: ast.AST) -> None:
-        if isinstance(node, _COMPREHENSIONS):
-            targets = {id(n) for g in node.generators for n in ast.walk(g.target)}
-            for child in ast.walk(node):
-                if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store) and id(child) not in targets:
-                    found.add(child.id)
-            return
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            found.add(node.id)
-        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs)) and node.name is not None:
-            found.add(node.name)
-        for child in ast.iter_child_nodes(node):
-            visit(child)
-
-    for stmt in stmts:
-        visit(stmt)
-    return frozenset(found - {"_"})
 
 
 class Checker(Expressions):
@@ -126,7 +100,7 @@ class Checker(Expressions):
         """Defaults are evaluated by the definition, so they see earlier constants and, in a class, its members."""
         self.enter_function("<module>", ())
         targets = ((n.targets[0] if isinstance(n, ast.Assign) else n.target) for n in self.module.constant_nodes
-                   if n.lineno > definition.lineno)
+                   if self.src.order(n) > self.src.order(definition))
         later = {t.id for t in targets if isinstance(t, ast.Name)}
         for value, ty in defaults:
             for name in (n for n in ast.walk(value) if isinstance(n, ast.Name)):

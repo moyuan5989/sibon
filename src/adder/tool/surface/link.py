@@ -1,0 +1,352 @@
+"""Modules that import each other, as one program.
+
+The definitions of the imported modules go in front of those of the module that is checked, so that every later stage
+sees a single module. A definition gets another name if a different module uses its name for something else.
+"""
+from __future__ import annotations
+
+import ast
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+from adder.tool.diag import Diagnostic
+from adder.tool.source import SourceFile, Span
+from adder.tool.surface.blocks import bound_names, parse
+from adder.tool.surface.names import IMPORT_WHITELIST
+
+ROOT_MARKERS = ("pyproject.toml", ".git")
+
+
+@dataclass
+class Program(SourceFile):
+    """The module that is checked, followed by the text of the modules that it needs, each one after its own imports.
+
+    `origins` has the module that each import statement refers to, by the position of the importing module, the name of
+    the module in the statement, and its leading dots.
+    """
+    parts: tuple[SourceFile, ...] = ()
+    origins: dict[tuple[int, str, int], int] = field(default_factory=dict[tuple[int, str, int], int])
+
+    @cached_property
+    def _first_lines(self) -> list[int]:
+        """The number of lines in front of each part."""
+        found = [0]
+        for part in self.parts:
+            found.append(found[-1] + len(part.lines))
+        return found
+
+    def _part(self, line: int) -> int:
+        return next((i for i, first in enumerate(self._first_lines[1:]) if line <= first), len(self.parts) - 1)
+
+    def region(self, line: int, col: int, end_line: int, end_col: int) -> Span:
+        index = self._part(line)
+        first = self._first_lines[index]
+        return self.parts[index].region(line - first, col, end_line - first, end_col)
+
+    def order(self, node: ast.AST) -> tuple[int, int]:
+        line: int = getattr(node, "lineno")
+        return (self._part(line) or len(self.parts)), line
+
+    def lines_of(self, file: str) -> list[str]:
+        return next(part.lines for part in self.parts if part.path == file)
+
+    def owns(self, node: ast.AST) -> bool:
+        return self._part(getattr(node, "lineno")) == 0
+
+    def assemble(self, tree: ast.Module) -> ast.Module:
+        bodies: list[list[ast.stmt]] = [[] for _ in self.parts]
+        for stmt in tree.body:
+            bodies[self._part(stmt.lineno)].append(stmt)
+        tree.body = _join(bodies, self.origins)
+        return tree
+
+
+def parts(src: SourceFile) -> tuple[SourceFile, ...]:
+    return src.parts if isinstance(src, Program) else (src,)
+
+
+def program(parts: Sequence[SourceFile], origins: dict[tuple[int, str, int], int]) -> SourceFile:
+    """`parts` starts with the module to check. Every other module comes after the ones that it imports."""
+    if len(parts) == 1:
+        return parts[0]
+    ended = [SourceFile(p.path, p.text if p.text.endswith(("\n", "\r")) else p.text + "\n") for p in parts]
+    return Program(parts[0].path, "".join(p.text for p in ended), tuple(ended), origins)
+
+
+type Packed = tuple[list[tuple[str, str]], list[tuple[int, str, int, int]]]
+
+
+def packed(src: SourceFile) -> Packed:
+    """A program as plain data, for another process."""
+    if not isinstance(src, Program):
+        return [(src.path, src.text)], []
+    return [(p.path, p.text) for p in src.parts], [(*key, target) for key, target in src.origins.items()]
+
+
+def unpacked(data: Packed) -> SourceFile:
+    parts, origins = data
+    return program([SourceFile(path, text) for path, text in parts], {(n, m, dots): target for n, m, dots, target in origins})
+
+
+# --- finding modules --------------------------------------------------------------------------------------------
+
+def is_module_import(stmt: ast.stmt) -> bool:
+    """Whether a statement imports from another Adder module, and not from the vocabulary."""
+    if not isinstance(stmt, ast.ImportFrom):
+        return False
+    module = stmt.module or ""
+    return stmt.level > 0 or not (module in IMPORT_WHITELIST or module.startswith("adder."))
+
+
+def _candidates(importer: Path, stmt: ast.ImportFrom) -> list[Path]:
+    """The files that an import can mean. An absolute one is looked up from every directory of the project."""
+    folder = importer.resolve().parent
+    parts = (stmt.module or "").split(".")
+    if stmt.level:
+        above = [folder, *folder.parents]
+        roots = [above[min(stmt.level, len(above)) - 1]]
+    else:
+        roots = list[Path]()
+        for directory in (folder, *folder.parents):
+            roots.append(directory)
+            if any((directory / marker).exists() for marker in ROOT_MARKERS):
+                break
+    found = [root.joinpath(*parts) for root in roots]
+    return [file for base in found for file in (base.with_name(base.name + ".py"), base / "__init__.py") if file.is_file()]
+
+
+class _Loader:
+    def __init__(self, src: SourceFile) -> None:
+        self.parts = [src]
+        self.origins: dict[tuple[int, str, int], int] = {}
+        self.diagnostics: list[Diagnostic] = []
+        self._order: list[int] = []
+        self._numbers = {Path(src.path).resolve(): 0}
+        self._waiting: list[int] = []
+        self._load(0)
+
+    def _report(self, code: str, importer: int, stmt: ast.stmt, message: str) -> None:
+        self.diagnostics.append(Diagnostic(code, self.parts[importer].span(stmt), message))
+
+    def _load(self, number: int) -> None:
+        self._waiting.append(number)
+        src = self.parts[number]
+        try:
+            body = parse(src).body
+        except SyntaxError, ValueError:                 # the syntax stage reports it
+            body = []
+        for stmt in body:
+            if isinstance(stmt, ast.ImportFrom) and is_module_import(stmt):
+                target = self._find(number, stmt)
+                if target is not None:
+                    self.origins[number, stmt.module or "", stmt.level] = target
+        self._waiting.pop()
+        self._order.append(number)
+
+    def _find(self, importer: int, stmt: ast.ImportFrom) -> int | None:
+        shown = "." * stmt.level + (stmt.module or "")
+        if stmt.module is None:
+            self._report("S103", importer, stmt, f"import the names themselves: `from {shown}module import name`")
+            return None
+        files = _candidates(Path(self.parts[importer].path), stmt)
+        if not files:
+            self._report("S102", importer, stmt, f"there is no Adder module `{shown}` in this project")
+            return None
+        if len(files) > 1:
+            self._report("S102", importer, stmt, f"`{shown}` can be {' or '.join(map(str, files))}")
+            return None
+        file = files[0]
+        number = self._numbers.get(file)
+        if number is None:
+            try:
+                src = SourceFile(_shown_path(file), file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as error:
+                self._report("S102", importer, stmt, f"`{shown}` cannot be read: {error}")
+                return None
+            if src.edition is None:
+                self._report("S102", importer, stmt, f"`{shown}` is ordinary Python, without `# adder: 2027` in its first line")
+                return None
+            number = self._numbers[file] = len(self.parts)
+            self.parts.append(src)
+            self._load(number)
+        elif number in self._waiting:
+            self._report("S102", importer, stmt, f"`{shown}` imports this module, directly or through others")
+            return None
+        self._check_names(importer, stmt, number, shown)
+        return number
+
+    def _check_names(self, importer: int, stmt: ast.ImportFrom, number: int, shown: str) -> None:
+        try:
+            tree = parse(self.parts[number])
+        except SyntaxError, ValueError:
+            return
+        defined = {n for s in tree.body for n in _defined(s)}
+        for alias in stmt.names:
+            if alias.name.startswith("_"):
+                self._report("S104", importer, stmt, f"`{alias.name}` is private to `{shown}`")
+            elif alias.name not in defined:
+                self._report("S104", importer, stmt, f"`{shown}` does not define `{alias.name}`")
+
+    def ordered(self) -> SourceFile:
+        order = [0, *(n for n in self._order if n != 0)]
+        places = {n: i for i, n in enumerate(order)}
+        return program([self.parts[n] for n in order], {(places[n], m, k): places[t] for (n, m, k), t in self.origins.items()})
+
+
+def _shown_path(file: Path) -> str:
+    here = Path.cwd()
+    return str(file.relative_to(here) if file.is_relative_to(here) else file)
+
+
+def load_imports(src: SourceFile) -> tuple[SourceFile, list[Diagnostic]]:
+    """The program that consists of a module and everything that it imports."""
+    loader = _Loader(src)
+    return loader.ordered(), loader.diagnostics
+
+
+# --- one module out of many ----------------------------------------------------------------------------------------
+
+def _defined(stmt: ast.stmt) -> list[str]:
+    """The names that a top-level statement defines, without imports."""
+    match stmt:
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+            return [name]
+        case ast.TypeAlias(name=ast.Name(id=name)) | ast.AnnAssign(target=ast.Name(id=name)):
+            return [name]
+        case ast.Assign(targets=targets):
+            return [t.id for t in targets if isinstance(t, ast.Name)]
+        case _:
+            return []
+
+
+def _identifiers(body: Iterable[ast.stmt]) -> set[str]:
+    found: set[str] = set()
+    for node in (n for stmt in body for n in ast.walk(stmt)):
+        match node:
+            case ast.Name(id=name) | ast.arg(arg=name) | ast.TypeVar(name=name) | ast.FunctionDef(name=name) \
+                    | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+                found.add(name)
+            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
+                found.add(name)
+            case ast.alias(name=name, asname=asname):
+                found.add(asname or name)
+            case _:
+                pass
+    return found
+
+
+type _Definition = tuple[int, str]
+
+
+def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int]) -> list[ast.stmt]:
+    used = [_identifiers(body) for body in bodies]
+    bound: list[dict[str, _Definition]] = []            # what the top-level names of each module refer to
+    for number, body in enumerate(bodies):
+        names: dict[str, _Definition] = {n: (number, n) for stmt in body for n in _defined(stmt)}
+        for stmt in body:
+            if isinstance(stmt, ast.ImportFrom) and is_module_import(stmt):
+                origin = origins[number, stmt.module or "", stmt.level]
+                names |= {alias.asname or alias.name: (origin, alias.name) for alias in stmt.names}
+        bound.append(names)
+    final: dict[_Definition, str] = {}
+    taken = set[str]().union(*used)
+    for number, body in enumerate(bodies):
+        for name in (n for stmt in body for n in _defined(stmt)):
+            definition = number, name
+            chosen = name
+            if number != 0 and any(name in used[m] and bound[m].get(name) != definition for m in range(len(bodies)) if m != number):
+                chosen, suffix = f"{name}_{number}", number
+                while chosen in taken:
+                    suffix += 1
+                    chosen = f"{name}_{suffix}"
+                taken.add(chosen)
+            final[definition] = chosen
+    joined: list[ast.stmt] = []
+    vocabulary: set[tuple[str, str, str | None]] = set()
+    for number in (*range(1, len(bodies)), 0):
+        renamer = _Renamer({n: final.get(d, d[1]) for n, d in bound[number].items()})
+        added: set[tuple[str, str, str | None]] = set()
+        for stmt in bodies[number]:
+            if isinstance(stmt, ast.ImportFrom):
+                if is_module_import(stmt):
+                    continue
+                module = stmt.module or ""
+                stmt.names = [a for a in stmt.names if (module, a.name, a.asname) not in vocabulary]
+                added |= {(module, a.name, a.asname) for a in stmt.names}
+                if not stmt.names:
+                    continue
+            renamer.top_level(stmt)
+            joined.append(stmt)
+        vocabulary |= added
+    return joined
+
+
+class _Renamer(ast.NodeVisitor):
+    """Renames the uses of top-level names, but not local names that hide them."""
+
+    def __init__(self, names: dict[str, str]) -> None:
+        self.names = {old: new for old, new in names.items() if old != new}
+        self.hidden: frozenset[str] = frozenset()
+
+    def top_level(self, stmt: ast.stmt) -> None:
+        if not self.names:
+            return
+        self.visit(stmt)
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            stmt.name = self.names.get(stmt.name, stmt.name)
+
+    def _within(self, names: Iterable[str], nodes: Iterable[ast.AST]) -> None:
+        saved = self.hidden
+        self.hidden |= frozenset(names)
+        for node in nodes:
+            self.visit(node)
+        self.hidden = saved
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id not in self.hidden:
+            node.id = self.names.get(node.id, node.id)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for part in (*node.decorator_list, *node.bases, *node.keywords):
+            self.visit(part)
+        for stmt in node.body:
+            if isinstance(stmt, ast.AnnAssign):         # the target is a field
+                self.visit(stmt.annotation)
+                if stmt.value is not None:
+                    self.visit(stmt.value)
+            elif not isinstance(stmt, ast.Assign):
+                self.visit(stmt)
+            else:
+                self.visit(stmt.value)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._function(node)
+
+    def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        types = [p.name for p in node.type_params if isinstance(p, ast.TypeVar)]
+        self._within(types, [node.args, *node.type_params, *([node.returns] if node.returns is not None else [])])
+        self._within([*types, *_parameters(node.args), *bound_names(node.body)], node.body)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self.visit(node.args)
+        self._within(_parameters(node.args), [node.body])
+
+    def _comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> None:
+        self.visit(node.generators[0].iter)
+        targets = {n.id for g in node.generators for n in ast.walk(g.target) if isinstance(n, ast.Name)}
+        parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        parts += [g.iter for g in node.generators[1:]] + [c for g in node.generators for c in g.ifs]
+        self._within(targets, [p for p in parts if p is not None])
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
+
+
+def _parameters(args: ast.arguments) -> list[str]:
+    return [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]

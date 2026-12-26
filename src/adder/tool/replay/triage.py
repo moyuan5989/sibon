@@ -14,6 +14,7 @@ from typing import Any
 
 from adder.tool.replay.failure import Claim, Counterexample
 from adder.tool.source import SourceFile, Span
+from adder.tool.surface.link import packed
 from adder.tool.types.check import TypedModule, components
 from adder.tool.vc.verify import Report
 
@@ -68,7 +69,7 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
 
 def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
     constants = [n.value for n in ast.walk(ast.parse(src.text)) if isinstance(n, ast.Constant)]
-    shared = {"path": src.path, "text": src.text, "numbers": sorted({c for c in constants if type(c) is int}),
+    shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int}),
               "texts": sorted({c for c in constants if isinstance(c, str)})}
     requests = [json.dumps(shared | asdict(task)) for task in tasks]
     with ThreadPoolExecutor(os.cpu_count()) as pool:

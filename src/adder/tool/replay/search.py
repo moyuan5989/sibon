@@ -22,6 +22,7 @@ from adder.tool.replay.failure import Claim, Failure
 from adder.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from adder.tool.replay.values import NoValues, Values
 from adder.tool.source import SourceFile, Span
+from adder.tool.surface.link import unpacked
 
 STEPS = 2_000_000                               # of all runs together
 SMALL, RANDOM = 3_000, 1_000                    # runs with allowed arguments
@@ -151,7 +152,7 @@ def main() -> None:
     sys.setrecursionlimit(RECURSION)
     wanted = request["claims"]
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
-    src = SourceFile(request["path"], request["text"])
+    src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
     for item in search(src, request["function"], request["recursive"], values, claims, request["run_trusted"]):
         print(json.dumps(asdict(item)), flush=True)

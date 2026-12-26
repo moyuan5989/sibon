@@ -8,9 +8,9 @@ from typing import Literal
 
 from adder.tool.bir import ir
 from adder.tool.source import SourceFile, Span
-from adder.tool.surface.blocks import LoopNode, body_after_docstring, contract_block, is_spec_block, loop_block
+from adder.tool.surface.blocks import LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block
 from adder.tool.types import table
-from adder.tool.types.check import TypedModule, bound_names
+from adder.tool.types.check import TypedModule
 from adder.tool.types.exprs import int_literal, is_none
 from adder.tool.types.symbols import Function, ParamInfo, loop_counter
 from adder.tool.types.ty import (

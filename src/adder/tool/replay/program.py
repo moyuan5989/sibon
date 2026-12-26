@@ -322,8 +322,7 @@ class Program:
     @property
     def header(self) -> Span:
         """The place of the obligations that belong to the function as a whole."""
-        span = self.src.span(self.nodes[self.name])
-        return Span(span.file, span.line, span.col, span.line, len(self.src.lines[span.line - 1].rstrip()) + 1)
+        return self.src.header(self.nodes[self.name])
 
     def watched_frame(self, frame: FrameType | None) -> FrameType | None:
         """The innermost call of the watched function."""
@@ -337,7 +336,7 @@ class Program:
         line, end_line, col, end_col = list(frame.f_code.co_positions())[at]
         line = line or 1
         end_line = end_line or line
-        return Span(self.src.path, line, self.src.char_col(line, col or 0) + 1, end_line, self.src.char_col(end_line, end_col or 0) + 1)
+        return self.src.region(line, col or 0, end_line, end_col or 0)
 
     def position_of(self, trace: TracebackType | None) -> Span | None:
         """Where the watched function was, the last time that it occurs in a traceback."""

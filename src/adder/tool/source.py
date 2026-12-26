@@ -83,13 +83,31 @@ class SourceFile:
         col: int = getattr(node, "col_offset", 0)
         end_lineno: int = getattr(node, "end_lineno", None) or lineno
         end_col: int = getattr(node, "end_col_offset", None) or col
-        return Span(
-            self.path,
-            lineno,
-            self.char_col(lineno, col) + 1,
-            end_lineno,
-            self.char_col(end_lineno, end_col) + 1,
-        )
+        return self.region(lineno, col, end_lineno, end_col)
+
+    def region(self, line: int, col: int, end_line: int, end_col: int) -> Span:
+        """The span between two positions as `ast` and code objects report them."""
+        return Span(self.path, line, self.char_col(line, col) + 1, end_line, self.char_col(end_line, end_col) + 1)
+
+    def header(self, node: ast.stmt) -> Span:
+        """The first line of a statement, from where the statement starts."""
+        return self.region(node.lineno, node.col_offset, node.lineno, len(self.lines[node.lineno - 1].rstrip().encode()))
+
+    def order(self, node: ast.AST) -> tuple[int, int]:
+        """Sorts nodes in the order in which the program evaluates them when it starts."""
+        return 0, getattr(node, "lineno")
+
+    def lines_of(self, file: str) -> list[str]:
+        """The lines that the spans of a file refer to."""
+        return self.lines
+
+    def owns(self, node: ast.AST) -> bool:
+        """Whether a node belongs to this module, and not to one that it imports."""
+        return True
+
+    def assemble(self, tree: ast.Module) -> ast.Module:
+        """The program that the parsed text stands for."""
+        return tree
 
     def indent_of(self, line: int) -> str:
         text = self.lines[line - 1]

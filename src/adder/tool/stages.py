@@ -10,6 +10,7 @@ from adder.tool.bir.lower import lower_module
 from adder.tool.diag import Diagnostic
 from adder.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from adder.tool.source import SourceFile, Span
+from adder.tool.surface.link import load_imports, parts
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
 from adder.tool.vc.verify import Report, verify
@@ -38,9 +39,13 @@ def check(src: SourceFile, syntax_only: bool = False) -> list[Diagnostic]:
 
 
 def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
-    diagnostics = check_source(src)
-    if diagnostics or syntax_only:
-        return diagnostics
+    if syntax_only:
+        return check_source(src)
+    linked, unresolved = load_imports(src)
+    found = [d for part in parts(linked) for d in check_source(part)] or unresolved
+    if found:
+        return found
+    src = linked
     typed = check_types(src)
     if typed.diagnostics:
         return list(typed.diagnostics)
@@ -50,6 +55,7 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
 def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
     """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved."""
     with deep_recursion():
+        src = load_imports(src)[0]
         typed = check_types(src)
         return refute(src, typed, verify(src, typed, only))
 
@@ -60,8 +66,9 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
     A trusted function can do anything on this machine. Without `run_trusted`, its contract answers for it.
     """
     with deep_recursion():
+        src = load_imports(src)[0]
         typed = check_types(src)
-        functions = {n: fn for n, fn in typed.module.functions.items() if only is None or n in only}
+        functions = {n: fn for n, fn in typed.module.functions.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if run_trusted or not fn.trusted]
         outcomes = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])
     skipped = Outcome({}, (), 0, reason="trusted and not run; `--run-trusted` runs it")
