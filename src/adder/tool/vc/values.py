@@ -6,10 +6,10 @@ from dataclasses import dataclass
 
 from adder.tool.bir import ir
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, Choice, DictOf, Exc, ListOf, MapView, Member, Never, Record, SeqView, TupleFix, TupleOf, Ty, Union, Unknown,
+    BOOL, INT, NEVER, NONE, STR, Choice, DictOf, Exc, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Unknown,
     element, is_subtype, members, runtime_class, show, union,
 )
-from adder.tool.vc.terms import TRUE, Term, and_, app, compare, eq, ite, num, or_, truth
+from adder.tool.vc.terms import TRUE, Term, and_, app, compare, eq, ite, not_, num, or_, truth
 from adder.tool.vc.theory import TEXT, Theory, Unsupported
 
 
@@ -117,6 +117,8 @@ class Values:
                 return self.dictionary((), (), want)
             if self.theory.sort(got) == self.theory.sort(want):
                 return Val(value.term, want)
+        if isinstance(got, SetOf) and isinstance(want, SetOf) and self.theory.sort(got) == self.theory.sort(want):
+            return Val(value.term, want)
         raise Unsupported(f"`{show(got)}` as `{show(want)}`")
 
     def _targets(self, got: TupleFix, want: Ty) -> Sequence[Ty]:
@@ -186,6 +188,12 @@ class Values:
             term = self.theory.on("set", term, self.coerce(key, ty.key).term, self.coerce(value, ty.value).term)
         return Val(term, ty)
 
+    def set(self, parts: Sequence[Val], ty: SetOf) -> Val:
+        term = self.theory.call(f"void.{self.theory.sort(ty)}")
+        for part in parts:
+            term = self.theory.on("add", term, self.coerce(part, ty.elem).term)
+        return Val(term, ty)
+
     def columns(self, table: Val) -> Sequence[Val]:
         """The keys and the values of a dictionary, as sequences."""
         assert isinstance(table.ty, (DictOf, MapView))
@@ -236,6 +244,8 @@ class Values:
             self.require_plain(ty)
             x, y = theory.only_element(a), theory.only_element(b)
             return theory.equal(a, b) if x is None or y is None else eq(x, y)
+        if a.sort in theory.sets:
+            return theory.on("equal", a, b)
         items = ty.items if isinstance(ty, TupleFix) else \
             [f.ty for f in theory.module.records[ty.name].fields] if isinstance(ty, Record) else None
         if items is not None and depth > 0 and a != b:
@@ -251,6 +261,9 @@ class Values:
     def less(self, a: Val, b: Val, strict: bool) -> Term:
         want = joined(a.ty, b.ty)
         left, right = self.coerce(a, want), self.coerce(b, want)
+        if isinstance(want, SetOf):
+            inside = self.theory.on("subset", left.term, right.term)
+            return and_((inside, not_(self.theory.on("equal", left.term, right.term)))) if strict else inside
         if want == INT:
             return compare("<" if strict else "<=", left.term, right.term)
         if want == STR:

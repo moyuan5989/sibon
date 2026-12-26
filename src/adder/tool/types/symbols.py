@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, TypeIs
 
 from adder.tool.diag import Fix
 from adder.tool.source import SourceFile
@@ -12,15 +12,17 @@ from adder.tool.surface.blocks import FunctionNode, contract_block
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
     indistinguishable, is_value, members, runtime_class, show, union,
 )
 
 type Mode = Literal["ro", "mut", "own"]
 
-UNSUPPORTED_TYPES = frozenset({"set", "frozenset", "frozendict", "bytes", "Literal", "NewType", "Set", "Final",
+UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Literal", "NewType", "Set", "Final",
                                "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
 PARAMETER_TYPES = frozenset({"Mut", "Own", "Sequence", "Mapping", "Callable"})
+_EXAMPLES = {"list": "list[int]", "dict": "dict[str, int]", "tuple": "tuple[int, ...]", "set": "set[int]",
+             "frozenset": "frozenset[int]"}
 INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
@@ -323,7 +325,7 @@ class Collector:
                 self.report("S404", stmt, f"the field `{name}` is declared twice")
             if stmt.value is None and any(f.has_default for f in fields):
                 self.report("S404", stmt, f"the field `{name}` has no default but follows a field that has one")
-            if isinstance(stmt.value, ast.Call):
+            if self.is_field_call(stmt.value):
                 self.report("U001", stmt.value, "`field(...)`")
             fields.append(ParamInfo(name, ty, has_default=stmt.value is not None))
         if node.name in self.module.records:
@@ -438,6 +440,9 @@ class Collector:
             return ""
         return self.module.vocabulary.get(target.id, target.id)
 
+    def is_field_call(self, expr: ast.expr | None) -> TypeIs[ast.Call]:
+        return isinstance(expr, ast.Call) and self._head(expr.func) == "field"
+
     def value_type(self, ann: ast.expr) -> Ty:
         return self._resolve(ann)[0]
 
@@ -492,8 +497,8 @@ class Collector:
             return plain, False
         if head in UNSUPPORTED_TYPES:
             self.report("U001", ann, f"the type `{head}`")
-        elif head in ("list", "dict", "tuple"):
-            example = {"list": "list[int]", "dict": "dict[str, int]", "tuple": "tuple[int, ...]"}[head]
+        elif head in _EXAMPLES:
+            example = _EXAMPLES[head]
             self.report("S404", ann, f"`{head}` needs type arguments, such as `{example}`")
         elif head in PARAMETER_TYPES:
             self.report("S406", ann, f"`{head}` is only for the outermost level of a parameter annotation")
@@ -518,10 +523,10 @@ class Collector:
         self._resolving.pop()
         return self._aliases[name]
 
-    def _key(self, ty: Ty, node: ast.expr) -> Ty:
+    def _key(self, ty: Ty, node: ast.expr, what: str = "a dictionary key") -> Ty:
         if is_value(ty):
             return ty
-        self.report("S407", node, f"a dictionary key cannot have the mutable type `{show(ty)}`")
+        self.report("S407", node, f"{what} cannot have the mutable type `{show(ty)}`")
         return UNKNOWN
 
     def _generic(self, ann: ast.Subscript) -> tuple[Ty, bool]:
@@ -540,14 +545,16 @@ class Collector:
             return UNKNOWN, False
         if head == "tuple":
             return self._tuple(ann, parts)
-        if head not in ("list", "dict") or len(parts) != (1 if head == "list" else 2):
+        if head not in _EXAMPLES or len(parts) != (2 if head == "dict" else 1):
             self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
             return UNKNOWN, False
         resolved = [self._resolve(p) for p in parts]
         if any(refined for _, refined in resolved):
-            self.report("U001", ann, f"refined element types inside the mutable type `{head}`")
+            self.report("U001", ann, f"refined element types inside `{head}`")
         if head == "list":
             return ListOf(resolved[0][0]), False
+        if head in ("set", "frozenset"):
+            return SetOf(self._key(resolved[0][0], parts[0], "an element of a set"), head == "frozenset"), False
         return DictOf(self._key(resolved[0][0], parts[0]), resolved[1][0]), False
 
     def _tuple(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
@@ -570,7 +577,7 @@ class Collector:
             assert isinstance(bound, ast.Call)
             if len(bound.args) != 1 or bound.keywords or not _is_int_constant(bound.args[0]):
                 self.report("S404", bound, f"`{name}` takes one integer constant")
-            sized = base == STR or isinstance(base, (ListOf, DictOf, TupleOf))
+            sized = base == STR or isinstance(base, (ListOf, DictOf, SetOf, TupleOf))
             if base != UNKNOWN and (base != INT if name in INT_BOUNDS else not sized):
                 self.report("S404", bound, f"`{name}` does not apply to `{show(base)}`")
         if isinstance(base, Union):

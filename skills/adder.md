@@ -198,6 +198,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S426 | S | statement that can never run | delete it; in a branch that the types exclude, write `assert_never(x)` |  | 4.4 |
 | S427 | S | a `@trusted` function shares something mutable with its caller | pass and return values: `tuple[T, ...]` instead of a list, a frozen dataclass or a tuple of pairs instead of a dict |  | 8.1 |
 | S428 | S | the contract of a `@trusted` function can call the function itself | state the contract without it: an assumption about itself can contradict itself |  | 8.1 |
+| S429 | S | the result would depend on the order of a set | loop over `sorted(s)`. For elements without an order, sort the keys, such as `sorted({x.name for x in s})`, or keep a tuple. `sum`, `all`, `any`, `len`, `min`, `max`, `sorted` and set comprehensions take a set directly, without `key=` | yes | 4.10 |
 | S501 | S | value used after it was handed over | `clone(xs)` before the hand-over, or use the value first |  | 4.3 O2 |
 | S502 | S | value changed while something still refers to it | finish the loop or the use of the view first; loop over `tuple(xs)` to change `xs` |  | 4.3 B, O6, O11 |
 | S503 | S | one call changes or takes over an argument and also receives it elsewhere | pass `clone(xs)` for one of them, or split the call |  | 4.3 O5 |

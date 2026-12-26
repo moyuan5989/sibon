@@ -69,7 +69,7 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     if origin is dict:
         keys, items = map(checker, args)
         return lambda v: _exactly(v, origin) and all(map(keys, v)) and all(map(items, v.values()))
-    if origin is list or origin is tuple and args[1:] == (...,):
+    if origin in (list, set, frozenset) or origin is tuple and args[1:] == (...,):
         if args[0] in (int, bool, str):                         # much faster than a call for every element
             return lambda v: _exactly(v, origin) and {*map(type, v)} <= {args[0]}
         item = checker(args[0])
@@ -121,6 +121,9 @@ class Values:
         elif origin in (typing.Union, types.UnionType):
             for member in args:
                 yield from self.of_size(member, size)
+        elif origin in (set, frozenset):
+            costs = [(cost + 1, v) for cost in range(size) for v in self.of_size(args[0], cost)]
+            yield from map(origin, _choices(costs, size))
         elif origin in (list, dict) or origin is tuple and args[1:] == (...,):
             item = types.GenericAlias(tuple, args) if origin is dict else args[0]
             for items in self._sequences(item, size):
@@ -192,6 +195,9 @@ class Values:
         size = 0 if depth > DEPTH else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
         if origin is dict:
             return {self.random(args[0], rng, depth + 1): self.random(args[1], rng, depth + 1) for _ in range(size)}
+        if origin in (set, frozenset):
+            made = (self.random(args[0], rng, depth + 1) for _ in range(size))
+            return {*made} if origin is set else frozenset(made)
         if origin is list or args[1:] == (...,):
             items = [self.random(args[0], rng, depth + 1) for _ in range(size)]
             if args[0] is int and rng.random() < 0.4:
@@ -212,6 +218,15 @@ class Values:
                 return self._changed(rng.choice(self.texts), rng) if rng.random() < 0.5 else rng.choice(self.texts)
             return "".join(rng.choice(MORE_LETTERS) for _ in range(size))
         raise NoValues(str(hint))
+
+
+def _choices(costs: Sequence[tuple[int, Any]], total: int) -> Iterator[tuple[Any, ...]]:
+    """The selections of values, without repetition or regard to order, whose costs add up to `total`."""
+    if total == 0:
+        yield ()
+    for i, (cost, value) in enumerate(costs):
+        if cost <= total:
+            yield from ((value, *rest) for rest in _choices(costs[i + 1:], total - cost))
 
 
 def _width(member: Any) -> int:

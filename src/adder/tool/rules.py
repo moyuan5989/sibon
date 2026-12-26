@@ -175,6 +175,9 @@ _ALL: tuple[Rule, ...] = (
          "dict", stage="types"),
     Rule("S428", "S", "8.1", "the contract of a `@trusted` function can call the function itself",
          "state the contract without it: an assumption about itself can contradict itself", stage="types"),
+    Rule("S429", "S", "4.10", "the result would depend on the order of a set", "loop over `sorted(s)`. For elements without "
+         "an order, sort the keys, such as `sorted({x.name for x in s})`, or keep a tuple. `sum`, `all`, `any`, `len`, "
+         "`min`, `max`, `sorted` and set comprehensions take a set directly, without `key=`", autofix=True, stage="types"),
     # --- ownership (docs/spec/m1.md, section 4.4) ----------------------------------------------------
     Rule("S501", "S", "4.3 O2", "value used after it was handed over", "`clone(xs)` before the hand-over, or use the "
          "value first", stage="borrow"),

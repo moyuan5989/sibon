@@ -22,7 +22,15 @@ def shorten(text: str) -> str:
 
 
 def shown(value: Any) -> str:
-    return shorten(repr(value))
+    return shorten(literal(value))
+
+
+def literal(value: Any) -> str:
+    """As `repr`, but sets are written in the same order every time."""
+    if type(value) in (set, frozenset) and value:
+        inner = f"{{{', '.join(sorted(map(literal, value), key=lambda s: (len(s), s)))}}}"
+        return inner if type(value) is set else f"frozenset({inner})"
+    return repr(value)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -83,7 +91,7 @@ class Contract:
 
     def shown(self, args: Sequence[Any]) -> str:
         count = len(args) - len(self.keywords)
-        parts = [*map(repr, args[:count]), *(f"{k}={v!r}" for k, v in zip(self.keywords, args[count:], strict=True))]
+        parts = [*map(literal, args[:count]), *(f"{k}={literal(v)}" for k, v in zip(self.keywords, args[count:], strict=True))]
         return f"{self.name}({', '.join(parts)})"
 
     def brief(self, args: Sequence[Any]) -> str:

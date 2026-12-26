@@ -13,7 +13,7 @@ from adder.tool.source import SourceFile
 from adder.tool.stages import check
 from adder.tool.surface.subset import check_source
 from adder.tool.types import table
-from adder.tool.types.ty import BOOL, INT, STR, DictOf, ListOf, MapView, SeqView, TupleOf, Ty
+from adder.tool.types.ty import BOOL, INT, STR, DictOf, ListOf, MapView, SeqView, SetOf, TupleOf, Ty
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = (ROOT / "docs" / "spec" / "m1.md").read_text(encoding="utf-8")
@@ -96,7 +96,7 @@ def codes(body: str) -> list[str]:
 
 # (code, rejected, accepted)
 PAIRS: list[tuple[str, str, str]] = [
-    ("U001", "def f(xs: set[int]) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
+    ("U001", "def f(xs: bytes) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
     ("U001", "async def f() -> int:\n    return 0", "def f() -> int:\n    return 0"),
     ("U001", "@dataclass(slots=True)\nclass Box:\n    x: int", "@dataclass(frozen=True, slots=True)\nclass Box:\n    x: int"),
     ("U001", "def f(xs: list[Annotated[int, Ge(0)]]) -> int:\n    return 0",
@@ -217,6 +217,17 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S412", "def f(x: Light) -> bool:\n    return x < Light.RED", "def f(x: Light) -> bool:\n    return x.name < Light.RED.name"),
     ("S405", "class Bad(Enum):\n    A = 1\n    B = 1", "class Bad(Enum):\n    A = 1\n    B = 2"),
     ("U001", "def f(s: str) -> Light:\n    return Light(s)", "def f(s: str) -> Light:\n    return Light.RED if s == 'red' else Light.GREEN"),
+    ("S429", "def f(s: set[int]) -> int:\n    n = 0\n    for x in s:\n        n = x\n    return n",
+     "def f(s: set[int]) -> int:\n    n = 0\n    for x in sorted(s):\n        n = x\n    return n"),
+    ("S429", "def f(s: frozenset[str]) -> list[str]:\n    return sorted(s, key=len)", "def f(s: frozenset[str]) -> list[str]:\n    return sorted(s)"),
+    ("S429", "def f(s: set[int]) -> dict[int, int]:\n    return {x: 1 for x in s}", "def f(s: set[int]) -> set[int]:\n    return {x + 1 for x in s}"),
+    ("S429", "def f(s: set[str]) -> str:\n    return ','.join(s)", "def f(s: set[str]) -> int:\n    return sum(len(x) for x in s)"),
+    ("S410", "@dataclass(frozen=True, slots=True)\nclass Tag:\n    names: frozenset[str] = frozenset({1})",
+     "@dataclass(frozen=True, slots=True)\nclass Tag:\n    names: frozenset[str] = frozenset({'a'})"),
+    ("S407", "def f(xs: list[int]) -> int:\n    return len({xs})", "def f(xs: list[int]) -> int:\n    return len({tuple(xs)})"),
+    ("S410", "def f(s: set[int]) -> frozenset[int]:\n    return s", "def f(s: set[int]) -> frozenset[int]:\n    return frozenset(s)"),
+    ("S414", "def f(s: Mut[set[int]]) -> int:\n    x = s.pop()\n    return x", "def f(s: Mut[set[int]]) -> int:\n    x = min(s)\n    s.remove(x)\n    return x"),
+    ("C408", "def f() -> int:\n    s = set()\n    return len(s)", "def f() -> int:\n    s: set[int] = set()\n    return len(s)"),
     ("S421", "def f(x: int) -> int:\n    if x > 0:\n        return 1", "def f(x: int) -> int:\n    if x > 0:\n        return 1\n    raise Refused"),
     ("S421", "def f(x: int) -> int:\n    while x > 0:\n        return 1", "def f(x: int) -> int:\n    while True:\n        return 1"),
     ("S422", "def f() -> int:\n    raise Circle(1)", "def f() -> int:\n    raise Limited(1)"),
@@ -390,6 +401,7 @@ def test_accept(label: str, body: str) -> None:
 FIXES: list[tuple[str, str, str]] = [
     ("empty list", "def f(xs: list[int]) -> int:\n    return 1 if xs else 0", "return 1 if len(xs) > 0 else 0"),
     ("not", "def f(s: str) -> bool:\n    if not s:\n        return True\n    return False", "if not len(s) > 0:"),
+    ("loop over a set", "def f(s: set[int]) -> int:\n    for x in s:\n        return x\n    return 0", "for x in sorted(s):"),
     ("number", "def f(n: int) -> int:\n    while n % 2:\n        n = n // 2\n    return n", "while (n % 2) != 0:"),
     ("optional record", "def f(c: Circle | None) -> int:\n    return c.radius if c else 0", "return c.radius if c is not None else 0"),
     ("bool as a number", "def f(a: int, b: int) -> int:\n    return (a > b) - (a < b)", "return (int(a > b)) - (int(a < b))"),
@@ -440,10 +452,11 @@ def test_operations_match_the_specification() -> None:
     section = SPEC[SPEC.index("### 7.2"):SPEC.index("## 8.")]
     documented = {name for row in re.findall(r"^\| (`[^|]*) \|", section, re.M) for name in re.findall(r"`([\w.]+)`", row)}
     receivers: dict[str, Ty] = {
-        "list": ListOf(INT), "dict": DictOf(STR, INT), "str": STR,
+        "list": ListOf(INT), "dict": DictOf(STR, INT), "str": STR, "set": SetOf(INT),
     }
     implemented = set(table.FUNCTIONS) | {
         f"{name}.{method}" for name, ty in receivers.items() for method in table.methods(ty)}
     assert documented == implemented
     assert set(table.methods(TupleOf(BOOL))) == set(table.methods(SeqView(BOOL))) == {"count", "index"}
     assert set(table.methods(MapView(STR, INT))) == {"get", "keys", "values", "items"}
+    assert table.methods(SetOf(INT, True)).keys() == {n for n, m in table.methods(SetOf(INT)).items() if not m.procedure}

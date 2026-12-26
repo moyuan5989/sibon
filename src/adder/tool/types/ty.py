@@ -34,6 +34,17 @@ class DictOf:
 
 
 @dataclass(frozen=True, slots=True)
+class SetOf:
+    """`set[elem]`, or `frozenset[elem]`. Its order is never observable."""
+    elem: Ty
+    frozen: bool = False
+
+    @property
+    def name(self) -> str:
+        return "frozenset" if self.frozen else "set"
+
+
+@dataclass(frozen=True, slots=True)
 class Record:
     """A frozen dataclass, identified by name within its module."""
     name: str
@@ -96,7 +107,7 @@ class Unknown:
     """The type of an expression that already has a diagnostic. It fits everywhere."""
 
 
-type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Never
+type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Never
            | Unknown)
 
 INT = Prim("int")
@@ -143,6 +154,8 @@ def runtime_class(ty: Ty) -> str:
             return "list"
         case DictOf():
             return "dict"
+        case SetOf():
+            return ty.name
         case Record(name) | Exc(name) | Choice(name):
             return name
         case _:
@@ -168,6 +181,8 @@ def is_value(ty: Ty) -> bool:
     match ty:
         case Prim() | Record() | Choice() | Never() | Unknown():
             return True
+        case SetOf(_, frozen):
+            return frozen
         case TupleOf(elem):
             return is_value(elem)
         case TupleFix(items):
@@ -216,6 +231,8 @@ def same(a: Ty, b: Ty) -> bool:
             return True
         case (TupleOf(x), TupleOf(y)) | (ListOf(x), ListOf(y)) | (SeqView(x), SeqView(y)):
             return same(x, y)
+        case SetOf(x, frozen), SetOf(y, other):
+            return frozen == other and same(x, y)
         case (DictOf(k, v), DictOf(l, w)) | (MapView(k, v), MapView(l, w)):
             return same(k, l) and same(v, w)
         case TupleFix(xs), TupleFix(ys):
@@ -244,7 +261,7 @@ def fits_argument(ty: Ty, param: Ty) -> bool:
 def element(ty: Ty) -> Ty | None:
     """The type of the elements a `for` loop sees, or None if the type cannot be iterated."""
     match ty:
-        case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+        case ListOf(elem) | TupleOf(elem) | SeqView(elem) | SetOf(elem):
             return elem
         case TupleFix(items):
             return items[0] if all(same(t, items[0]) for t in items) else None
@@ -268,6 +285,8 @@ def show(ty: Ty) -> str:
             return f"tuple[{', '.join(show(t) for t in items)}]"
         case ListOf(elem):
             return f"list[{show(elem)}]"
+        case SetOf(elem):
+            return f"{ty.name}[{show(elem)}]"
         case DictOf(key, value):
             return f"dict[{show(key)}, {show(value)}]"
         case Union(parts):

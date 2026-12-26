@@ -11,9 +11,10 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    Choice, DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+    Choice, DictOf, Exc, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, runtime_class, show,
 )
 from adder.tool.vc.maps import declare_map
+from adder.tool.vc.sets import declare_set
 from adder.tool.vc.terms import (
     BOOL, INT, TRUE, Term, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
 )
@@ -48,10 +49,11 @@ class Axiom:
 
 UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
 
-# What sequences and dictionaries consist of. Other functions, such as `sorted` or those of a program, are derived.
+# What sequences, dictionaries and sets consist of. Other functions, such as `sorted` or those of a program, are derived.
 _BASIC = frozenset({
     "nil", "len", "at", "append", "concat", "take", "drop", "update", "equal", "range",
     "empty", "has", "get", "keys", "values", "place", "set", "without", "merged", "same",
+    "void", "in", "add", "union", "both", "minus", "differ", "subset", "card", "of", "listed",
 })
 
 
@@ -66,6 +68,7 @@ class Theory:
         self.datatypes: dict[str, tuple[Constructor, ...]] = {}
         self.elements: dict[str, str] = {}                      # of each sequence sort
         self.maps: dict[str, tuple[str, str]] = {}              # the key and the value of each dictionary sort
+        self.sets: dict[str, str] = {}                          # the element of each set sort
         self.axioms: list[Axiom] = []
         self.texts: dict[str, Term] = {}
 
@@ -105,6 +108,8 @@ class Theory:
                 return self.sequence_of(self.sort(elem))
             case DictOf(key, value) | MapView(key, value):
                 return self.map_of(self.sort(key), self.sort(value))
+            case SetOf(elem):
+                return self.set_of(self.sort(elem))
             case TupleFix(items):
                 return self.product([self.sort(t) for t in items])
             case Record(name):
@@ -135,6 +140,13 @@ class Theory:
         if sort not in self.maps:
             self.maps[sort] = key, value
             declare_map(self, sort, key, value)
+        return sort
+
+    def set_of(self, element: str) -> str:
+        sort = f"Set<{element}>"
+        if sort not in self.sets:
+            self.sets[sort] = element
+            declare_set(self, sort, element)
         return sort
 
     def product(self, items: Sequence[str]) -> str:
@@ -518,6 +530,8 @@ class Theory:
             for label, a, b in ("element", whole, t), ("origin", t, whole):
                 self.axiom(f"{label}_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(t))), self.contains(b, self.at(a, i))),
                            self.at(a, i) if a == whole else (self.at(a, i), whole))
+            if element == INT:
+                self.axiom(f"sum_{name}", [t], eq(self.on("sum", whole), self.on("sum", t)), self.on("sum", whole))
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
             # The same length, and every element of `t` as often in `u`, so there is no room in `u` for anything else.
             u, item = var("u", s.sort), self.at(t, i)
@@ -526,6 +540,18 @@ class Theory:
             self.axiom(f"permutation_{name}", [t, u], or_((eq(whole, self.call(name, u)), not_(eq(self.length(t), self.length(u))), differs)),
                        (whole, self.call(name, u)))
         return self.call(name, s)
+
+    def sorted_set(self, s: Term) -> Term:
+        """`sorted(s)` for a set: no element occurs twice."""
+        whole = self.sorted(self.on("listed", s))
+        name = f"rising.{s.sort}"
+        if all(not a.label.startswith(name) for a in self.axioms):
+            t, i, j = var("s", s.sort), var("i", INT), var("j", INT)
+            row = self.sorted(self.on("listed", t))
+            low, high = self.at(row, i), self.at(row, j)
+            below = low < high if self.sets[s.sort] == INT else self.on("lt", low, high)
+            self.axiom(name, [t, i, j], implies(and_((num(0) <= i, i < j, j < self.length(row))), below), (low, high))
+        return whole
 
     def extremum(self, which: str, s: Term) -> Term:
         """`min(s)` or `max(s)` for a sequence of integers that is not empty."""

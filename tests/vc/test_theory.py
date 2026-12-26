@@ -56,6 +56,15 @@ def tables(d: Mapping[str, int], e: dict[int, bool], xs: tuple[int, ...], k: int
     if dict(d) == small and e | parity == e and 1 in e:
         return sum(d.values())
     return len(e)
+
+
+def sets(s: set[int], t: frozenset[int], names: set[str], xs: tuple[int, ...], k: int) -> int:
+    u = s | {x + k for x in t if x > k}
+    v = (s & u) - set(xs) ^ {k}
+    v.discard(3)
+    if v <= u and len(v) == len(xs) or sorted(names) == ["a"] or u.isdisjoint(xs):
+        return sum(u) + len(sorted(s))
+    return len(names)
 '''
 
 
@@ -76,7 +85,8 @@ CONTEXT, AXIOMS = axioms()
 def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
-            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set"} <= labels
+            "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
+            "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

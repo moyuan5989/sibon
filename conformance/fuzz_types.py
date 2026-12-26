@@ -21,7 +21,7 @@ import time
 import traceback
 import warnings
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from types import FrameType, ModuleType
@@ -32,7 +32,7 @@ from adder.tool.surface.subset import check_source
 from adder.tool.types.check import TypedModule, check_types
 from adder.tool.types.symbols import Function, Module
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, Choice, DictOf, ListOf, MapView, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +73,11 @@ def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, 
             return values if rng.random() < 0.5 else tuple(values)
         case DictOf(key, value) | MapView(key, value):
             return {sub(key): sub(value) for _ in range(size)}
+        case SetOf(elem):
+            members = [sub(elem) for _ in range(size)]
+            return frozenset(members) if ty.frozen else set(members)
+        case Choice(name):
+            return rng.choice([*getattr(namespace, name)])
         case Record(name):
             return getattr(namespace, name)(*(sub(f.ty) for f in module.records[name].fields))
         case Union(parts):
@@ -102,6 +107,10 @@ def conforms(value: Any, ty: Ty, module: Module) -> bool:
         case DictOf(key, item):
             return type(value) is dict and all(conforms(k, key, module) and conforms(v, item, module)
                                                for k, v in cast(Mapping[Any, Any], value).items())
+        case SetOf(elem):
+            return type(value).__name__ == ty.name and all(conforms(v, elem, module) for v in cast(Iterable[Any], value))
+        case Choice(name):
+            return type(value).__name__ == name
         case Record(name):
             return type(value).__name__ == name and all(conforms(getattr(value, f.name), f.ty, module)
                                                         for f in module.records[name].fields)
@@ -114,7 +123,7 @@ def conforms(value: Any, ty: Ty, module: Module) -> bool:
 
 # --- mutation -------------------------------------------------------------------------------------
 
-_BINARY: tuple[Callable[[], ast.operator], ...] = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.BitOr)
+_BINARY: tuple[Callable[[], ast.operator], ...] = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.BitOr, ast.BitAnd, ast.BitXor)
 _COMPARE: tuple[Callable[[], ast.cmpop], ...] = (
     ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn)
 

@@ -13,15 +13,19 @@ from adder.tool.types import table
 from adder.tool.types.flow import Path, State, join
 from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, TupleFix,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix,
     TupleOf, Ty, Union, Unknown, element, fits_argument, has_equality, is_ordered, is_subtype, is_value, members,
     runtime_class, same, show, union, without,
 )
 
 _ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
-_DISPLAYS = (ast.List, ast.Tuple, ast.Dict, ast.ListComp, ast.DictComp)
+_DISPLAYS = (ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
 _ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow)
-_LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict"})
+_SET_OPERATORS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
+_CONTAINERS: dict[str, type[ListOf | TupleOf | DictOf | SetOf]] = {
+    "list": ListOf, "tuple": TupleOf, "dict": DictOf, "set": SetOf, "frozenset": SetOf,
+}
+_LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict", "set", "frozenset"})
 
 
 def is_none(expr: ast.expr) -> bool:
@@ -105,12 +109,12 @@ class Expressions:
                 self.scopes.pop()
 
     @contextmanager
-    def comprehension(self, generators: Sequence[ast.comprehension]) -> Generator[None]:
+    def comprehension(self, generators: Sequence[ast.comprehension], ordered: bool = True) -> Generator[None]:
         if not generators:
             yield
             return
         first, *rest = generators
-        names = self.bind_target(first.target, self.iterable(first.iter))
+        names = self.bind_target(first.target, self.iterable(first.iter, ordered))
         later: dict[str, Ty | None] = {}
         for name in (n for g in rest for n in ast.walk(g.target) if isinstance(n, ast.Name) and n.id != "_"):
             if name.id in names:
@@ -121,7 +125,7 @@ class Expressions:
             for test in first.ifs:
                 holds, _ = self.condition(test)
                 self.state = holds or self.state
-            with self.comprehension(rest):
+            with self.comprehension(rest, ordered):
                 yield
 
     def bind_target(self, target: ast.expr, ty: Ty) -> dict[str, Ty]:
@@ -219,8 +223,11 @@ class Expressions:
                 with self.comprehension(expr.generators):
                     key = self.key(expr.key, self.infer(expr.key))
                     return DictOf(key, self.storable(value, self.infer(value)))
-            case ast.Set() | ast.SetComp():
-                self.report("U001", expr, "sets")
+            case ast.Set(elts=elts):
+                return SetOf(self.common(expr, [self.key(e, self.infer(e), "an element of a set") for e in elts]))
+            case ast.SetComp():
+                with self.comprehension(expr.generators, ordered=False):
+                    return SetOf(self.key(expr.elt, self.infer(expr.elt), "an element of a set"))
             case ast.Lambda():
                 self.report("S417", expr, "a lambda can only be passed to a `Callable` parameter or as `key=`")
             case ast.GeneratorExp():
@@ -247,7 +254,8 @@ class Expressions:
 
     def _empty(self, expr: ast.expr, fix: Fix | None = None) -> Ty:
         text = self.text(expr)
-        example = {"[]": "list[int]", "{}": "dict[str, int]"}.get(text, "tuple[int, ...]")
+        example = {"[]": "list[int]", "{}": "dict[str, int]", "set()": "set[int]", "frozenset()": "frozenset[int]"}.get(
+            text, "tuple[int, ...]")
         self.report("C408", expr, f"the element type of `{text}` is not known here; annotate the variable, such as "
                                   f"`xs: {example} = {text}`", fix)
         return UNKNOWN
@@ -293,10 +301,10 @@ class Expressions:
             return UNKNOWN
         return ty
 
-    def key(self, node: ast.expr, ty: Ty) -> Ty:
+    def key(self, node: ast.expr, ty: Ty, what: str = "a dictionary key") -> Ty:
         if is_value(self.storable(node, ty)):
             return ty
-        self.report("S407", node, f"a dictionary key cannot have the mutable type `{show(ty)}`")
+        self.report("S407", node, f"{what} cannot have the mutable type `{show(ty)}`")
         return UNKNOWN
 
     def _name(self, expr: ast.Name) -> Ty:
@@ -493,6 +501,16 @@ class Expressions:
                     self.require_copyable(expr, ty)
                     return ty
                 return self.operator(expr, expr.op, self.infer(left), ty, left, right)
+        if isinstance(expr.op, _SET_OPERATORS) and _is_display(left) != _is_display(right):
+            # `s | {x}`: likewise.
+            known, display = (right, left) if _is_display(left) else (left, right)
+            ty = self.infer(known)
+            if isinstance(ty, SetOf) and not ty.frozen or isinstance(ty, DictOf) and isinstance(expr.op, ast.BitOr):
+                self.check(display, ty)
+                self.require_copyable(expr, ty)
+                return ty
+            types = (self.infer(display), ty) if display is left else (ty, self.infer(display))
+            return self.operator(expr, expr.op, *types, left, right)
         if isinstance(expr.op, ast.Mult):
             return self.operator(expr, expr.op, self._repeatable(left), self._repeatable(right), left, right)
         return self.operator(expr, expr.op, self.infer(left), self.infer(right), left, right)
@@ -526,6 +544,8 @@ class Expressions:
                     return ty
         if isinstance(op, ast.BitOr) and isinstance(left, DictOf) and same(left, right):
             self.require_copyable(node, left)
+            return left
+        if isinstance(op, _SET_OPERATORS) and isinstance(left, SetOf) and same(left, right):
             return left
         fix = None
         for ty, expr in ((left, left_expr), (right, right_expr)):
@@ -592,9 +612,9 @@ class Expressions:
             rest = without(ty, (NONE,))
             if is_test and all(isinstance(m, Record) for m in members(rest)):
                 fix = self.wrap(expr, "", " is not None", "test for None", atom=True)
-            elif rest in (INT, STR) or isinstance(rest, (ListOf, DictOf, TupleOf)):
+            elif rest in (INT, STR) or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf)):
                 advice += f", and test the `{show(rest)}` separately if an empty or zero value matters"
-        elif ty == STR or isinstance(ty, (ListOf, DictOf, TupleOf, SeqView, MapView)):
+        elif ty == STR or isinstance(ty, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
             advice = "write `len(...) > 0`"
             if is_test:
                 fix = self.wrap(expr, "len(", ") > 0", "test the length")
@@ -631,7 +651,7 @@ class Expressions:
         for one, other in ((left, right), (right, left)):
             if _is_display(other) and not _is_display(one):
                 ty = self.infer(one)
-                if any(isinstance(m, (ListOf, DictOf, TupleOf, TupleFix)) for m in members(ty)):
+                if any(isinstance(m, (ListOf, DictOf, SetOf, TupleOf, TupleFix)) for m in members(ty)):
                     self.check(other, ty)
                     return
                 self._comparable(node, ty, self.infer(other))
@@ -657,7 +677,7 @@ class Expressions:
             hashed = isinstance(container.func, ast.Attribute) and container.func.attr == "keys"
         else:
             ty = self.infer(container)
-            hashed = isinstance(ty, (DictOf, MapView))
+            hashed = isinstance(ty, (DictOf, MapView, SetOf))
             text = ty == STR
             found = element(ty)
             if found is None and isinstance(ty, TupleFix):
@@ -679,6 +699,8 @@ class Expressions:
             if operand not in types:
                 types[operand] = self.infer(operand)
         a, b = types[left], types[right]
+        if isinstance(a, SetOf) and same(a, b):                             # subset
+            return
         if not same(a, b) or not is_ordered(a):
             advice = "; test `is not None` first" if NONE in (*members(a), *members(b)) else ""
             self.report("S412", node, f"`<` and `>` are not defined on `{show(a)}` and `{show(b)}`; both sides must be "
@@ -760,6 +782,18 @@ class Expressions:
                                 self.check(key, m.key)
                             self.check(value, m.value)
                         return True
+            case ast.Set(elts=elts):
+                for m in members(want):
+                    if isinstance(m, SetOf) and not m.frozen:
+                        for elt in elts:
+                            self.check(elt, m.elem)
+                        return True
+            case ast.SetComp():
+                for m in members(want):
+                    if isinstance(m, SetOf) and not m.frozen:
+                        with self.comprehension(expr.generators, ordered=False):
+                            self.check(expr.elt, m.elem)
+                        return True
             case ast.ListComp():
                 for m in members(want):
                     if isinstance(m, ListOf):
@@ -775,7 +809,7 @@ class Expressions:
                         return True
             case ast.BinOp(op=ast.Add() | ast.Mult()):
                 return self._check_concatenation(expr, want)
-            case ast.Call(func=ast.Name(id=name)) if name in ("list", "tuple", "dict") and self.is_builtin(name):
+            case ast.Call(func=ast.Name(id=name)) if name in _CONTAINERS and self.is_builtin(name):
                 return self._check_conversion(expr, name, want)
             case _:
                 pass
@@ -796,8 +830,7 @@ class Expressions:
         return True
 
     def _check_conversion(self, expr: ast.Call, name: str, want: Ty) -> bool:
-        kind = {"list": ListOf, "tuple": TupleOf, "dict": DictOf}[name]
-        target = next((m for m in members(want) if isinstance(m, kind)), None)
+        target = next((m for m in members(want) if isinstance(m, _CONTAINERS[name]) and runtime_class(m) == name), None)
         if target is None or expr.keywords or len(expr.args) > 1:
             return False
         if expr.args:
@@ -806,8 +839,8 @@ class Expressions:
                     return False
                 self.elements(expr.args[0], TupleFix((target.key, target.value)))
             else:
-                assert isinstance(target, (ListOf, TupleOf))
-                self.elements(expr.args[0], target.elem)
+                assert isinstance(target, (ListOf, TupleOf, SetOf))
+                self.elements(expr.args[0], target.elem, ordered=not isinstance(target, SetOf))
                 if not isinstance(expr.args[0], ast.GeneratorExp):
                     self.require_copyable(expr, target)
         return True
@@ -820,6 +853,10 @@ class Expressions:
             advice, fix = "; convert it with `int(...)`", self._as_int(expr)
         elif NONE in members(got) and is_subtype(without(got, (NONE,)), want):
             advice = "; it may be None here, test `is not None` first"
+        elif isinstance(got, SetOf) and isinstance(want, SetOf) and same(got.elem, want.elem):
+            advice = f"; convert it with `{want.name}(...)`"
+        elif isinstance(got, SetOf) and isinstance(want, ListOf) and same(got.elem, want.elem):
+            advice = "; list its elements with `sorted(...)`"
         elif isinstance(got, TupleOf) and isinstance(want, ListOf) or isinstance(got, ListOf) and isinstance(want, TupleOf):
             advice = f"; convert it with `{runtime_class(want)}(...)`"
         elif isinstance(got, (SeqView, MapView)):
@@ -840,8 +877,8 @@ class Expressions:
                 return scope[expr.id] or UNKNOWN
         return self.declared.get(expr.id, UNKNOWN)
 
-    def iterable(self, expr: ast.expr) -> Ty:
-        """The element type of an iterable form (spec 3.5)."""
+    def iterable(self, expr: ast.expr, ordered: bool = True) -> Ty:
+        """The element type of an iterable form (spec 3.5). `ordered`: the order of the elements matters."""
         if isinstance(expr, ast.Call) and self._is_iterator_call(expr):
             return self._iterator(expr)
         ty = self.infer(expr)
@@ -850,6 +887,9 @@ class Expressions:
             advice = "; test `is not None` first" if NONE in members(ty) else ""
             self.report("S410", expr, f"`{show(ty)}` cannot be iterated{advice}")
             return UNKNOWN
+        if ordered and isinstance(ty, SetOf):
+            fix = self.wrap(expr, "sorted(", ")", "visit the elements in ascending order") if is_ordered(elem) else None
+            self.report("S429", expr, f"the elements of `{show(ty)}` come in an order that changes from run to run", fix)
         return elem
 
     def _iterator(self, expr: ast.Call) -> Ty:
@@ -893,19 +933,21 @@ class Expressions:
             self.report("S410", source, "`reversed` on `str` is not in the subset; use a loop over indices")
         return self.iterable(source)
 
-    def elements(self, expr: ast.expr, want: Ty | None = None) -> Ty:
+    def elements(self, expr: ast.expr, want: Ty | None = None, ordered: bool = True) -> Ty:
         """The element type of an argument that is consumed at once: an iterable form or a generator expression."""
         if isinstance(expr, ast.GeneratorExp):
-            with self.comprehension(expr.generators):
+            with self.comprehension(expr.generators, ordered):
                 if want is not None:
                     self.check(expr.elt, want)
                     return want
                 return self.infer(expr.elt)
-        if want is not None and isinstance(expr, (ast.List, ast.Tuple)):
+        if want is not None and isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
             for elt in expr.elts:
                 self.check(elt, want)
+            self.expr_types[expr] = ListOf(want) if isinstance(expr, ast.List) else \
+                TupleOf(want) if isinstance(expr, ast.Tuple) else SetOf(want)
             return want
-        elem = self.iterable(expr)
+        elem = self.iterable(expr, ordered)
         if want is not None and not is_subtype(elem, want):
             self.report("S410", expr, f"expected elements of type `{show(want)}`, got `{show(elem)}`")
             return want
@@ -1122,7 +1164,7 @@ class Expressions:
         return result
 
     def _unary_function_value(self, expr: ast.expr, name: str, param: Ty, want: Ty | None) -> Ty:
-        sized = param == STR or isinstance(param, (ListOf, DictOf, TupleOf, TupleFix))
+        sized = param == STR or isinstance(param, (ListOf, DictOf, SetOf, TupleOf, TupleFix))
         ok = {"len": sized, "abs": param == INT, "int": param in (INT, BOOL), "str": param in (BOOL, STR)}[name]
         result = STR if name == "str" else INT
         if (name, param) in (("int", STR), ("str", INT)):
@@ -1200,11 +1242,12 @@ class Expressions:
         if not self.arguments(expr, required, len(positional), tuple(named)):
             self._infer_arguments(expr)
             return
+        in_set = isinstance(expr.func, ast.Attribute) and isinstance(self.expr_types.get(expr.func.value), SetOf)
         given = [(p, a) for p, a in zip(positional, expr.args)] + [(named[kw.arg], kw.value) for kw in expr.keywords
                                                                  if kw.arg is not None]
         for param, arg in given:
             if param.kind == "iterable":
-                self.elements(arg, param.ty)
+                self.elements(arg, param.ty, ordered=not in_set)
             elif param.kind == "key":
                 self._require_ordered(arg, self.function_value(arg, (param.ty,), None))
             elif isinstance(param.ty, MapView):
@@ -1226,7 +1269,7 @@ class Expressions:
     def _call_len(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 1):
             ty = self.infer(expr.args[0])
-            sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SeqView, MapView, Unknown)) or ty == STR
+            sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SetOf, SeqView, MapView, Unknown)) or ty == STR
             if not sized:
                 advice = "; test `is not None` first" if NONE in members(ty) else ""
                 self.report("S410", expr.args[0], f"`{show(ty)}` has no length{advice}")
@@ -1255,7 +1298,8 @@ class Expressions:
             if not expr.args:
                 self.report("S415", expr, "expected at least one argument")
             return UNKNOWN
-        ty = self.elements(expr.args[0]) if single else self.common(expr, [self.infer(a) for a in expr.args])
+        by_key = any(kw.arg == "key" for kw in expr.keywords)               # ties would show the order
+        ty = self.elements(expr.args[0], ordered=by_key) if single else self.common(expr, [self.infer(a) for a in expr.args])
         self._ordered_by(expr, ty)
         default = next((kw.value for kw in expr.keywords if kw.arg == "default"), None)
         if default is None:
@@ -1277,7 +1321,7 @@ class Expressions:
     def _call_sum(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 2, ("start",)):
             source = expr.args[0]
-            elem = self.elements(source)
+            elem = self.elements(source, ordered=False)
             if not same(elem, INT):
                 fix = self._as_int(source.elt) if elem == BOOL and isinstance(source, ast.GeneratorExp) else None
                 advice = "; count with `int(...)`" if elem == BOOL else ""
@@ -1296,10 +1340,10 @@ class Expressions:
         if self.arguments(expr, 1, 1):
             source = expr.args[0]
             if isinstance(source, ast.GeneratorExp):
-                with self.comprehension(source.generators):
+                with self.comprehension(source.generators, ordered=False):
                     self.condition(source.elt)
             else:
-                elem = self.iterable(source)
+                elem = self.iterable(source, ordered=False)
                 if not same(elem, BOOL):
                     self.report("C413", source, f"`{self.text(expr.func)}` needs `bool` elements, not `{show(elem)}`; "
                                                 f"write the test in a generator expression")
@@ -1308,7 +1352,8 @@ class Expressions:
     def _call_sorted(self, expr: ast.Call) -> Ty:
         if not self.arguments(expr, 1, 1, ("key", "reverse")):
             return UNKNOWN
-        elem = self.storable(expr.args[0], self.elements(expr.args[0]))
+        by_key = any(kw.arg == "key" for kw in expr.keywords)               # ties would show the order
+        elem = self.storable(expr.args[0], self.elements(expr.args[0], ordered=by_key))
         self._ordered_by(expr, elem)
         for kw in expr.keywords:
             if kw.arg == "reverse":
@@ -1333,6 +1378,16 @@ class Expressions:
         if not isinstance(source, ast.GeneratorExp):
             self.require_copyable(expr, TupleOf(elem))
         return elem
+
+    def _call_set(self, expr: ast.Call) -> Ty:
+        if not expr.args and not expr.keywords:
+            return self._empty(expr)
+        if not self.arguments(expr, 1, 1):
+            return UNKNOWN
+        elem = self.key(expr.args[0], self.elements(expr.args[0], ordered=False), "an element of a set")
+        return SetOf(elem, self.text(expr.func) == "frozenset") if elem != UNKNOWN else UNKNOWN
+
+    _call_frozenset = _call_set
 
     def _call_dict(self, expr: ast.Call) -> Ty:
         if not expr.args and not expr.keywords:

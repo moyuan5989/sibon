@@ -16,7 +16,7 @@ from adder.tool.bir import ir
 from adder.tool.source import Span
 from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Record, TupleFix, TupleOf, Ty, Union, Unknown, element,
+    BOOL, INT, NEVER, NONE, STR, DictOf, Exc, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
     members, runtime_class, show,
 )
 from adder.tool.vc.contracts import RESULT, Raises, clauses
@@ -34,6 +34,11 @@ if TYPE_CHECKING:
 
 INDEX_LIMIT = 2**63
 MAX_POWER = 4
+_SET_OPERATIONS = {
+    "or": "union", "set.union": "union", "and": "both", "set.intersection": "both", "sub": "minus", "set.difference": "minus",
+    "xor": "differ", "set.symmetric_difference": "differ", "set.issubset": "subset", "set.issuperset": "superset",
+    "set.isdisjoint": "disjoint",
+}
 _TOTAL_TEXT_METHODS = frozenset({
     "startswith", "endswith", "find", "rfind", "count", "removeprefix", "removesuffix", "strip", "lstrip", "rstrip",
     "upper", "lower", "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
@@ -262,6 +267,8 @@ class Executor:
         if table is not None:
             return self.values.columns(table)[0]
         ty = value.ty
+        if isinstance(ty, SetOf):
+            return Val(self.theory.on("listed", value.term), TupleOf(ty.elem))
         if isinstance(ty, Union):
             fitting = [m for m in ty.members if is_sequence(m) or m == STR]
             if len(fitting) == 1:
@@ -412,6 +419,15 @@ class Executor:
                 keys, values = (self.view_of(column) for column in self.values.columns(table))
                 return keys if what == "keys" else values if what == "values" else self.paired([keys, values])
 
+    def set_source(self, source: ir.Iterator) -> Val | None:
+        """The set that an iterator goes through, if it is one. Its order cannot matter, so no index is needed."""
+        value = self.value(source.of) if isinstance(source, ir.Elements) and source.what == "elements" else None
+        return value if value is not None and isinstance(value.ty, SetOf) else None
+
+    def member(self, container: Val, x: Term) -> Val:
+        assert isinstance(container.ty, SetOf)
+        return Val(x, container.ty.elem)
+
     def view_of(self, value: Val) -> View:
         base = self.indexable(value)
         elem = element(base.ty)
@@ -546,8 +562,14 @@ class Executor:
             self.block(first.before)
             self.depth += 1
             k = var(f"k@{self.depth}", "Int")
+            members_of = self.set_source(first.source)
+            if members_of is not None:
+                k = var(f"k@{self.depth}", self.theory.sets[members_of.term.sort])
             bound.append(k)
-            if isinstance(first.source, ir.Range) and len(first.source.args) < 3:
+            if members_of is not None:
+                item = self.member(members_of, k)
+                limit(self.theory.on("in", members_of.term, k))
+            elif isinstance(first.source, ir.Range) and len(first.source.args) < 3:
                 args = [self.integer(a) for a in first.source.args]
                 low, high = (num(0), args[0]) if len(args) == 1 else args
                 limit(low <= k, k < high)
@@ -624,10 +646,16 @@ class Executor:
             first, *others = rest
             self.block(first.before)
             self.check_iterator(first.source, span)
-            view = self.view(first.source)
-            k = self.context.fresh("k", "Int")
-            self.assume(num(0) <= k, k < view.count)
-            item = view.item(k)
+            members_of = self.set_source(first.source)
+            if members_of is not None:
+                x = self.context.fresh("x", self.theory.sets[members_of.term.sort])
+                self.assume(self.theory.on("in", members_of.term, x))
+                item = self.member(members_of, x)
+            else:
+                view = self.view(first.source)
+                k = self.context.fresh("k", "Int")
+                self.assume(num(0) <= k, k < view.count)
+                item = view.item(k)
             self.assume(self.context.refinements.of_type(item))
             self.bind_target(first.target, item)
             for before, condition in first.conditions:
@@ -701,6 +729,11 @@ class Executor:
             if wanted_dict is None:
                 raise Unsupported("a dictionary of unknown type")
             return self.values.dictionary(args[::2], args[1::2], wanted_dict)
+        if kind == "set":
+            wanted_set = next((m for m in members(ty) if isinstance(m, SetOf)), None)
+            if wanted_set is None:
+                raise Unsupported("a set of unknown type")
+            return self.values.set(args, wanted_set)
         fields = self.context.module.records[kind].fields
         parts = [self.values.coerce(a, f.ty) for f, a in zip(fields, args, strict=True)]
         annotations = self.context.refinements.field_annotations(kind)
@@ -832,12 +865,13 @@ class Executor:
         if container.ty == STR:
             return self.theory.on("within", self.values.coerce(item, STR).term, container.term)
         table = self.mapping(container)
-        base = table or self.indexable(container)
+        base = table or (container if isinstance(container.ty, SetOf) else self.indexable(container))
+        inside = "has" if table is not None else "in" if isinstance(base.ty, SetOf) else "contains"
         elem = element(base.ty)
         assert elem is not None
         self.values.require_plain(elem)
         classes = {runtime_class(m) for m in members(elem)}
-        return or_(and_((test, self.theory.on("contains" if table is None else "has", base.term, self.values.coerce(part, elem).term)))
+        return or_(and_((test, self.theory.on(inside, base.term, self.values.coerce(part, elem).term)))
                    for test, part in self.values.cases(item) if runtime_class(part.ty) in classes)
 
     def compute(self, op: ir.Op, args: list[Val], keywords: dict[str, Val], ty: Ty, span: Span) -> Val:
@@ -848,6 +882,8 @@ class Executor:
         def integers() -> list[Term]:
             return [values.coerce(a, INT).term for a in args]
 
+        if name in ("set", "frozenset") or args and isinstance(args[0].ty, SetOf) and name in _SET_OPERATIONS:
+            return self.set_operation(name, args, ty)
         match name:
             case "add" | "sub" | "mul" if all(a.ty == INT for a in args):
                 a, b = integers()
@@ -905,6 +941,8 @@ class Executor:
             case "len":
                 if isinstance(args[0].ty, TupleFix):
                     return Val(num(len(args[0].ty.items)), INT)
+                if isinstance(args[0].ty, SetOf):
+                    return Val(theory.on("card", args[0].term), INT)
                 return Val(theory.length(self.indexable(args[0]).term), INT)
             case "min" | "max":
                 return self.extremum(name, args, keywords, op.asserts, span, text)
@@ -916,6 +954,8 @@ class Executor:
                 base = self.indexable(args[0])
                 elem = element(base.ty)
                 assert elem is not None
+                if isinstance(args[0].ty, SetOf):
+                    return Val(theory.sorted_set(args[0].term), ListOf(elem))
                 return Val(theory.sorted(base.term), ListOf(elem))
             case "list" | "tuple":
                 return self.converted(name, args, ty)
@@ -929,7 +969,7 @@ class Executor:
                 self.succeeds(and_((num(0) <= a, a < num(CODE_POINTS))), "ValueError", op.asserts, span, text)
                 theory.sort(STR)
                 return values.character(a)
-            case "clone" | "list.copy" | "dict.copy":
+            case "clone" | "list.copy" | "dict.copy" | "set.copy":
                 return args[0]
             case "replace":
                 return self.changed(args[0], keywords, span)
@@ -945,6 +985,34 @@ class Executor:
                 return self.text_method(name.removeprefix("str."), args)
             case _:
                 raise Unsupported(f"`{name}`")
+
+    def as_set(self, value: Val, ty: SetOf) -> Term:
+        """The elements of an iterable, as a set of this type."""
+        if isinstance(value.ty, SetOf):
+            return self.values.coerce(value, ty).term
+        if value.ty == STR:
+            sequence = self.whole(self.view_of(value))
+        else:
+            sequence = self.values.coerce(self.indexable(value), TupleOf(ty.elem))
+        return self.theory.call(f"of.{self.theory.sort(ty)}", sequence.term)
+
+    def set_operation(self, name: str, args: Sequence[Val], ty: Ty) -> Val:
+        """An operation on sets without effects."""
+        theory = self.theory
+        if name in ("set", "frozenset"):
+            wanted = next((m for m in members(ty) if isinstance(m, SetOf)), None)
+            if wanted is None:
+                raise Unsupported("a set of unknown type")
+            return Val(self.as_set(args[0], wanted), wanted) if args else self.values.set((), wanted)
+        first, own = args[0].term, args[0].ty
+        assert isinstance(own, SetOf)
+        other = self.as_set(args[1], own)
+        op = _SET_OPERATIONS[name]
+        if op in ("subset", "superset"):
+            return Val(theory.on("subset", *((first, other) if op == "subset" else (other, first))), BOOL)
+        if op == "disjoint":
+            return Val(theory.on("equal", theory.on("both", first, other), self.values.set((), own).term), BOOL)
+        return Val(theory.on(op, first, other), own)
 
     def table(self, name: str, args: Sequence[Val], ty: Ty) -> Val:
         """An operation on dictionaries without effects."""
@@ -1095,6 +1163,8 @@ class Executor:
         theory, values = self.theory, self.values
         if isinstance(target.ty, DictOf):
             return self.changed_table(op, target, args, span)
+        if isinstance(target.ty, SetOf):
+            return self.changed_set(op, target, args, span)
         base = self.indexable(target)
         if not isinstance(base.ty, ListOf):
             raise Unsupported(f"changing `{show(target.ty)}`")
@@ -1155,6 +1225,25 @@ class Executor:
                 else:
                     result = self.looked_up(target, key, args[1])
                 return result, Val(theory.on("without", table, key), target.ty)
+            case _:
+                raise Unsupported(f"`{op.name}`")
+
+    def changed_set(self, op: ir.Op, target: Val, args: Sequence[Val], span: Span) -> tuple[Val, Val]:
+        """`procedure` for a set."""
+        assert isinstance(target.ty, SetOf)
+        theory, s, ty, done = self.theory, target.term, target.ty, self.values.constant(None)
+        match op.name:
+            case "set.clear":
+                return done, self.values.set((), ty)
+            case "set.add" | "set.discard" | "set.remove":
+                x = self.values.coerce(args[0], ty.elem).term
+                if op.name == "set.remove":
+                    self.succeeds(theory.on("in", s, x), "KeyError", op.asserts, span, self.context.source(span))
+                return done, Val(theory.on("add" if op.name == "set.add" else "without", s, x), ty)
+            case "set.update":
+                return done, Val(theory.on("union", s, self.as_set(args[0], ty)), ty)
+            case "ior" | "iand" | "isub" | "ixor":
+                return done, Val(theory.on(_SET_OPERATIONS[op.name[1:]], s, self.as_set(args[0], ty)), ty)
             case _:
                 raise Unsupported(f"`{op.name}`")
 

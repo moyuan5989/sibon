@@ -119,7 +119,7 @@ class Context:
                 symbol = f"const.{name}"
                 self.theory.declare(symbol, (), value.term.sort)
                 named = self.theory.call(symbol)
-                self.theory.axiom(symbol, [], eq(named, value.term))
+                self.theory.axioms.append(Axiom(symbol, eq(named, value.term), (frozenset({symbol}),)))
                 value = Val(named, ty)
             self._constants[name] = value
         return self._constants[name]

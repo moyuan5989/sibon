@@ -179,7 +179,7 @@ class CallValue:
 
 @dataclass(frozen=True, slots=True)
 class Build:
-    """A new tuple, list, dict (keys and values alternate) or record."""
+    """A new tuple, list, set, dict (keys and values alternate) or record."""
     kind: str
     args: tuple[Arg, ...]
 

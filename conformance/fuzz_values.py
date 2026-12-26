@@ -12,6 +12,7 @@ verifier are skipped. `--without` ignores a rule of the borrow stage, which shou
 from __future__ import annotations
 
 import dataclasses
+import enum
 import random
 import signal
 import zlib
@@ -31,13 +32,13 @@ from adder.tool.bir.borrow import check_borrows
 from adder.tool.bir.ir import FunctionBody
 from adder.tool.bir.lower import lower_module
 from adder.tool.bir.model import (
-    DictValue, FunctionValue, Interpreter, ListValue, OutOfFuel, Raised, RecordValue, Value, Violated,
+    DictValue, FunctionValue, Interpreter, ListValue, OutOfFuel, Raised, RecordValue, SetValue, Value, Violated,
 )
 from adder.tool.source import SourceFile
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
 from adder.tool.types.symbols import Function, Module
-from adder.tool.types.ty import Fn
+from adder.tool.types.ty import Fn, Member
 
 GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
 FUEL = 5_000
@@ -73,6 +74,10 @@ def to_value(value: Any, module: Module) -> Value:
 
     if value is None or isinstance(value, (int, str)):
         return value
+    if isinstance(value, enum.Enum):
+        return module.enums[type(value).__name__].members[value.name]
+    if isinstance(value, (set, frozenset)):
+        return SetValue(frozenset(each(cast(Iterable[Any], value))), "set" if isinstance(value, set) else "frozenset")
     if isinstance(value, tuple):
         return each(cast(tuple[Any, ...], value))
     if isinstance(value, list):
@@ -93,6 +98,8 @@ def exact(value: Value) -> object:
             return "list", [exact(v) for v in items]
         case DictValue(entries):
             return "dict", [(exact(k), exact(v)) for k, v in entries.items()]
+        case SetValue(members, kind):
+            return kind, sorted((exact(v) for v in members), key=repr)
         case RecordValue(name, fields):
             return name, [(f, exact(v)) for f, v in fields]
         case tuple():
@@ -103,9 +110,10 @@ def exact(value: Value) -> object:
 
 def mutable_objects(value: Any) -> Iterator[int]:
     """The identities of the lists and dictionaries in `value`, with repetitions."""
-    if isinstance(value, (list, dict)):
-        yield id(cast(object, value))
     parts: Iterable[Any] = ()
+    if isinstance(value, (list, dict, set)):
+        yield id(cast(object, value))
+        value = cast(Any, value)
     if isinstance(value, (list, tuple)):
         parts = cast(Sequence[Any], value)
     elif isinstance(value, dict):
@@ -132,6 +140,11 @@ def from_value(value: Value, namespace: ModuleType) -> Any:
             return [from_value(v, namespace) for v in items]
         case DictValue(entries):
             return {from_value(k, namespace): from_value(v, namespace) for k, v in entries.items()}
+        case SetValue(members, kind):
+            found = [from_value(v, namespace) for v in members]
+            return set(found) if kind == "set" else frozenset(found)
+        case Member(choice, name):
+            return getattr(namespace, choice)[name]
         case RecordValue(name, fields):
             return getattr(namespace, name)(*(from_value(v, namespace) for _, v in fields))
         case tuple():

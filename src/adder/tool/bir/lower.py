@@ -14,14 +14,14 @@ from adder.tool.types.check import TypedModule
 from adder.tool.types.exprs import is_none
 from adder.tool.types.symbols import Function, ParamInfo, int_literal, loop_counter
 from adder.tool.types.ty import (
-    UNKNOWN, DictOf, Exc, Fn, MapView, Member, Record, SeqView, TupleFix, Ty, element, is_value, runtime_class,
+    UNKNOWN, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
 )
 
 type Reading = Literal["ro", "move", "take"]
 
 _OPERATORS: dict[type[ast.AST], str] = {
     ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.FloorDiv: "floordiv", ast.Mod: "mod", ast.Pow: "pow",
-    ast.BitOr: "or", ast.USub: "neg", ast.UAdd: "pos", ast.Eq: "eq", ast.NotEq: "ne", ast.Lt: "lt", ast.LtE: "le",
+    ast.BitOr: "or", ast.BitAnd: "and", ast.BitXor: "xor", ast.USub: "neg", ast.UAdd: "pos", ast.Eq: "eq", ast.NotEq: "ne", ast.Lt: "lt", ast.LtE: "le",
     ast.Gt: "gt", ast.GtE: "ge",
 }
 _SWAP_INDEX = (ast.Add, ast.Sub, ast.Mult)
@@ -133,7 +133,7 @@ class Lowerer:
         match expr:
             case ast.Constant():
                 return False
-            case ast.List() | ast.ListComp() | ast.Dict() | ast.DictComp():
+            case ast.List() | ast.ListComp() | ast.Dict() | ast.DictComp() | ast.Set() | ast.SetComp():
                 return True
             case ast.Tuple(elts=elts) if expr not in self.types:
                 return any(self.mutable(e) for e in elts)
@@ -268,8 +268,12 @@ class Lowerer:
             case ast.Dict():
                 pairs = [(k, v) for k, v in zip(expr.keys, expr.values, strict=True) if k is not None]
                 return ir.Build("dict", tuple(self.value(e, "move") for pair in pairs for e in pair))
+            case ast.Set(elts=elts):
+                return ir.Build("set", tuple(self.value(e) for e in elts))
             case ast.ListComp():
                 return self.comprehension("list", expr.generators, (expr.elt,))
+            case ast.SetComp():
+                return self.operation("set", self.iterable(ast.copy_location(ast.GeneratorExp(expr.elt, expr.generators), expr)))
             case ast.DictComp(value=ast.expr() as value):
                 return self.comprehension("dict", expr.generators, (expr.key, value))
             case ast.Call():
@@ -478,6 +482,8 @@ class Lowerer:
                 return f"tuple.{func.attr}"
             case MapView():
                 return f"dict.{func.attr}"
+            case SetOf():
+                return f"set.{func.attr}"
             case _:
                 return f"{runtime_class(ty)}.{func.attr}"
 
@@ -524,12 +530,12 @@ class Lowerer:
             subject, classes = expr.args
             chosen = classes.elts if isinstance(classes, ast.Tuple) else [classes]
             return self.operation(name, self.value(subject), names=tuple(c.id for c in chosen if isinstance(c, ast.Name)))
-        if name in ("list", "tuple", "dict") and expr.args and isinstance(expr.args[0], ast.GeneratorExp):
+        if name in ("list", "tuple", "dict", "set", "frozenset") and expr.args and isinstance(expr.args[0], ast.GeneratorExp):
             source = expr.args[0]
             if name == "list":
                 return self.comprehension("list", source.generators, (source.elt,))
             return self.operation(name, self.iterable(source))
-        if name in ("sum", "all", "any", "sorted", "list", "tuple", "dict") \
+        if name in ("sum", "all", "any", "sorted", "list", "tuple", "dict", "set", "frozenset") \
                 or (name in ("min", "max") and len(expr.args) == 1):
             args = [self.iterable(expr.args[0]), *(self.value(a) for a in expr.args[1:])] if expr.args else []
             return self.with_keywords(name, args, expr.keywords)

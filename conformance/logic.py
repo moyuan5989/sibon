@@ -1,6 +1,6 @@
 """The meaning of the verifier's terms on Python values.
 
-Sequences are tuples, text is a tuple of code points, a dictionary is a tuple of pairs, and a member of a datatype is
+Sequences are tuples, text is a tuple of code points, a dictionary is a tuple of pairs, a set is a frozenset, and a member of a datatype is
 a tuple that starts with the name of its constructor. Outside the domain of an operation the result is arbitrary: it depends on the seed, so a
 formula that says something about such a case is found out.
 """
@@ -14,7 +14,7 @@ from adder.tool.vc.module import Context
 from adder.tool.vc.terms import BOOL, INT, Term, value_of
 from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT
 
-type Value = int | tuple[Value, ...] | str              # a string is the name of a constructor
+type Value = int | tuple[Value, ...] | frozenset[Value] | str              # a string is the name of a constructor
 type Function = Callable[..., Value]
 
 INTEGERS = range(-2, 6)                     # enough for quantifiers over positions in the short sequences below
@@ -48,6 +48,8 @@ class Model:
         if sort in self.theory.maps:
             key, value = self.theory.maps[sort]
             return tuple({self.value(key, rng, depth - 1): self.value(value, rng, depth - 1) for _ in range(rng.randrange(4))}.items())
+        if sort in self.theory.sets:
+            return frozenset(self.value(self.theory.sets[sort], rng, depth - 1) for _ in range(rng.randrange(4)))
         case = rng.choice(self.theory.datatypes[sort])
         return (case.name, *(self.value(s, rng, depth - 1) for _, s in case.fields))
 
@@ -64,11 +66,11 @@ class Model:
             table = self.rng.choice(pool[-6:])
             assert isinstance(table, tuple)
             pool.append(tuple(self.rng.sample(table, len(table))))
-        holders = [s for s, e in self.theory.elements.items() if e == sort and self.pools.get(s)]
+        holders = [s for s, e in (*self.theory.elements.items(), *self.theory.sets.items()) if e == sort and self.pools.get(s)]
         if holders and self.rng.random() < 0.4:
             sequence = self.rng.choice(self.pools[self.rng.choice(holders)][-6:])
-            if isinstance(sequence, tuple) and sequence:
-                return self.rng.choice(sequence)
+            if isinstance(sequence, (tuple, frozenset)) and sequence:
+                return self.rng.choice(sorted(sequence, key=repr))
         if len(pool) < 6 or self.rng.random() < 0.2:
             pool.append(self.value(sort, self.rng))
         return self.rng.choice(pool[-6:])
@@ -103,11 +105,14 @@ class Model:
                 return self.call(term, [self.run(a, env) for a in term.args])
 
     def _assignments(self, bound: Sequence[Term], env: Mapping[Term, Value]) -> list[tuple[Value, ...]]:
-        """For a key: every key of the dictionaries in `env`, and another one. No axiom can tell further keys apart."""
+        """For a key or a member: every one in `env`, and another. No axiom can tell further ones apart."""
         found: list[tuple[Value, ...]] = [()]
         for variable in bound:
             tables = [v for t, v in env.items() if t.sort in self.theory.maps and self.theory.maps[t.sort][0] == variable.sort]
             keys = {e[0]: None for table in tables if isinstance(table, tuple) for e in table if isinstance(e, tuple)}
+            sets = [v for t, v in env.items() if t.sort in self.theory.sets and self.theory.sets[t.sort] == variable.sort]
+            keys |= {e: None for members in sets if isinstance(members, frozenset) for e in members}
+            tables += sets
             if not tables and variable.sort != INT:
                 raise NotImplementedError(f"a quantifier over {variable.sort}")
             found = [(*f, v) for f in found for v in ((*keys, self.value(variable.sort, self.rng)) if tables else INTEGERS)]
@@ -178,11 +183,49 @@ class Model:
             case _:
                 return self.arbitrary(sort, op, *args)
 
+    def _set(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
+        if name == "void":
+            return frozenset()
+        first = args[0]
+        if name == "of" and isinstance(first, tuple):
+            return frozenset(first)
+        assert isinstance(first, frozenset)
+        row = sorted(first, key=lambda x: repr((self.junk, x)))
+        match name, args[1:]:
+            case "in", [x]:
+                return x in first
+            case "add", [x]:
+                return first | {x}
+            case "without", [x]:
+                return first - {x}
+            case "union", [frozenset(t)]:
+                return first | t
+            case "both", [frozenset(t)]:
+                return first & t
+            case "minus", [frozenset(t)]:
+                return first - t
+            case "differ", [frozenset(t)]:
+                return first ^ t
+            case "subset", [frozenset(t)]:
+                return first <= t
+            case "equal", [t]:
+                return first == t
+            case "card", _:
+                return len(first)
+            case "listed", _:
+                return tuple(row)
+            case "place", [x] if x in first:
+                return row.index(x)
+            case _:
+                return self.arbitrary(sort, op, *args)
+
     def _builtin(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
         if op == DIGIT_LIMIT:
             return 10**4300
         if op.partition(".")[2] in self.theory.maps:
             return self._table(name, op, sort, args)
+        if op.partition(".")[2] in self.theory.sets:
+            return self._set(name, op, sort, args)
         match name, args:
             case "nil", _:
                 return ()

@@ -15,11 +15,18 @@ from adder.tool.types.symbols import Module
 from adder.tool.types.ty import Member
 
 INDEX_LIMIT = 2**63
+_SET_OPERATORS = frozenset({"or", "and", "sub", "xor", "lt", "le", "gt", "ge"})
 
 
 @dataclass(frozen=True, slots=True)
 class ListValue:
     items: tuple[Value, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SetValue:
+    items: frozenset[Value]
+    kind: str = "set"                       # or "frozenset"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +46,8 @@ class FunctionValue:
     call: Callable[..., Value]
 
 
-type Value = int | bool | str | Member | None | tuple[Value, ...] | ListValue | DictValue | RecordValue | FunctionValue
+type Value = (int | bool | str | Member | None | tuple[Value, ...] | ListValue | SetValue | DictValue | RecordValue
+              | FunctionValue)
 
 
 class Raised(Exception):
@@ -87,6 +95,8 @@ def class_name(value: Value) -> str:
             return "list"
         case DictValue():
             return "dict"
+        case SetValue(_, kind):
+            return kind
         case RecordValue(name) | Member(name):
             return name
         case None:
@@ -248,7 +258,7 @@ class Interpreter:
                 if isinstance(value, DictValue):
                     return list(value.entries) if what == "keys" else list(value.entries.values()) if what == "values" \
                         else list(value.entries.items())
-                return value if isinstance(value, str) else items_of(value)
+                return self.sequence(value)
             case ir.Range(args):
                 bounds: list[Any] = [self.arg(a, env) for a in args]
                 if len(bounds) == 3 and bounds[2] == 0:
@@ -338,6 +348,8 @@ class Interpreter:
             return tuple(args)
         if kind == "list":
             return ListValue(tuple(args))
+        if kind == "set":
+            return SetValue(frozenset(args))
         if kind == "dict":
             return DictValue(dict(zip(args[::2], args[1::2], strict=True)))
         fields = self.module.records[kind].fields
@@ -393,6 +405,8 @@ class Interpreter:
                 case _:
                     raise NotImplementedError(name)
             return result, DictValue(entries)
+        if isinstance(target, SetValue):
+            return None, SetValue(self.changed_set(name, target.items, args), target.kind)
         xs: tuple[Value, ...] = target.items
         match name:
             case "list.append":
@@ -419,6 +433,54 @@ class Interpreter:
             case _:
                 raise NotImplementedError(name)
 
+    def changed_set(self, name: str, items: frozenset[Value], args: list[Any]) -> frozenset[Value]:
+        match name:
+            case "set.add":
+                return items | {args[0]}
+            case "set.discard" | "set.remove":
+                if name == "set.remove" and args[0] not in items:
+                    raise fail("KeyError")
+                return items - {args[0]}
+            case "set.clear":
+                return frozenset()
+            case "set.update" | "ior":
+                return items | self.elements(args[0])
+            case "iand":
+                return items & self.elements(args[0])
+            case "isub":
+                return items - self.elements(args[0])
+            case "ixor":
+                return items ^ self.elements(args[0])
+            case _:
+                raise NotImplementedError(name)
+
+    def elements(self, value: Any) -> frozenset[Value]:
+        return frozenset(self.sequence(value))
+
+    def set_operation(self, name: str, a: SetValue, b: Any) -> Value:
+        left, right = a.items, self.elements(b)
+        match name:
+            case "or" | "set.union":
+                return SetValue(left | right, a.kind)
+            case "and" | "set.intersection":
+                return SetValue(left & right, a.kind)
+            case "sub" | "set.difference":
+                return SetValue(left - right, a.kind)
+            case "xor" | "set.symmetric_difference":
+                return SetValue(left ^ right, a.kind)
+            case "le" | "set.issubset":
+                return left <= right
+            case "ge" | "set.issuperset":
+                return left >= right
+            case "lt":
+                return left < right
+            case "gt":
+                return left > right
+            case "set.isdisjoint":
+                return left.isdisjoint(right)
+            case _:
+                raise NotImplementedError(name)
+
     def require(self, holds: bool) -> None:
         if not holds:
             raise Violated
@@ -426,6 +488,8 @@ class Interpreter:
     def sequence(self, value: Any) -> Sequence[Value]:
         if isinstance(value, DictValue):
             return list(value.entries)
+        if isinstance(value, SetValue):
+            return list(value.items)
         return value if isinstance(value, str) else items_of(value)
 
     def find(self, xs: Sequence[Value], wanted: Value) -> int:
@@ -466,6 +530,8 @@ class Interpreter:
         b: Any = args[1] if len(args) > 1 else None
         if name.startswith("str."):
             return self.text_method(name.removeprefix("str."), args)
+        if name in _SET_OPERATORS and class_name(a) in ("set", "frozenset") or name.startswith("set.") and name != "set.copy":
+            return self.set_operation(name, a, b)
         match name:
             case "add":
                 if isinstance(a, ListValue):
@@ -550,6 +616,8 @@ class Interpreter:
                 return ListValue(tuple(self.sequence(a)) if args else ())
             case "tuple":
                 return tuple(self.sequence(a)) if args else ()
+            case "set" | "frozenset":
+                return SetValue(self.elements(a) if args else frozenset(), name)
             case "dict":
                 if not args:
                     return DictValue({})
@@ -564,7 +632,7 @@ class Interpreter:
                 if not 0 <= a < 0x110000:
                     raise fail("ValueError")
                 return chr(a)
-            case "clone" | "list.copy" | "dict.copy":
+            case "clone" | "list.copy" | "dict.copy" | "set.copy":
                 return a
             case "replace":
                 return RecordValue(a.name, tuple((n, keywords.get(n, v)) for n, v in a.fields))

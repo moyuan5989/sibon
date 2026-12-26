@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Prim, SeqView, TupleFix, TupleOf, Ty, element, is_value, union,
+    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, union,
 )
 
 type Kind = Literal["value", "iterable", "key"]
@@ -35,7 +35,7 @@ class Method:
 
 
 FUNCTIONS = frozenset({
-    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "range",
+    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
     "replace",
 })
@@ -88,6 +88,17 @@ def _dict_methods(ty: DictOf) -> dict[str, Method]:
     }
 
 
+def _set_methods(ty: SetOf) -> dict[str, Method]:
+    others = (Param(ty.elem, "iterable"),)
+    found = {name: Method(others, ty) for name in ("union", "intersection", "difference", "symmetric_difference")} \
+        | {name: Method(others, BOOL) for name in ("issubset", "issuperset", "isdisjoint")} | {"copy": Method((), ty)}
+    if ty.frozen:
+        return found
+    one = (Param(ty.elem),)
+    return found | {name: Method(one, NONE, procedure=True) for name in ("add", "discard", "remove")} | {
+        "update": Method(others, NONE, procedure=True), "clear": Method((), NONE, procedure=True)}
+
+
 _TEXT = Param(STR)
 _TIMES = Param(INT, optional=True)
 _START = Param(INT, optional=True)
@@ -116,6 +127,8 @@ def methods(ty: Ty) -> dict[str, Method]:
             return _list_methods(ty)
         case DictOf():
             return _dict_methods(ty)
+        case SetOf():
+            return _set_methods(ty)
         case TupleOf() | TupleFix() | SeqView():
             elem = element(ty)
             return {} if elem is None else _count_index(elem)

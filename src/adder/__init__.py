@@ -190,7 +190,9 @@ def _copied(value: Any) -> Any:
         return {key: _copied(item) for key, item in value.items()}
     if cls is tuple:
         return tuple([_copied(item) for item in value])
-    if cls in (int, bool, str, NoneType) or is_dataclass(cls) and getattr(cls, "__dataclass_params__").frozen:
+    if cls is set:
+        return set(value)                       # the elements are values
+    if cls in (int, bool, str, NoneType, frozenset) or is_dataclass(cls) and getattr(cls, "__dataclass_params__").frozen:
         return value                            # a frozen record has only values in it
     import copy
     if not is_dataclass(cls):

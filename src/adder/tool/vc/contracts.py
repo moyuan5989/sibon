@@ -9,7 +9,7 @@ from adder.tool.bir import ir
 from adder.tool.bir.lower import Lowerer
 from adder.tool.surface.blocks import contract_block
 from adder.tool.types.symbols import Function, Module, int_literal
-from adder.tool.types.ty import DictOf, MapView, Record, TupleFix, TupleOf, Ty, Union, element, runtime_class
+from adder.tool.types.ty import DictOf, MapView, Record, SetOf, TupleFix, Ty, Union, element, runtime_class
 from adder.tool.vc.terms import INT, Term, and_, implies, num, quantify, var
 from adder.tool.vc.theory import Unsupported
 from adder.tool.vc.values import Val, Values, is_sequence
@@ -130,9 +130,10 @@ class Refinements:
         name = self._head(bound.func)
         measured = value.term
         if name in ("MinLen", "MaxLen"):
-            if value.term.sort not in self.values.theory.elements:
+            theory = self.values.theory
+            if value.term.sort not in theory.elements and value.term.sort not in theory.sets:
                 raise Unsupported(f"`{name}` on this type")
-            measured = self.values.theory.length(value.term)
+            measured = theory.on("card", value.term) if value.term.sort in theory.sets else theory.length(value.term)
         match name:
             case "Ge" | "MinLen":
                 return limit <= measured
@@ -161,6 +162,13 @@ class Refinements:
                 return and_(implies(test, self.of_type(part, inside)) for test, part in self.values.cases(value))
             case DictOf() | MapView():
                 return and_(self._each(column, lambda item: self.of_type(item, inside)) for column in self.values.columns(value))
+            case SetOf(elem):
+                self.depth += 1
+                x = var(f"r@{self.depth}", self.values.theory.sort(elem))
+                there = self.values.theory.on("in", value.term, x)
+                body = self.of_type(Val(x, elem), inside)
+                self.depth -= 1
+                return quantify("forall", [x], implies(there, body), [(there,)])
             case _:
                 return self._each(value, lambda item: self.of_type(item, inside))
 
@@ -181,7 +189,7 @@ class Refinements:
             case DictOf(key, value) | MapView(key, value):
                 return self._has_refinement(key, seen) or self._has_refinement(value, seen)
             case _:
-                elem = element(ty) if is_sequence(ty) or isinstance(ty, TupleOf) else None
+                elem = element(ty) if is_sequence(ty) or isinstance(ty, SetOf) else None
                 return elem is not None and self._has_refinement(elem, seen)
 
     def is_refined(self, annotation: ast.expr) -> bool:

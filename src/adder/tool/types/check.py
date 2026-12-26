@@ -17,7 +17,7 @@ from adder.tool.types.flow import State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, ListOf, MapView, Member, Record, SeqView, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
 
@@ -73,7 +73,7 @@ class Checker(Expressions):
         for info in self.module.records.values():
             self._check_defaults(info.node, [(s.value, info.field_type(s.target.id)) for s in info.node.body
                                              if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                                             and s.value is not None and not isinstance(s.value, ast.Call)], info)
+                                             and s.value is not None and not self.annotations.is_field_call(s.value)], info)
         functions = [*self.module.functions.values(),
                      *(m for info in self.module.records.values() for m in info.methods.values())]
         for fn in functions:
@@ -372,7 +372,9 @@ class Checker(Expressions):
             return ty
         if want is None:
             return self.infer(expr)
-        if not isinstance(expr, ast.Call):
+        if isinstance(expr, ast.Call):
+            self.expr_types[expr] = want
+        else:
             self.check(expr, want)
         return want
 
@@ -441,7 +443,8 @@ class Checker(Expressions):
             return NONE
         ty = self.expr_types.get(value, declared)
         if not isinstance(value, ast.Call) and ty == declared:
-            shapes = {"List": "list", "ListComp": "list", "Tuple": "tuple", "Dict": "dict", "DictComp": "dict"}
+            shapes = {"List": "list", "ListComp": "list", "Tuple": "tuple", "Dict": "dict", "DictComp": "dict",
+                      "Set": "set", "SetComp": "set"}
             shape = shapes.get(type(value).__name__)
             return next((m for m in declared.members if runtime_class(m) == shape), declared)
         return ty if ty in declared.members or isinstance(ty, Union) else declared
@@ -533,9 +536,12 @@ class Checker(Expressions):
             self.report("S419", stmt, "`*=` on a list repeats it in place; write `xs = xs * n`")
             self.check(value, INT)
             return
-        if isinstance(current, (ListOf, DictOf)):
+        if isinstance(current, (ListOf, DictOf)) or isinstance(current, SetOf) and not current.frozen:
             if self.ghost:
                 self.report("S424", stmt, "a proof cannot change a value in place")
+            if isinstance(current, SetOf) and isinstance(stmt.op, (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)):
+                self.check(value, current)
+                return
             if isinstance(stmt.op, ast.Add if isinstance(current, ListOf) else ast.BitOr):
                 self.check(value, current)
                 self.require_copyable(stmt, current)
@@ -548,7 +554,7 @@ class Checker(Expressions):
             result = self.operator(stmt, stmt.op, current, self.infer(value), target, value)
         if isinstance(target, ast.Name) and target.id in self.declared:
             if self.modes.get(target.id) == "mut":
-                self.report("S139", target, f"`{target.id}` is not a list or a dict here, so this rebinds the local name; "
+                self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
                                             f"the caller keeps the old value")
             if is_subtype(result, self.declared[target.id]):
                 self._bind(target.id, result)

@@ -95,7 +95,7 @@ def _shares(contract: Contract, values: Sequence[Any]) -> bool:
 
 def _mutable_parts(value: Any) -> Iterator[Any]:
     cls = typing.cast(Any, type(value))
-    if cls in (list, dict):
+    if cls in (list, dict, set):
         yield value
     if cls in (list, dict, tuple):
         for part in value.values() if cls is dict else value:
