@@ -148,7 +148,19 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     if dataclasses.is_dataclass(hint):
         fields, own = _fields_conform(hint), invariants(typing.cast(type, hint))
         return lambda v: fields(v) and all(_satisfied(i, v) for i in own)
+    if isinstance(hint, typing.TypeVar):
+        return _is_value
     return lambda v: _exactly(v, hint)
+
+
+def _is_value(value: Any) -> bool:
+    """Whether a value has one of the types that a type parameter stands for."""
+    cls = typing.cast(Any, type(value))
+    if cls in (tuple, frozenset):
+        return all(map(_is_value, value))
+    if dataclasses.is_dataclass(cls):
+        return bool(getattr(cls, "__dataclass_params__").frozen) and conforms(value, cls)
+    return cls in (int, bool, str) or isinstance(value, enum.Enum)
 
 
 def _fields_conform(record: Any) -> Callable[[Any], bool]:
@@ -187,7 +199,7 @@ class Values:
 
     def of_size(self, hint: Any, size: int) -> Iterator[Any]:
         """Every value of a size. Values can share mutable parts with earlier ones, so copy them before use."""
-        hint = _resolved(hint)
+        hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             yield from (args[0](*parts) for parts in self.together(list(field_hints(args[0]).values()), size - 1) if size > 0)
@@ -269,7 +281,7 @@ class Values:
         return text
 
     def random(self, hint: Any, rng: random.Random, depth: int = 0) -> Any:
-        hint = _resolved(hint)
+        hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             return args[0](*(self.random(h, rng, depth + 1) for h in field_hints(args[0]).values()))

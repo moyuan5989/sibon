@@ -184,7 +184,7 @@ def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str],
         for sort in (*args, result):
             use(sort)
     lines = [f"(declare-sort {symbol(s)} 0)" for s in sorted(sorts) if s in theory.elements or s in theory.maps or s in theory.sets
-             or s in theory.arrows]
+             or s in theory.arrows or s in theory.abstract]
     data = [s for s in sorted(sorts) if s in theory.datatypes]
     if data:
         shapes = " ".join("(" + " ".join(

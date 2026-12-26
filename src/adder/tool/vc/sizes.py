@@ -17,10 +17,10 @@ ZERO = num(0)
 
 
 def is_flat(theory: Theory, sort: str) -> bool:
-    """Numbers, functions, and constructors without fields have the size 0."""
+    """Numbers, functions, values of an unknown type, and constructors without fields have the size 0."""
     if sort in theory.datatypes:
         return not any(c.fields for c in theory.datatypes[sort])
-    return sort in (INT, BOOL) or sort in theory.arrows
+    return sort in (INT, BOOL) or sort in theory.arrows or sort in theory.abstract
 
 
 def varies(theory: Theory, sort: str, outer: frozenset[str] = frozenset()) -> bool:

@@ -210,3 +210,30 @@ def test_the_command_line_reports_every_mistake_once(project: Path, capsys: pyte
     write(project, "shop/two.py", "from shop.bad import f\n")
     assert main(["check", str(project)]) == 1
     assert capsys.readouterr().out.count("shop/bad.py:3") == 1
+
+
+def test_a_generic_function_of_another_module(project: Path) -> None:
+    write(project, "shop/lists.py", """from adder import SPEC, ensures
+
+
+def last[T](xs: list[T], other: T) -> T:
+    if SPEC:
+        ensures(lambda r: r == (xs[-1] if len(xs) > 0 else other))
+    return xs[-1] if len(xs) > 0 else other
+""")
+    src = write(project, "shop/use.py", """from adder import SPEC, ensures
+from shop.lists import last
+
+
+def f() -> int:
+    if SPEC:
+        ensures(lambda r: r == 2)
+    return last([1, 2], 0)
+
+
+def g(names: list[str]) -> str:
+    if SPEC:
+        ensures(lambda r: len(names) > 0 or r == "none")
+    return last(names, "none")
+""")
+    assert verdicts(src) == {"f": "proved", "g": "proved"}

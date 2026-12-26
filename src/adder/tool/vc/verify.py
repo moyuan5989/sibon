@@ -68,7 +68,7 @@ class Report:
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
     found = [_module_obligations(context)] if only is None else []
     for name, fn in context.functions.items():
-        if context.src.owns(fn.node) and (only is None or name in only):
+        if fn.origin is None and context.src.owns(fn.node) and (only is None or name in only):
             found.append(_function_obligations(context, fn))
     return found
 
@@ -210,7 +210,7 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
                for item in found]
     accepted = {r.function for r in reports if r.verdict in ACCEPTED}
     unproved = {r.function for r in reports if r.assumed} | {n for n, fn in context.functions.items() if fn.trusted}
-    others = {r.function: context.reached(r.function) - {r.function} for r in reports}
+    others = {r.function: {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
     return [replace(r, relies_on=tuple(sorted(others[r.function] - accepted)),
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 

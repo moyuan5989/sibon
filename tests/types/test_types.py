@@ -79,6 +79,14 @@ class Box:
         return len(self.items)
 
 
+def last[Item](xs: list[Item]) -> Item | None:
+    return xs[-1] if len(xs) > 0 else None
+
+
+def same[Item](x: Item, y: Item) -> bool:
+    return x == y
+
+
 def push(xs: Mut[list[int]], x: int) -> int:
     xs.append(x)
     return len(xs)
@@ -327,6 +335,32 @@ PAIRS: list[tuple[str, str, str]] = [
      "@dataclass(slots=True)\nclass P:\n    b: Box"),
     ("S407", "def f(b: Box) -> int:\n    return len({b})",
      "def f(b: Box) -> int:\n    return len([clone(b)])"),
+    ("S407", "def f(xs: list[list[int]]) -> bool:\n    return last(xs) is None",
+     "def f(xs: list[tuple[int, ...]]) -> bool:\n    return last(xs) is None"),
+    ("S405", "def f(xs: list[int | None]) -> bool:\n    return last(xs) is None",
+     "def f(xs: list[int | str]) -> bool:\n    return last(xs) is None"),
+    ("S405", "def f() -> bool:\n    return same(1, True)",
+     "def f() -> bool:\n    return same(1, 2) and same(True, False)"),
+    ("S405", "def f[T](x: T | int) -> int:\n    return 1",
+     "def f[T](x: T | None) -> int:\n    return 1"),
+    ("S403", "def f[Circle](x: Circle) -> int:\n    return 1",
+     "def f[Round](x: Round) -> int:\n    return 1"),
+    ("S410", "def f(xs: list[int]) -> str | None:\n    return last(xs)",
+     "def f(xs: list[int]) -> int | None:\n    return last(xs)"),
+    ("S411", "def f[T](x: T) -> bool:\n    return x == 1",
+     "def f[T](x: T, y: T) -> bool:\n    return x == y"),
+    ("S412", "def f[T](x: T, y: T) -> bool:\n    return x < y",
+     "def f[T](x: T, y: T) -> bool:\n    return x != y"),
+    ("C408", "def g[T](n: int) -> list[T]:\n    return []\ndef f() -> int:\n    return len(g(1))",
+     "def g[T](x: T) -> list[T]:\n    return []\ndef f() -> int:\n    return len(g(1))"),
+    ("U001", "def f[T: int](x: T) -> int:\n    return 1",
+     "from collections.abc import Hashable\ndef f[T: Hashable](x: T) -> int:\n    return 1"),
+    ("U001", "@dataclass(frozen=True, slots=True)\nclass C:\n    x: int\n\n    def m[T](self, y: T) -> T:\n        return y",
+     "@dataclass(frozen=True, slots=True)\nclass C:\n    x: int\n\n    def m(self, y: int) -> int:\n        return y"),
+    ("S410", "def f[T](x: T, n: int) -> int:\n    return 0 if n <= 0 else f((x, x), n - 1)",
+     "def f[T](x: T, n: int) -> int:\n    return 0 if n <= 0 else f(x, n - 1)"),
+    ("S404", "@dataclass(frozen=True, slots=True)\nclass Folder:\n    child: tuple[Folder]",
+     "@dataclass(frozen=True, slots=True)\nclass Folder:\n    child: tuple[Folder, ...]"),
     ("S426", "def f(x: int) -> int:\n    return x\n    x.append(1)", "def f(x: int) -> int:\n    x += 1\n    return x"),
     ("S426", "def f() -> int:\n    while True:\n        pass\n    return 1",
      "def f() -> int:\n    while True:\n        break\n    return 1"),

@@ -250,7 +250,7 @@ def call_functions(text: str, module: Module, call: Callable[[Function, ModuleTy
     try:
         exec(compile(text, "mutant.py", "exec"), namespace.__dict__)
         for fn in module.functions.values():
-            if fn.lemma or not fn.supported:
+            if fn.lemma or not fn.supported or fn.generic:      # its instances have types to choose arguments from
                 continue
             for _ in range(6):
                 problem = call(fn, namespace)
@@ -272,7 +272,7 @@ def _call(fn: Function, module: Module, namespace: ModuleType, rng: random.Rando
     shown = repr(args)
     signal.setitimer(signal.ITIMER_REAL, CALL_SECONDS)
     try:
-        result = getattr(namespace, fn.name)(**args)
+        result = getattr(namespace, fn.origin or fn.name)(**args)
     except FORBIDDEN as exc:
         return f"{fn.name}({shown}) raised {type(exc).__name__}: {exc}"
     except (TooSlow, Exception, RecursionError):

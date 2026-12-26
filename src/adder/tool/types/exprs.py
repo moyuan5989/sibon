@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from adder.tool.diag import Edit, Fix
@@ -11,11 +12,11 @@ from adder.tool.source import SourceFile
 from adder.tool.surface.names import BUILTIN_NAMES
 from adder.tool.types import table
 from adder.tool.types.flow import BELOW, Path, State, join
-from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal
+from adder.tool.types.symbols import UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, int_literal
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix,
-    TupleOf, Ty, Union, Unknown, element, fits_argument, has_equality, is_ordered, is_subtype, is_value, members,
-    runtime_class, same, show, union, without,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, Solution, TupleFix,
+    TupleOf, Ty, Union, Unknown, Var, element, fits_argument, has_equality, indistinguishable, is_ordered, is_subtype, is_value, members,
+    parameters, runtime_class, same, show, substitute, union, without,
 )
 
 _ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
@@ -26,6 +27,7 @@ _SET_OPERATORS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
 _CONTAINERS: dict[str, type[ListOf | TupleOf | DictOf | SetOf]] = {
     "list": ListOf, "tuple": TupleOf, "dict": DictOf, "set": SetOf, "frozenset": SetOf,
 }
+LONGEST_INSTANCE = 300          # the length of its name
 _LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict", "set", "frozenset"})
 
 
@@ -46,14 +48,17 @@ def _is_empty(expr: ast.expr) -> bool:
 class Expressions:
     """Types of expressions in the current function and flow state."""
 
-    def __init__(self, src: SourceFile, module: Module, reporter: Reporter) -> None:
+    def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter) -> None:
         self.src = src
-        self.module = module
+        self.annotations = collector
+        self.module = collector.module
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
+        self.instances: list[tuple[ast.expr, Function, list[Message]]] = []     # calls, and instances to check
+        self.misfits: list[tuple[ast.expr, Function, str]] = []                 # calls, and what is wrong with their instances
         self.enter_function("<module>", ())
 
     def enter_function(self, name: str, params: Sequence[ParamInfo], local_names: frozenset[str] = frozenset()) -> None:
@@ -1024,6 +1029,16 @@ class Expressions:
         return fn.result
 
     def call_function(self, expr: ast.Call, fn: Function, statement: bool, receiver: ast.expr | None = None) -> Ty:
+        fn = self.module.functions[fn.origin] if fn.origin is not None else fn
+        if fn.generic and fn.supported:
+            chosen = self._instance_for(expr, fn)
+            if chosen is None:
+                unknown = {t: UNKNOWN for t in fn.types if isinstance(t, Var)}
+                self.bind_arguments(expr, fn.name, [replace(p, ty=substitute(p.ty, unknown)) for p in fn.params])
+                return UNKNOWN
+            fn = chosen
+            assert isinstance(expr.func, ast.Name)
+            expr.func.id = fn.name                              # from here on, this is an ordinary call
         self.calls.setdefault(self.function_name, set()).add(fn.name)
         if not fn.supported:
             self._infer_arguments(expr)
@@ -1039,6 +1054,67 @@ class Expressions:
         params = fn.params if receiver is None else fn.params[1:]
         self.bind_arguments(expr, fn.name, params)
         return fn.result
+
+    def _instance_for(self, expr: ast.Call, fn: Function) -> Function | None:
+        """The instance of a generic function that fits the arguments of a call."""
+        names = {p.name: p.ty for p in fn.params}
+        given = [(p.ty, a) for p, a in zip((p for p in fn.params if not p.keyword_only), expr.args)]
+        given += [(names[k.arg], k.value) for k in expr.keywords if k.arg in names]
+        solution = Solution()
+        unknown = False
+        with self.reporter.captured(), self.under(self.state):
+            for want, arg in given:
+                if not isinstance(want, Fn):
+                    ty = self.infer(arg) if not isinstance(arg, (ast.Lambda, ast.GeneratorExp)) else UNKNOWN
+                    unknown = unknown or ty == UNKNOWN
+                    solution.match(want, ty)
+            for want, arg in given:
+                if isinstance(want, Fn):
+                    known = solution.bindings()
+                    params = [substitute(p, known) for p in want.params]
+                    own = self.module.functions.get(arg.id) if isinstance(arg, ast.Name) and not self.is_variable(arg.id) else None
+                    if own is not None and own.types == ():
+                        solution.match(want, Fn(tuple(p.ty for p in own.params), own.result))
+                    elif not any(parameters(p) & {*fn.types} for p in params):
+                        solution.match(want.result, self.function_value(arg, params, None))
+        return self._instance(expr, fn, solution, unknown)
+
+    def _instance(self, expr: ast.expr, fn: Function, solution: Solution, unknown: bool = False) -> Function | None:
+        found = solution.bindings()
+        variables = [t for t in fn.types if isinstance(t, Var)]
+        types = tuple(found.get(v, UNKNOWN) for v in variables)
+        for variable, ty in zip(variables, types, strict=True):
+            if ty == UNKNOWN:
+                if not unknown:
+                    self.report("C408", expr, f"this use of `{fn.name}` does not say what `{variable.name}` is; annotate an argument")
+                return None
+            if not is_value(ty):
+                self.report("S407", expr, f"`{variable.name}` of `{fn.name}` stands for immutable values, and `{show(ty)}` is mutable")
+                return None
+            if NONE in members(ty):
+                self.report("S405", expr, f"`{variable.name}` of `{fn.name}` cannot include None: the function could not tell it "
+                                          f"from a None of its own")
+                return None
+            clash = indistinguishable(members(ty))
+            if clash is not None:
+                self.report("S405", expr, f"`{variable.name}` of `{fn.name}` would include `{show(clash[0])}` and `{show(clash[1])}`, "
+                                          f"which cannot be told apart at run time")
+                return None
+        if types == fn.types:
+            return fn
+        full = {v: Var(v.owner, f"{v.owner}.{v.name}") for t in types for v in parameters(t)}
+        shown = ", ".join(show(substitute(t, full)) for t in types)
+        name = f"{fn.name}[{shown.replace(' | ', ' or ')}]"     # the solver has no names with a bar
+        if name not in self.module.functions:
+            if len(name) > LONGEST_INSTANCE:
+                self.report("U001", expr, f"`{fn.name}` for a type of this size; a generic function cannot call itself for ever larger types")
+                return None
+            with self.reporter.captured() as wrong:
+                made = self.annotations.instance(fn, name, types)
+            self.module.functions[name] = made
+            self.calls[name] = {fn.name}                        # its proof is the one of the generic function
+            self.instances.append((expr, made, wrong))
+        return self.module.functions[name]
 
     def procedure_position(self, expr: ast.Call, name: str, statement: bool) -> None:
         if self.ghost:
@@ -1132,6 +1208,16 @@ class Expressions:
                     return want
             case ast.Name(id=name) if name in self.module.functions and not self.is_variable(name):
                 fn = self.module.functions[name]
+                fn = self.module.functions[fn.origin] if fn.origin is not None else fn
+                if fn.generic and fn.supported:
+                    solution = Solution()
+                    for own, given in zip(fn.params, params):
+                        solution.match(own.ty, given)
+                    chosen = self._instance(expr, fn, solution, UNKNOWN in params)
+                    if chosen is None:
+                        return want or UNKNOWN
+                    fn = chosen
+                name = expr.id = fn.name
                 self.calls.setdefault(self.function_name, set()).add(name)
                 self.mentions.append((self.function_name, name, expr))
                 return self._named_function_value(expr, fn, fn.params, params, want)

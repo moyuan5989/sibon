@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    Choice, DictOf, Exc, Fn, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, runtime_class, show,
+    Choice, DictOf, Exc, Fn, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var, runtime_class, show,
 )
 from adder.tool.vc.maps import declare_map
 from adder.tool.vc.sets import declare_set
@@ -70,6 +70,7 @@ class Theory:
         self.maps: dict[str, tuple[str, str]] = {}              # the key and the value of each dictionary sort
         self.sets: dict[str, str] = {}                          # the element of each set sort
         self.arrows: dict[str, tuple[tuple[str, ...], str]] = {}    # the arguments and the result of each function sort
+        self.abstract: set[str] = set()                         # sorts about which nothing is known
         self.axioms: list[Axiom] = []
         self.texts: dict[str, Term] = {}
 
@@ -122,6 +123,9 @@ class Theory:
                 sort = f"class.{name}"
                 self.datatypes[sort] = tuple(Constructor(f"{sort}.{option}", ()) for option in options)
                 return sort
+            case Var(owner, name):
+                self.abstract.add(f"type.{owner}.{name}")
+                return f"type.{owner}.{name}"
             case Exc(name):
                 return self.record(name, [(f.name, f.ty) for f in self.module.exceptions[name].fields or ()])
             case Union(parts):

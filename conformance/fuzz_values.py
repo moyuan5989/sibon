@@ -186,7 +186,7 @@ def compare(fn: Function, program: Program, namespace: ModuleType, rng: random.R
 
     found: Any = None
     error: Exception | None = None
-    function = getattr(namespace, fn.name)
+    function = getattr(namespace, fn.origin or fn.name)
     positional = [a for p, a in zip(fn.params, args, strict=True) if not p.keyword_only]
     keywords = {p.name: a for p, a in zip(fn.params, args, strict=True) if p.keyword_only}
     try:

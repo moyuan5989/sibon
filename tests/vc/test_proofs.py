@@ -429,6 +429,22 @@ def f(b: Mut[Bucket]) -> int:
     b.take(1)
     return before
 """, {"postcondition"}),
+    "a promise about every type": ("""\
+def f[T](x: T, y: T) -> bool:
+    if SPEC:
+        ensures(lambda r: r)
+    return x == y
+""", {"postcondition"}),
+    "a generic function without its precondition": ("""\
+def first[T](xs: list[T]) -> T:
+    if SPEC:
+        requires(len(xs) > 0)
+    return xs[0]
+
+
+def f(xs: list[int]) -> int:
+    return first(xs)
+""", {"precondition"}),
     "a character that does not exist": ("""\
 def f(n: int) -> str:
     return chr(n) if n >= 0 else ""
@@ -472,6 +488,23 @@ def test_where_a_method_must_restore_the_invariant() -> None:
     assert found["Bucket.swap"].verdict == "proved"
     for name in ("Bucket.early", "Bucket.leaves"):
         assert (found[name].verdict, open_goals(found[name])) == ("refuted", ["class invariant: Bucket.valid"])
+
+
+def test_a_recursion_through_a_generic_function_needs_a_measure() -> None:
+    found = reports(HEADER + """\
+def g[T](x: T) -> int:
+    if SPEC:
+        ensures(lambda r: r == 7)
+    return h(1)
+
+
+def h(n: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == 7)
+    return g(n)
+""")
+    assert {n: r.verdict for n, r in found.items() if n in ("g", "h")} == {"g": "unproved", "h": "unproved"}
+    assert set(found) == {"<module>", "g", "h"}, "an instance has no report of its own"
 
 
 def test_a_branch_about_a_character_says_nothing_about_the_other_branch() -> None:

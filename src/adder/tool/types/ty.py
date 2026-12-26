@@ -1,7 +1,7 @@
 """Static types of the M1 subset and the judgements on them (docs/spec/m1.md, section 2)."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 
@@ -99,6 +99,13 @@ class Exc:
 
 
 @dataclass(frozen=True, slots=True)
+class Var:
+    """A type parameter of a generic function. It stands for any one type of values."""
+    owner: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Never:
     """No value: the subject after every case has been covered."""
 
@@ -108,7 +115,7 @@ class Unknown:
     """The type of an expression that already has a diagnostic. It fits everywhere."""
 
 
-type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Never
+type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Var | Never
            | Unknown)
 
 INT = Prim("int")
@@ -157,7 +164,7 @@ def runtime_class(ty: Ty) -> str:
             return "dict"
         case SetOf():
             return ty.name
-        case Record(name) | Exc(name) | Choice(name):
+        case Record(name) | Exc(name) | Choice(name) | Var(_, name):
             return name
         case _:
             return "?"
@@ -170,6 +177,9 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
         if isinstance(part, Unknown):
             continue
         name = runtime_class(part)
+        other = next((t for t in seen.values() if t != NONE and (isinstance(t, Var) or isinstance(part, Var))), None)
+        if other is not None and part != NONE:
+            return other, part
         clash = seen.get(name) or seen.get({"int": "bool", "bool": "int"}.get(name, ""))
         if clash is not None:
             return clash, part
@@ -180,7 +190,7 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
 def is_value(ty: Ty) -> bool:
     """`val`: deeply immutable, so it can be shared."""
     match ty:
-        case Prim() | Choice() | Never() | Unknown():
+        case Prim() | Choice() | Var() | Never() | Unknown():
             return True
         case Record(_, mutable):
             return not mutable
@@ -280,7 +290,7 @@ def element(ty: Ty) -> Ty | None:
 
 def show(ty: Ty) -> str:
     match ty:
-        case Prim(name) | Record(name) | Exc(name) | Choice(name):
+        case Prim(name) | Record(name) | Exc(name) | Choice(name) | Var(_, name):
             return name
         case TupleOf(elem):
             return f"tuple[{show(elem)}, ...]"
@@ -304,3 +314,97 @@ def show(ty: Ty) -> str:
             return "Never"
         case Unknown():
             return "?"
+
+
+def substitute(ty: Ty, bindings: Mapping[Var, Ty]) -> Ty:
+    """The type with other types in the place of its parameters."""
+    def of(part: Ty) -> Ty:
+        return substitute(part, bindings)
+
+    match ty:
+        case Var():
+            return bindings.get(ty, ty)
+        case TupleOf(elem):
+            return TupleOf(of(elem))
+        case ListOf(elem):
+            return ListOf(of(elem))
+        case SeqView(elem):
+            return SeqView(of(elem))
+        case SetOf(elem, frozen):
+            return SetOf(of(elem), frozen)
+        case DictOf(key, value):
+            return DictOf(of(key), of(value))
+        case MapView(key, value):
+            return MapView(of(key), of(value))
+        case TupleFix(items):
+            return TupleFix(tuple(map(of, items)))
+        case Union(parts):
+            return union(map(of, parts))
+        case Fn(params, result):
+            return Fn(tuple(map(of, params)), of(result))
+        case _:
+            return ty
+
+
+def parameters(ty: Ty) -> frozenset[Var]:
+    """The type parameters that occur in a type."""
+    match ty:
+        case Var():
+            return frozenset({ty})
+        case TupleOf(elem) | ListOf(elem) | SeqView(elem) | SetOf(elem):
+            return parameters(elem)
+        case DictOf(key, value) | MapView(key, value):
+            return parameters(key) | parameters(value)
+        case TupleFix(parts) | Union(parts):
+            return frozenset(v for p in parts for v in parameters(p))
+        case Fn(params, result):
+            return frozenset(v for p in (*params, result) for v in parameters(p))
+        case _:
+            return frozenset()
+
+
+class Solution:
+    """What the type parameters of a function stand for in one call."""
+
+    def __init__(self) -> None:
+        self.exact: dict[Var, Ty] = {}
+        self.parts: dict[Var, list[Ty]] = {}                    # types of values that the parameter includes
+
+    def bindings(self) -> dict[Var, Ty]:
+        return {v: union(parts) for v, parts in self.parts.items()} | self.exact
+
+    def match(self, pattern: Ty, ty: Ty, exact: bool = False) -> None:
+        """Learn from a value of type `ty` where the function expects `pattern`. `exact`: inside a container."""
+        match pattern, ty:
+            case _, Unknown() | Never():
+                pass
+            case Var(), _:
+                if exact and not _has_unknown(ty):
+                    self.exact.setdefault(pattern, ty)
+                elif not _has_unknown(ty):
+                    self.parts.setdefault(pattern, []).append(ty)
+            case (ListOf(p), ListOf(t)) | (SetOf(p), SetOf(t)) | (TupleOf(p), TupleOf(t)) | (SeqView(p), ListOf(t) | TupleOf(t) | SeqView(t)):
+                self.match(p, t, exact=True)
+            case (TupleOf(p) | SeqView(p)), TupleFix(items):
+                for item in items:
+                    self.match(p, item)
+            case (DictOf(k, v), DictOf(l, w)) | (MapView(k, v), DictOf(l, w) | MapView(l, w)):
+                self.match(k, l, exact=True)
+                self.match(v, w, exact=True)
+            case TupleFix(ps), TupleFix(ts) if len(ps) == len(ts):
+                for p, t in zip(ps, ts, strict=True):
+                    self.match(p, t, exact)
+            case Union(ps), _:
+                rest = [m for m in members(ty) if m not in ps]
+                for p in ps:
+                    for t in rest if not isinstance(p, Var) else [union(rest)] if rest else ():
+                        self.match(p, t, exact)
+            case Fn(ps, p), Fn(ts, t) if len(ps) == len(ts):
+                for x, y in zip((*ps, p), (*ts, t), strict=True):
+                    self.match(x, y)
+            case _:
+                pass
+
+
+def _has_unknown(ty: Ty) -> bool:
+    return show(ty) != show(ty).replace("?", "") or isinstance(ty, Never)

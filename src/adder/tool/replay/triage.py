@@ -52,7 +52,7 @@ def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
 
 def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
     """Look for a counterexample to every goal that is not proved."""
-    functions = {n for n, fn in typed.module.everything.items() if not fn.trusted}
+    functions = {n for n, fn in typed.module.written.items() if not fn.trusted}
     waiting = [r for r in reports if r.open and r.function in functions and r.verdict != "contradictory"]
     tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open))
              for r in waiting]

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+import copy
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Literal, TypeIs
 
 from adder.tool.diag import Fix
@@ -12,7 +14,7 @@ from adder.tool.surface.blocks import FunctionNode, contract_block
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
     indistinguishable, is_value, members, runtime_class, show, union,
 )
 
@@ -30,6 +32,9 @@ SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
 METHOD_DECORATORS = frozenset({"mutating", "invariant"})
 
 
+type Message = tuple[str, ast.AST, str, Fix | None]
+
+
 class Reporter:
     """Where diagnostics go. The checker supplies the implementation."""
 
@@ -38,6 +43,20 @@ class Reporter:
 
     def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
         self._emit(code, node, message, fix)
+
+    @contextmanager
+    def captured(self) -> Generator[list[Message]]:
+        """Collect what is reported instead of reporting it."""
+        found: list[Message] = []
+
+        def keep(code: str, node: ast.AST, message: str, fix: Fix | None) -> None:
+            found.append((code, node, message, fix))
+
+        saved, self._emit = self._emit, keep
+        try:
+            yield found
+        finally:
+            self._emit = saved
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +82,16 @@ class Function:
     partial: bool = False           # it has a precondition or a refined parameter
     invariant: bool = False         # what holds for every object of its class
     supported: bool = True
+    types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one kind of call
+    origin: str | None = None       # the generic function that this is an instance of
+
+    @property
+    def generic(self) -> bool:
+        return bool(self.types) and self.origin is None
+
+    @property
+    def type_names(self) -> list[str]:
+        return [p.name for p in self.node.type_params if isinstance(p, ast.TypeVar)]
 
     @property
     def procedure(self) -> bool:
@@ -128,8 +157,13 @@ class Module:
     unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
 
     @property
+    def written(self) -> dict[str, Function]:
+        """The functions and the methods of the source text."""
+        return {n: fn for n, fn in self.everything.items() if fn.origin is None}
+
+    @property
     def everything(self) -> dict[str, Function]:
-        """The functions and the methods."""
+        """The functions, their instances, and the methods."""
         return self.functions | {m.name: m for info in self.records.values() for m in info.methods.values()}
 
 
@@ -175,9 +209,11 @@ class Collector:
         self.tree = tree
         self.reporter = reporter
         self.module = Module()
+        self.defined: dict[str, ast.AST] = {}
         self._alias_nodes: dict[str, ast.TypeAlias] = {}
         self._aliases: dict[str, tuple[Ty, bool]] = {}
         self._resolving: list[str] = []
+        self.type_names: Mapping[str, Ty] = {}                  # the type parameters of the current function
 
     def report(self, code: str, node: ast.AST, message: str) -> None:
         self.reporter.report(code, node, message)
@@ -185,7 +221,7 @@ class Collector:
     def collect(self) -> Module:
         classes: list[ast.ClassDef] = []
         functions: list[FunctionNode] = []
-        defined: dict[str, ast.AST] = {}
+        defined = self.defined
         for stmt in self.tree.body:
             for name in self._declare(stmt, classes, functions):
                 if name in defined:
@@ -196,6 +232,7 @@ class Collector:
             self._alias(name)
         for cls in classes:
             self._collect_fields(cls)
+        self._check_finite()
         for fn in functions:
             self.module.functions[fn.name] = self._signature(fn, None)
         for cls in classes:
@@ -373,12 +410,59 @@ class Collector:
                 self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
             info.methods[stmt.name] = self._signature(stmt, info.ty)
 
+    def _check_finite(self) -> None:
+        """An object of `class A` cannot be made if it always needs another one."""
+        made: set[str] = set()
+
+        def possible(ty: Ty) -> bool:
+            match ty:
+                case Record(name):
+                    return name in made
+                case TupleFix(items):
+                    return all(map(possible, items))
+                case Union(parts):
+                    return any(map(possible, parts))
+                case _:
+                    return True
+
+        records = self.module.records
+        while more := {n for n in records.keys() - made if all(possible(f.ty) for f in records[n].fields)}:
+            made |= more
+        for name in records.keys() - made:
+            self.report("S404", records[name].node, f"every `{name}` would contain another one without end; use `{name} | None` or a "
+                                                    f"`tuple[{name}, ...]`")
+
     # --- signatures ---------------------------------------------------------------------------------
 
-    def _signature(self, node: FunctionNode, owner: Record | None) -> Function:
+    def _type_parameters(self, node: FunctionNode) -> tuple[Ty, ...]:
+        found: list[Ty] = []
+        for param in node.type_params:
+            if not isinstance(param, ast.TypeVar) or param.default_value is not None \
+                    or param.bound is not None and self._head(param.bound) != "Hashable":
+                self.report("U001", param, "type parameters other than `T` and `T: Hashable`")
+            elif param.name in BUILTIN_NAMES or param.name in self.defined:
+                self.report("S403", param, f"the type parameter `{param.name}` hides another `{param.name}`")
+            if isinstance(param, ast.TypeVar):
+                found.append(Var(node.name, param.name))
+        return tuple(found)
+
+    def instance(self, fn: Function, name: str, types: tuple[Ty, ...]) -> Function:
+        """A copy of a generic function for some types."""
+        return self._signature(copy.deepcopy(fn.node), None, name, types)
+
+    def _signature(self, node: FunctionNode, owner: Record | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
+        types = types or self._type_parameters(node)
+        self.type_names = dict(zip([p.name for p in node.type_params if isinstance(p, ast.TypeVar)], types, strict=True))
+        try:
+            made = self._function(node, owner)
+        finally:
+            self.type_names = {}
+        return replace(made, types=types, name=instance or made.name, origin=node.name if instance is not None else None)
+
+    def _function(self, node: FunctionNode, owner: Record | None) -> Function:
         name = node.name if owner is None else f"{owner.name}.{node.name}"
         unsupported = "async functions" if isinstance(node, ast.AsyncFunctionDef) \
-            else "generic functions" if node.type_params else None
+            else "generic methods; write a function" if node.type_params and owner is not None else None
         decorators = decorator_names(node)
         for decorator in decorators:
             if decorator not in SUPPORTED_DECORATORS and (owner is None or decorator not in METHOD_DECORATORS):
@@ -509,6 +593,7 @@ class Collector:
         if clash is not None:
             first, second = clash
             reason = "bool is a subclass of int" if {runtime_class(first), runtime_class(second)} == {"int", "bool"} \
+                else f"`{show(first if isinstance(first, Var) else second)}` can stand for any type" if Var in (type(first), type(second)) \
                 else f"both are `{runtime_class(first)}` objects"
             self.report("S405", ann, f"`{show(first)}` and `{show(second)}` cannot be told apart at run time: {reason}")
             return UNKNOWN, False
@@ -517,6 +602,8 @@ class Collector:
     def _named(self, ann: ast.Name) -> tuple[Ty, bool]:
         name = ann.id
         module = self.module
+        if name in self.type_names:
+            return self.type_names[name], False
         if name in self._alias_nodes:
             return self._alias(name, ann)
         if name in module.records:

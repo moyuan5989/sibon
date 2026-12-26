@@ -58,6 +58,12 @@ def move(a: Mut[Meter], b: Mut[Meter]) -> None:
     a.used, b.used = 0, 0
 
 
+def among[T](x: T, xs: list[T]) -> bool:
+    if SPEC:
+        requires(len(xs) > 0)
+    return x in xs
+
+
 def per(total: int, items: tuple[Item, ...], *, spare: int = 0) -> int:
     if SPEC:
         requires(len(items) + spare > 0)
@@ -143,12 +149,16 @@ def test_allowed_calls_behave_as_before(module: Any) -> None:
     assert guarded(module.per)(10, items=(), spare=5) == 2
     assert guarded(module.Item.half)(item) == 1
     assert guarded(module.count)({"a": 1}) == 1
+    assert guarded(module.among)((1, "a"), [(1, "a")])
     with pytest.raises(TypeError, match="missing a required argument"):
         guarded(module.per)(10)
     assert guarded(module.per).__name__ == "per"
 
 
 NOT_ALLOWED: list[tuple[str, tuple[Any, ...], str]] = [
+    ("among", (1, []), "requires len(xs) > 0"),
+    ("among", ([1], [[1]]), "`x` does not have the type"),
+    ("among", (1.0, [1.0]), "`x` does not have the type"),
     ("per", (1, ()), "requires len(items) + spare > 0"),
     ("per", (True, ()), "`total` does not have the type"),
     ("per", (1, []), "`items` does not have the type"),

@@ -928,7 +928,7 @@ class Executor:
                 self.assume(self.context.refinements.of_type(given[param.name]))
         if not self.pure:
             for clause in contract.requires:
-                self.prove("precondition", self.formula(clause, given, given), span, f"{name} requires {clause.text}")
+                self.prove("precondition", self.formula(clause, given, given), span, f"{fn.origin or name} requires {clause.text}")
             self.check_decrease(name, given, span, text)
         after = dict(given)
         for param in fn.params:

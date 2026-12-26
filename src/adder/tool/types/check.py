@@ -51,6 +51,8 @@ def check_types(src: SourceFile) -> TypedModule:
     module = collector.collect()
     checker = Checker(src, collector, reporter)
     checker.check_module()
+    for call, fn, message in checker.misfits if not diagnostics else ():
+        reporter.report("S410", call, f"`{fn.origin}` does not work for these types: {message}")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     return TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                        tuple(ordered))
@@ -58,8 +60,7 @@ def check_types(src: SourceFile) -> TypedModule:
 
 class Checker(Expressions):
     def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter) -> None:
-        super().__init__(src, collector.module, reporter)
-        self.annotations = collector
+        super().__init__(src, collector, reporter)
         self.loops: list[_Loop] = []
         self.local_types: dict[str, dict[str, Ty]] = {}
         self.result: Ty = NONE
@@ -74,11 +75,20 @@ class Checker(Expressions):
             self._check_defaults(info.node, [(s.value, info.field_type(s.target.id)) for s in info.node.body
                                              if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
                                              and s.value is not None and not self.annotations.is_field_call(s.value)], info)
-        for fn in self.module.everything.values():
+        for fn in self.module.written.values():
             if fn.supported:
                 self.check_function(fn)
+        self._check_instances()
         self._check_function_value_cycles()
         self._check_trusted_contracts()
+
+    def _check_instances(self) -> None:
+        """An instance is as correct as the generic function, unless the types that it is for do not fit there."""
+        while self.instances:
+            call, instance, wrong = self.instances.pop()
+            with self.reporter.captured() as found:
+                self.check_function(instance)
+            self.misfits += [(call, instance, message) for _, _, message, _ in (*wrong, *found)][:1]
 
     def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
         target = node.targets[0] if isinstance(node, ast.Assign) else node.target
@@ -112,6 +122,11 @@ class Checker(Expressions):
                 self.check(value, ty)
 
     def check_function(self, fn: Function) -> None:
+        self.annotations.type_names = dict(zip(fn.type_names, fn.types, strict=True))
+        self._check_function(fn)
+        self.annotations.type_names = {}
+
+    def _check_function(self, fn: Function) -> None:
         args = fn.node.args
         by_name = {p.name: p.ty for p in fn.params}
         positional = args.posonlyargs + args.args
