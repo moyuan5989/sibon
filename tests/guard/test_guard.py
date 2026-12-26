@@ -25,7 +25,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, clone, done, ensures, ghost, implies, invariant, requires
+from adder import SPEC, Mut, Own, clone, done, ensures, ghost, implies, invariant, mutating, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +36,26 @@ class Item:
         if SPEC:
             requires(by > 0)
         return self.size // by
+
+
+@dataclass(slots=True)
+class Meter:
+    limit: int
+    used: int
+
+    @invariant
+    def within(self) -> bool:
+        return 0 <= self.used <= self.limit
+
+    @mutating
+    def use(self, n: int) -> None:
+        if SPEC:
+            requires(0 <= n <= self.limit - self.used)
+        self.used += n
+
+
+def move(a: Mut[Meter], b: Mut[Meter]) -> None:
+    a.used, b.used = 0, 0
 
 
 def per(total: int, items: tuple[Item, ...], *, spare: int = 0) -> int:
@@ -170,6 +190,19 @@ def test_sharing_matters_only_for_what_changes(module: Any) -> None:
     assert xs == [1, 2] and row == []
     guarded(module.copy_into)(xs, (7,))
     assert xs == [7, 0]
+
+
+def test_objects_with_invariants(module: Any) -> None:
+    meter = module.Meter(5, 1)
+    guarded(module.Meter.use)(meter, 4)
+    assert meter.used == 5
+    with pytest.raises(BrokenContract, match="requires"):
+        guarded(module.Meter.use)(meter, 1)
+    with pytest.raises(BrokenContract, match="reachable in two ways"):
+        guarded(module.move)(meter, meter)
+    meter.used = 6
+    with pytest.raises(BrokenContract, match="within"):
+        guarded(module.Meter.use)(meter, 0)
 
 
 def test_what_a_function_takes_over_is_copied(module: Any) -> None:

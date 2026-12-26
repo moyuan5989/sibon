@@ -13,7 +13,7 @@ from adder.tool.surface.blocks import (
 )
 from adder.tool.types import table
 from adder.tool.types.exprs import Expressions, is_none
-from adder.tool.types.flow import State, join
+from adder.tool.types.flow import BELOW, Path, State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
@@ -74,9 +74,7 @@ class Checker(Expressions):
             self._check_defaults(info.node, [(s.value, info.field_type(s.target.id)) for s in info.node.body
                                              if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
                                              and s.value is not None and not self.annotations.is_field_call(s.value)], info)
-        functions = [*self.module.functions.values(),
-                     *(m for info in self.module.records.values() for m in info.methods.values())]
-        for fn in functions:
+        for fn in self.module.everything.values():
             if fn.supported:
                 self.check_function(fn)
         self._check_function_value_cycles()
@@ -406,6 +404,37 @@ class Checker(Expressions):
         else:
             want = self._store_type(target)
             self.check(value, want)
+            self._stored(target, self._assigned_type(value, want))
+
+    def _stored(self, target: ast.expr, ty: Ty) -> None:
+        """A field has a new value. `ty` is what is known about it."""
+        path = self.path(target)
+        if path is not None and not isinstance(ty, Unknown):
+            self.state = self.state.forget((path,)).narrow(path, ty)
+
+    def _touched(self, stmts: Iterable[ast.stmt]) -> frozenset[str | Path]:
+        """The names and the fields that statements can change."""
+        stmts = list(stmts)
+        found: set[str | Path] = set(bound_names(stmts))
+
+        def add(expr: ast.expr, *below: str) -> None:
+            path = self.path(expr)
+            if path is not None:
+                found.add((*path, *below))
+
+        functions = {f.name for f in self.module.functions.values() if f.procedure}
+        methods = {name for info in self.module.records.values() for name, m in info.methods.items() if m.procedure}
+        for node in (n for s in stmts for n in ast.walk(s)):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+                add(node)
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Attribute) and node.func.attr in methods:
+                    add(node.func.value, BELOW)
+                elif not isinstance(node.func, ast.Name) or node.func.id not in functions:
+                    continue
+                for arg in (*node.args, *(kw.value for kw in node.keywords)):
+                    add(arg, BELOW)
+        return frozenset(found)
 
     def _assign_name(self, target: ast.Name, value: ast.expr) -> None:
         name = target.id
@@ -456,12 +485,33 @@ class Checker(Expressions):
         if ty != self.declared[name] and not isinstance(ty, Unknown):
             self.state = self.state.narrow((name,), ty)
 
+    def _field_type(self, target: ast.Attribute) -> Ty:
+        """The type a field accepts that is assigned to."""
+        base = self.infer(target.value)
+        if not isinstance(base, Record):
+            if not isinstance(base, Unknown):
+                self._no_member(target, base)
+            return UNKNOWN
+        ty = self.module.records[base.name].field_type(target.attr)
+        if ty is None:
+            self.report("S414", target, f"`{base.name}` has no field `{target.attr}`")
+        elif not base.mutable:
+            self.report("S414", target, f"`{base.name}` is immutable; use `replace(...)` to build a changed copy")
+        elif not self.is_place(target):
+            self.report("S415", target, "assign to a field of a variable, not of a temporary value")
+        elif self.ghost:
+            self.report("S424", target, "a proof cannot change a value in place")
+        else:
+            self.expr_types[target] = ty
+            return ty
+        return UNKNOWN
+
     def _store_type(self, target: ast.expr) -> Ty:
-        """The type an element target accepts."""
+        """The type an element or a field accepts."""
+        if isinstance(target, ast.Attribute):
+            return self._field_type(target)
         if not isinstance(target, ast.Subscript):
-            base = self.infer(target.value) if isinstance(target, ast.Attribute) else UNKNOWN
-            self.report("S414", target, f"`{show(base)}` is immutable; use `replace(...)` to build a changed copy"
-                        if isinstance(base, Record) else "cannot assign to this expression")
+            self.report("S414", target, "cannot assign to this expression")
             return UNKNOWN
         base = self.infer(target.value)
         if isinstance(base, (ListOf, DictOf)):
@@ -492,6 +542,8 @@ class Checker(Expressions):
                     self.check(v, want)
                     types.append(want)
             for t, v, ty in zip(targets, value.elts, types, strict=True):
+                if isinstance(t, ast.Attribute):
+                    self._stored(t, ty)
                 if isinstance(t, ast.Name) and t.id != "_":
                     if t.id not in self.declared:
                         self._declare(t, ty, v)
@@ -512,6 +564,7 @@ class Checker(Expressions):
                 self._bind(t.id, want)
             else:
                 want = self._store_type(t)
+                self._stored(t, want)
             if not is_subtype(part, want):
                 self.report("S403" if isinstance(t, ast.Name) else "S410", t,
                             f"`{self.text(t)}` has type `{show(want)}` and receives `{show(part)}`")
@@ -533,7 +586,8 @@ class Checker(Expressions):
 
     def _augmented_assign(self, stmt: ast.AugAssign) -> None:
         target, value = stmt.target, stmt.value
-        current = self.infer(target) if isinstance(target, ast.Name) else self._store_type(target)
+        accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
+        current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
         if isinstance(current, ListOf) and isinstance(stmt.op, ast.Mult):
             self.report("S419", stmt, "`*=` on a list repeats it in place; write `xs = xs * n`")
             self.check(value, INT)
@@ -554,7 +608,11 @@ class Checker(Expressions):
             result: Ty = current
         else:
             result = self.operator(stmt, stmt.op, current, self.infer(value), target, value)
-        if isinstance(target, ast.Name) and target.id in self.declared:
+        if not isinstance(target, ast.Name):
+            if not is_subtype(result, accepted):
+                self.report("S410", stmt, f"`{self.text(target)}` has type `{show(accepted)}` and receives `{show(result)}`")
+            self._stored(target, result)
+        elif target.id in self.declared:
             if self.modes.get(target.id) == "mut":
                 self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
                                             f"the caller keeps the old value")
@@ -567,7 +625,7 @@ class Checker(Expressions):
     # --- loops -----------------------------------------------------------------------------------------
 
     def _while(self, stmt: ast.While) -> bool:
-        head = self.state.forget(bound_names(stmt.body))
+        head = self.state.forget(self._touched(stmt.body))
         self.state = head
         body = self._loop_specification(stmt)
         self.state = head
@@ -580,7 +638,7 @@ class Checker(Expressions):
 
     def _for(self, stmt: ast.For) -> bool:
         elem = self.iterable(stmt.iter)
-        head = self.state.forget(bound_names(stmt.body))
+        head = self.state.forget(self._touched(stmt.body))
         self.state = head
         self.iterated.append(stmt.iter)
         counter = loop_counter(stmt)
@@ -644,7 +702,7 @@ class Checker(Expressions):
         breaks = self.loops[-1].breaks if self.loops else []
         earlier = len(breaks)
         # A handler can start after any prefix of the body.
-        interrupted = before.forget(bound_names(stmt.body))
+        interrupted = before.forget(self._touched(stmt.body))
         exits = [self._branch(before, stmt.body)]
         if stmt.orelse:
             exits = [self._branch(exits[0], stmt.orelse)]
@@ -662,11 +720,11 @@ class Checker(Expressions):
             exits.append(end.unbind(names) if end is not None else None)
         after = join(exits)
         if stmt.finalbody:
-            touched = bound_names([*stmt.body, *stmt.orelse, *(s for h in stmt.handlers for s in h.body)])
+            touched = self._touched([*stmt.body, *stmt.orelse, *(s for h in stmt.handlers for s in h.body)])
             saved, self.in_finally = self.in_finally, True
             end = self._branch(before.forget(touched), stmt.finalbody)
             self.in_finally = saved
-            stored = bound_names(stmt.finalbody)
+            stored = self._touched(stmt.finalbody)
             after = after.through(stored, end) if after is not None and end is not None else None
             # A `break` in the statement also runs the block on its way out.
             breaks[earlier:] = [s.through(stored, end) if s is not None and end is not None else None for s in breaks[earlier:]]

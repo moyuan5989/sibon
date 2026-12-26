@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A1
 # cause: non-name-reference
 # stage: types
-# expect: reject
+# expect: S416
 # fix: DESIGN 4.4, a procedure call only as the whole right side of a plain assignment
 # run: run()
 # cpython: [0]

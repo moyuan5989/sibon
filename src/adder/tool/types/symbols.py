@@ -27,6 +27,7 @@ INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
 SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
+METHOD_DECORATORS = frozenset({"mutating", "invariant"})
 
 
 class Reporter:
@@ -60,6 +61,7 @@ class Function:
     trusted: bool = False           # nobody checks its body
     raises: bool = False            # its contract declares an exception
     partial: bool = False           # it has a precondition or a refined parameter
+    invariant: bool = False         # what holds for every object of its class
     supported: bool = True
 
     @property
@@ -72,7 +74,16 @@ class RecordInfo:
     name: str
     node: ast.ClassDef
     fields: tuple[ParamInfo, ...]
+    mutable: bool = False
     methods: dict[str, Function] = field(default_factory=dict[str, Function])
+
+    @property
+    def ty(self) -> Record:
+        return Record(self.name, self.mutable)
+
+    @property
+    def invariants(self) -> list[Function]:
+        return [m for m in self.methods.values() if m.invariant]
 
     def field_type(self, name: str) -> Ty | None:
         return next((f.ty for f in self.fields if f.name == name), None)
@@ -115,6 +126,11 @@ class Module:
     aliases: dict[str, ast.expr] = field(default_factory=dict[str, ast.expr])
     vocabulary: dict[str, str] = field(default_factory=dict[str, str])      # local name -> imported name
     unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
+
+    @property
+    def everything(self) -> dict[str, Function]:
+        """The functions and the methods."""
+        return self.functions | {m.name: m for info in self.records.values() for m in info.methods.values()}
 
 
 def loop_counter(stmt: ast.For) -> str | None:
@@ -266,16 +282,15 @@ class Collector:
             self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None)
             classes.append(node)
             return
-        elif not bases and frozen:
-            self.module.records[node.name] = RecordInfo(node.name, node, ())
+        elif not bases:
+            self.module.records[node.name] = RecordInfo(node.name, node, (), not frozen)
             classes.append(node)
             return
         elif [self.module.vocabulary.get(b) for b in bases] == ["Enum"]:
             self.module.enums[node.name] = EnumInfo(node.name, node, self._members(node))
             return
         else:
-            what = "Protocol classes" if "Protocol" in bases \
-                else "mutable dataclasses"
+            what = "Protocol classes"
         self.module.unsupported.add(node.name)
         self.report("U001", node, what)
 
@@ -311,12 +326,13 @@ class Collector:
 
     def _collect_fields(self, node: ast.ClassDef) -> None:
         fields: list[ParamInfo] = []
+        mutable = node.name in self.module.records and self.module.records[node.name].mutable
         for stmt in node.body:
             if not isinstance(stmt, ast.AnnAssign) or not isinstance(stmt.target, ast.Name):
                 continue
             name = stmt.target.id
             ty = self.value_type(stmt.annotation)
-            if not is_value(ty):
+            if not is_value(ty) and not mutable:
                 self.report("S407", stmt.annotation, f"the field `{name}` has the mutable type `{show(ty)}`")
                 ty = UNKNOWN
             if node.name in self.module.exceptions and name in EXCEPTION_ATTRIBUTES:
@@ -326,12 +342,28 @@ class Collector:
             if stmt.value is None and any(f.has_default for f in fields):
                 self.report("S404", stmt, f"the field `{name}` has no default but follows a field that has one")
             if self.is_field_call(stmt.value):
-                self.report("U001", stmt.value, "`field(...)`")
-            fields.append(ParamInfo(name, ty, has_default=stmt.value is not None))
+                stmt.value = self._field_default(stmt.value)
+            # A constructor takes over what the object keeps.
+            fields.append(ParamInfo(name, ty, "ro" if is_value(ty) else "own", stmt.value is not None))
         if node.name in self.module.records:
-            self.module.records[node.name] = RecordInfo(node.name, node, tuple(fields))
+            self.module.records[node.name] = RecordInfo(node.name, node, tuple(fields), mutable)
         elif node.decorator_list or fields:
             self.module.exceptions[node.name] = ExceptionInfo(node.name, node, tuple(fields))
+
+    def _field_default(self, call: ast.Call) -> ast.expr | None:
+        """`field(default_factory=list)` as the expression that makes the value."""
+        options = {kw.arg: kw.value for kw in call.keywords}
+        factory = options.get("default_factory")
+        if call.args or len(options) > 1:
+            self.report("S404", call, "`field(...)` takes one of `default` and `default_factory`")
+        if factory is None:
+            return options.get("default")
+        if not isinstance(factory, ast.Name):
+            self.report("S404", factory, "a `default_factory` is the name of a class, such as `list`")
+            return ast.copy_location(ast.Constant(None), call)
+        made: ast.expr = ast.List([], ast.Load()) if factory.id == "list" else ast.Dict([], []) if factory.id == "dict" \
+            else ast.Call(factory, [], [])
+        return ast.copy_location(made, call)
 
     def _collect_methods(self, info: RecordInfo) -> None:
         for stmt in info.node.body:
@@ -339,7 +371,7 @@ class Collector:
                 continue
             if stmt.name in info.methods or info.field_type(stmt.name) is not None:
                 self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
-            info.methods[stmt.name] = self._signature(stmt, Record(info.name))
+            info.methods[stmt.name] = self._signature(stmt, info.ty)
 
     # --- signatures ---------------------------------------------------------------------------------
 
@@ -349,9 +381,9 @@ class Collector:
             else "generic functions" if node.type_params else None
         decorators = decorator_names(node)
         for decorator in decorators:
-            if decorator not in SUPPORTED_DECORATORS:
-                unsupported = f"`@{decorator}`"
-        lemma, trusted = "lemma" in decorators, "trusted" in decorators
+            if decorator not in SUPPORTED_DECORATORS and (owner is None or decorator not in METHOD_DECORATORS):
+                unsupported = f"`@{decorator}`" if decorator not in METHOD_DECORATORS else f"`@{decorator}` on a function"
+        lemma, trusted, mutating = "lemma" in decorators, "trusted" in decorators, "mutating" in decorators
         ghost = lemma or "ghost" in decorators
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
@@ -363,7 +395,7 @@ class Collector:
         params: list[ParamInfo] = []
         for index, arg in enumerate(args.posonlyargs + args.args):
             if index == 0 and owner is not None and arg.annotation is None:
-                params.append(ParamInfo(arg.arg, owner))
+                params.append(ParamInfo(arg.arg, owner, "mut" if mutating else "ro"))
                 continue
             ty, mode = self._parameter_type(arg)
             params.append(ParamInfo(arg.arg, ty, mode, index >= first_default,
@@ -387,11 +419,16 @@ class Collector:
             self.report("S424", node, "a lemma returns None")
         if ghost and any(p.mode != "ro" for p in params):
             self.report("S424", node, "a ghost function has no Mut or Own parameter")
+        if mutating and owner is not None and not owner.mutable:
+            self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return `replace(self, ...)`")
         block = contract_block(node)
+        if "invariant" in decorators and (mutating or ghost or len(params) != 1 or result != BOOL or block is not None):
+            self.report("S424", node, "a class invariant takes only `self`, returns `bool`, and has no contract")
         clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
-        return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined)
+        return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined,
+                        "invariant" in decorators)
 
     def _is_refined(self, arg: ast.arg) -> bool:
         """Whether a parameter annotation restricts the values of its type, directly or through an alias."""
@@ -483,7 +520,7 @@ class Collector:
         if name in self._alias_nodes:
             return self._alias(name, ann)
         if name in module.records:
-            return Record(name), False
+            return module.records[name].ty, False
         if name in module.enums:
             return module.enums[name].ty, False
         if name in module.unsupported:

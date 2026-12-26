@@ -85,7 +85,7 @@ def _module_obligations(context: Context) -> Obligations:
         for node in module.constant_nodes:
             if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
                 assert isinstance(node.target, ast.Name)
-                executor.prove("refinement", context.refinements.of_annotation(node.annotation, context.constant(node.target.id)),
+                executor.prove("refinement", context.refinements.stated(node.annotation, context.constant(node.target.id)),
                                context.src.span(node.annotation), f"{node.target.id}: {context.shown(node.annotation)}")
         for expression in expressions:
             executor.defined(context.lowerer.formula(expression, {}), {})
@@ -170,7 +170,8 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     for param in fn.params:
         if param.mode == "mut":
             env[param.name] = executor.root(param.name)
-            executor.prove("refinement", context.parameter_condition(fn, param.name, executor.root(param.name)), span, param.name)
+            executor.prove("refinement", context.parameter_statement(fn, param.name, executor.root(param.name)), span, param.name)
+    executor.intact_owner(span)
     given = {n: v for n, v in entry.items() if isinstance(v, Val)}
     conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
     if exit_.kind == "raise":
@@ -192,7 +193,8 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
             executor.prove("raises", not_(holds), missed.condition.span, f"{missed.exception} is raised if {missed.condition.text}")
     assert exit_.value is not None
     result = context.values.coerce(exit_.value, fn.result) if fn.result != NONE else exit_.value
-    executor.prove("refinement", context.result_condition(fn, result), span, "the returned value")
+    executor.prove("refinement", context.refinements.stated(fn.node.returns, result), span, "the returned value")
+    executor.assume(context.refinements.of_type(result))
     for clause in contract.ensures:
         executor.establish("postcondition", clause, {**env, RESULT: result})
 

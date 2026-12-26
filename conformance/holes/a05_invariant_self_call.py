@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A5
 # cause: invariant
 # stage: verify
-# expect: reject
+# expect: unproved
 # fix: DESIGN 4.8, the invariant must hold at every call that passes self
 # run: Bucket(10, 5).rescale(20)
 # cpython: raises ZeroDivisionError

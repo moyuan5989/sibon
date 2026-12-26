@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from adder.tool.bir import ir
+from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, Choice, DictOf, Exc, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Unknown,
     element, is_subtype, members, runtime_class, show, union,
@@ -46,15 +47,17 @@ def is_mapping(ty: Ty) -> bool:
     return isinstance(ty, (DictOf, MapView))
 
 
-def holds_mapping(ty: Ty) -> bool:
-    """Whether there is a dictionary inside. Records cannot hold one."""
+def holds_mapping(ty: Ty, module: Module, seen: tuple[str, ...] = ()) -> bool:
+    """Whether there is a dictionary inside."""
     match ty:
+        case Record(name, True) if name not in seen:
+            return any(holds_mapping(f.ty, module, (*seen, name)) for f in module.records[name].fields)
         case DictOf() | MapView():
             return True
         case TupleFix(parts) | Union(parts):
-            return any(holds_mapping(t) for t in parts)
+            return any(holds_mapping(t, module, seen) for t in parts)
         case ListOf(elem) | TupleOf(elem) | SeqView(elem):
-            return holds_mapping(elem)
+            return holds_mapping(elem, module, seen)
         case _:
             return False
 
@@ -255,7 +258,7 @@ class Values:
 
     def require_plain(self, ty: Ty) -> None:
         """`==` is equality in the model unless there is a dictionary somewhere inside."""
-        if holds_mapping(ty):
+        if holds_mapping(ty, self.theory.module):
             raise Unsupported(f"comparing values of type `{show(ty)}`, which contain dictionaries")
 
     def less(self, a: Val, b: Val, strict: bool) -> Term:

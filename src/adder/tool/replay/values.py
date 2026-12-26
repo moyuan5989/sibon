@@ -17,6 +17,7 @@ import annotated_types
 LETTERS = "ab0"
 MORE_LETTERS = "ab0 éß"                         # `ß` becomes two letters in upper case
 DEPTH = 6                                       # of random values
+TRIES = 50                                      # to make a random object that satisfies its invariants
 
 
 class NoValues(Exception):
@@ -73,6 +74,42 @@ def field_hints(record: type) -> dict[str, Any]:
     return {f.name: hints[f.name] for f in dataclasses.fields(record)}
 
 
+@cache
+def invariants(record: type) -> list[Callable[[Any], bool]]:
+    """The `@invariant` methods of a class."""
+    return [m for m in vars(record).values() if getattr(m, "__adder_invariant__", False)]
+
+
+BARE = object()                                 # in `Annotated[C, BARE]`: an object whose own invariants need not hold
+
+
+def _satisfied(invariant: Callable[[Any], bool], value: Any) -> bool:
+    try:
+        return bool(invariant(value))
+    except (MemoryError, OverflowError, RecursionError):
+        raise
+    except Exception:                           # that is an error of the invariant, which has obligations of its own
+        return False
+
+
+def broken(value: Any, whole: bool = True) -> tuple[str, str] | None:
+    """The first annotation of a field or class invariant that is false somewhere in a value, as an obligation.
+
+    `whole`: also the invariants of the value itself.
+    """
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        record = type(value)
+        for name, hint in field_hints(record).items():
+            part = getattr(value, name)
+            found = broken(part) or (("refinement", f"{name}:") if not conforms(part, hint) else None)
+            if found is not None:
+                return found
+        return next((("class invariant", i.__qualname__) for i in invariants(record) if whole and not _satisfied(i, value)), None)
+    parts: Any = value
+    items = [*parts.keys(), *parts.values()] if type(value) is dict else parts if type(value) in (list, tuple, set, frozenset) else ()
+    return next((found for found in map(broken, items) if found is not None), None)
+
+
 def _exactly(value: Any, cls: Any) -> bool:
     return type(value) is cls
 
@@ -88,6 +125,8 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     origin: Any = typing.get_origin(hint)
     args: tuple[Any, ...] = typing.get_args(hint)
     if origin is typing.Annotated:
+        if BARE in args[1:]:
+            return _fields_conform(args[0])
         base, bounds = checker(args[0]), args[1:]
         return lambda v: base(v) and all(_holds(v, bound) for bound in bounds)
     if origin in (typing.Union, types.UnionType):
@@ -106,10 +145,15 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     if origin is tuple:
         parts = [*map(checker, args)]
         return lambda v: _exactly(v, origin) and len(v) == len(parts) and all(test(x) for test, x in zip(parts, v, strict=True))
-    record: Any = hint
-    if dataclasses.is_dataclass(hint):                          # it can be recursive, so its fields are looked up later
-        return lambda v: _exactly(v, record) and all(conforms(getattr(v, n), h) for n, h in field_hints(record).items())
+    if dataclasses.is_dataclass(hint):
+        fields, own = _fields_conform(hint), invariants(typing.cast(type, hint))
+        return lambda v: fields(v) and all(_satisfied(i, v) for i in own)
     return lambda v: _exactly(v, hint)
+
+
+def _fields_conform(record: Any) -> Callable[[Any], bool]:
+    """The class can be recursive, so its fields are looked up later."""
+    return lambda v: _exactly(v, record) and all(conforms(getattr(v, n), h) for n, h in field_hints(record).items())
 
 
 def _holds(value: Any, bound: Any) -> bool:
@@ -145,7 +189,9 @@ class Values:
         """Every value of a size. Values can share mutable parts with earlier ones, so copy them before use."""
         hint = _resolved(hint)
         origin, args = typing.get_origin(hint), typing.get_args(hint)
-        if origin is typing.Annotated:
+        if origin is typing.Annotated and BARE in args[1:]:
+            yield from (args[0](*parts) for parts in self.together(list(field_hints(args[0]).values()), size - 1) if size > 0)
+        elif origin is typing.Annotated:
             yield from (v for v in self.of_size(args[0], size) if conforms(v, hint))
         elif origin in (typing.Union, types.UnionType):
             for member in args:
@@ -167,7 +213,9 @@ class Values:
         elif dataclasses.is_dataclass(hint):
             if size > 0:                                        # a record costs one, so that recursive records end
                 record = typing.cast(type, hint)
-                yield from (record(*parts) for parts in self.together(list(field_hints(record).values()), size - 1))
+                objects = (record(*parts) for parts in self.together(list(field_hints(record).values()), size - 1))
+                own = invariants(record)
+                yield from (v for v in objects if all(_satisfied(i, v) for i in own)) if own else objects
         elif isinstance(hint, enum.EnumType):
             yield from hint if size == 0 else ()
         elif hint is type(None):
@@ -223,6 +271,8 @@ class Values:
     def random(self, hint: Any, rng: random.Random, depth: int = 0) -> Any:
         hint = _resolved(hint)
         origin, args = typing.get_origin(hint), typing.get_args(hint)
+        if origin is typing.Annotated and BARE in args[1:]:
+            return args[0](*(self.random(h, rng, depth + 1) for h in field_hints(args[0]).values()))
         if origin is typing.Annotated:
             tries = [self.random(args[0], rng, depth) for _ in range(20)]
             return next((v for v in tries if conforms(v, hint)), tries[0])
@@ -230,7 +280,14 @@ class Values:
             return self.random(min(args, key=_width) if depth > DEPTH else rng.choice(args), rng, depth + 1)
         if dataclasses.is_dataclass(hint):
             record = typing.cast(type, hint)
-            return record(*(self.random(h, rng, depth + 1) for h in field_hints(record).values()))
+            own = invariants(record)
+            hints = field_hints(record).values()
+            made: Any = record(*(self.random(h, rng, depth + 1) for h in hints))
+            for _ in range(TRIES):
+                if all(_satisfied(i, made) for i in own):
+                    break
+                made = record(*(self.random(h, rng, depth + 1) for h in hints))
+            return made
         size = 0 if depth > DEPTH else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
         if origin is Callable:
             params, result = args

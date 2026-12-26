@@ -52,9 +52,9 @@ class Context:
         self.values = Values(self.theory)
         self.arrows = Functions(self.values)
         self.lowerer = Lowerer(src, typed)
-        self.functions = {fn.name: fn for fn in (
-            *typed.module.functions.values(), *(m for r in typed.module.records.values() for m in r.methods.values()))}
-        self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term)
+        self.functions = typed.module.everything
+        self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term, self.invariant)
+        self._invariants: dict[str, tuple[Term, Term] | None] = {}
         self._cycles = _cycles(typed.calls)
         self.definitions: set[Term] = set()             # equations that define a new constant
         self.counter = 0
@@ -102,10 +102,29 @@ class Context:
         """What the annotation of a parameter says about its value."""
         args = fn.node.args
         annotation = next(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs) if a.arg == name)
-        return self.refinements.of_annotation(annotation, value)
+        return self.refinements.of_annotation(annotation, value) if not fn.invariant else self.refinements.of_type(value, bare=True)
+
+    def parameter_statement(self, fn: Function, name: str, value: Val) -> Term:
+        """The part of `parameter_condition` that does not hold for every value of the type."""
+        args = fn.node.args
+        annotation = next(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs) if a.arg == name)
+        return self.refinements.stated(annotation, value)
 
     def result_condition(self, fn: Function, value: Val) -> Term:
         return self.refinements.of_annotation(fn.node.returns, value)
+
+    def invariant(self, fn: Function, value: Val) -> Term:
+        """What a class invariant says about an object: its body, or an application of it if the body has loops."""
+        if fn.name not in self._invariants:
+            this = Val(var(f"p.{fn.params[0].name}", value.term.sort), value.ty)
+            executor = Executor(self, fn.name, pure=True)
+            executor.state = State({fn.params[0].name: this})
+            try:
+                self._invariants[fn.name] = this.term, executor.result_term(self.lowerer.function(fn).body, fn.result)
+            except Unsupported:
+                self._invariants[fn.name] = None
+        known = self._invariants[fn.name]
+        return self.apply(fn.name, [value.term]) if known is None else substitute(known[1], {known[0]: value.term})
 
     def raise_condition(self, executor: Executor, name: str, clause: Raises, given: Mapping[str, Val]) -> Term:
         if clause.condition is not None:
@@ -163,15 +182,27 @@ class Context:
         return self.theory.call(symbol, *args)
 
     def reached(self, function: str) -> set[str]:
-        """The functions that `function` can call, itself included if it is recursive. Constants can call some too."""
+        """The functions that `function` can call, itself included if it is recursive. Constants can call some too.
+
+        They come with the class invariants, unless an invariant needs `function` itself.
+        """
+        found = self._called((function, MODULE, ""))
+        for info in self.module.records.values():
+            for name in (m.name for m in info.invariants):
+                needed = self._called((name,))
+                if function != name and function not in needed:
+                    found |= {name, *needed}
+        return found & self.functions.keys()
+
+    def _called(self, callers: Sequence[str]) -> set[str]:
         found: set[str] = set()
-        waiting = [n for caller in (function, MODULE, "") for n in self.typed.calls.get(caller, ())]
+        waiting = [n for caller in callers for n in self.typed.calls.get(caller, ())]
         while waiting:
             name = waiting.pop()
             if name not in found:
                 found.add(name)
                 waiting.extend(self.typed.calls.get(name, ()))
-        return found & self.functions.keys()
+        return found
 
     def axioms_for(self, function: str, measure: tuple[Term, ...] | None) -> list[Axiom]:
         """Contracts and definitions of everything that `function` can reach.

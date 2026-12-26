@@ -58,17 +58,34 @@ def contract_of(fn: Function, lowerer: Lowerer) -> Contract:
 
 
 class Refinements:
-    """`Annotated[int, Ge(0)]` and the like. `constant` gives the value of a module constant."""
+    """`Annotated[int, Ge(0)]` and the like, and class invariants.
 
-    def __init__(self, module: Module, values: Values, constant: Callable[[str], Term]) -> None:
+    `constant` gives the value of a module constant, and `invariant` what an invariant method says about an object.
+    """
+
+    def __init__(self, module: Module, values: Values, constant: Callable[[str], Term],
+                 invariant: Callable[[Function, Val], Term]) -> None:
         self.module = module
         self.values = values
         self.constant = constant
+        self.invariant = invariant
         self.depth = 0
 
     def of_annotation(self, annotation: ast.expr | None, value: Val) -> Term:
-        """What the annotation says about a value beyond its type, including the fields of records."""
-        return and_((self._annotated(annotation, value), self.of_type(value))) if annotation is not None else self.of_type(value)
+        """What the annotation says about a value beyond its type, including the fields and invariants of records."""
+        return and_((self.stated(annotation, value), self.of_type(value)))
+
+    def stated(self, annotation: ast.expr | None, value: Val) -> Term:
+        """What the annotation itself says. The rest holds for every value except an object that its own method changes."""
+        return self._annotated(annotation, value) if annotation is not None else and_(())
+
+    def invariants(self, value: Val) -> list[tuple[str, Term]]:
+        """The invariants of the class of an object, with their names."""
+        found: list[tuple[str, Term]] = []
+        for test, part in self.values.cases(value):
+            if isinstance(part.ty, Record):
+                found += [(m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants]
+        return found
 
     def _head(self, annotation: ast.expr) -> str:
         target = annotation.value if isinstance(annotation, ast.Subscript) else annotation
@@ -144,18 +161,22 @@ class Refinements:
             case _:
                 return measured <= limit
 
-    def of_type(self, value: Val, inside: tuple[str, ...] = ()) -> Term:
-        """The refinements of the fields of every record in a value. They hold for every value that a program builds."""
+    def of_type(self, value: Val, inside: tuple[str, ...] = (), bare: bool = False) -> Term:
+        """The refined fields and the invariants of every record in a value. They hold for every value that a program builds.
+
+        `bare`: without the invariants of the value itself.
+        """
         ty = value.ty
         if not self._has_refinement(ty, ()):
             return and_(())
         match ty:
             case Record(name):
                 if name in inside:
-                    raise Unsupported(f"refined fields in the recursive record `{name}`")
+                    raise Unsupported(f"refined fields or invariants in the recursive record `{name}`")
                 fields = self.field_annotations(name)
                 parts = [(fields[f.name], self.values.field(value, f.name)) for f in self.module.records[name].fields]
-                return and_(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts)
+                own = () if bare else tuple(claim for _, claim in self.invariants(value))
+                return and_((*(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts), *own))
             case TupleFix(items):
                 return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))
             case Union():
@@ -182,7 +203,7 @@ class Refinements:
                 if name in seen:
                     return False
                 fields = self.field_annotations(name)
-                return any(self.is_refined(a) for a in fields.values()) \
+                return bool(self.module.records[name].invariants) or any(self.is_refined(a) for a in fields.values()) \
                     or any(self._has_refinement(f.ty, (*seen, name)) for f in self.module.records[name].fields)
             case TupleFix(items) | Union(items):
                 return any(self._has_refinement(t, seen) for t in items)

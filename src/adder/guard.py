@@ -14,12 +14,13 @@ import inspect
 import sys
 import typing
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import fields, is_dataclass
 from typing import Any
 
 from adder import Mut, Own, clone
 from adder.tool.replay.contract import Contract
 from adder.tool.replay.instrument import define_ghosts, functions
-from adder.tool.replay.values import conforms
+from adder.tool.replay.values import broken, conforms
 from adder.tool.source import SourceFile
 from adder.tool.surface.blocks import parse
 
@@ -69,7 +70,8 @@ def _contract(function: Callable[..., Any]) -> Contract:
 def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exception | None]:
     for name, hint, value in zip(contract.params, contract.hints, values, strict=True):
         if not conforms(value, hint):
-            return f"`{name}` does not have the type that is declared for it", None
+            kind, text = broken(value) or ("", "")
+            return f"`{name}` breaks {text}" if kind == "class invariant" else f"`{name}` does not have the type that is declared for it", None
     if any(typing.get_origin(h) is Mut for h in contract.hints) and _shares(contract, values):
         return "something that the function changes is reachable in two ways", None
     for clause in contract.requires:
@@ -95,8 +97,16 @@ def _shares(contract: Contract, values: Sequence[Any]) -> bool:
 
 def _mutable_parts(value: Any) -> Iterator[Any]:
     cls = typing.cast(Any, type(value))
-    if cls in (list, dict, set):
+    parts: Any = ()
+    if is_dataclass(cls):
+        if getattr(cls, "__dataclass_params__").frozen:
+            return
+        parts = [getattr(value, f.name) for f in fields(cls)]
+    elif cls in (list, dict, tuple):
+        parts = value.values() if cls is dict else value
+    elif cls is not set:
+        return
+    if cls is not tuple:
         yield value
-    if cls in (list, dict, tuple):
-        for part in value.values() if cls is dict else value:
-            yield from _mutable_parts(part)
+    for part in parts:
+        yield from _mutable_parts(part)

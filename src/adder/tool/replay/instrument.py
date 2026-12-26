@@ -104,6 +104,13 @@ class Instrument(ast.NodeTransformer):
         self.loops: dict[str, str] = {}
         self.annotations: dict[str, ast.expr] = {}              # of local variables, unless they name only builtin types
         self.count = 0
+        self.objects = False                                    # whether the module has classes other than exceptions
+        self.owner = self.params[0] if decorated(watched, "mutating") else None
+
+    def visit_Module(self, node: ast.Module) -> ast.Module:
+        self.objects = any(isinstance(n, ast.ClassDef) and not n.bases for n in node.body)
+        self.generic_visit(node)
+        return node
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
         node.body = [self._function(n, f"{node.name}.{n.name}") if isinstance(n, ast.FunctionDef) else n for n in node.body]
@@ -142,11 +149,21 @@ class Instrument(ast.NodeTransformer):
     def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
         found: list[ast.stmt] = []
         for stmt in body:
-            touched = self._refined(stmt) if self.inside else []
+            touched = [*self._refined(stmt), *self._upheld(stmt)] if self.inside else []
             result: Any = self.visit(stmt)
             found += typing.cast(list[ast.stmt], result) if isinstance(result, list) else [result]
             found += [ast.copy_location(check, stmt) for check in touched]
         return found
+
+    def _upheld(self, stmt: ast.stmt) -> list[ast.stmt]:
+        """After a statement that can change an object: whether the objects in it still satisfy their invariants."""
+        if not self.objects or not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr)):
+            return []
+        nodes = [*ast.walk(stmt)]
+        if not any(isinstance(n, ast.Call) or isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, ast.Store) for n in nodes):
+            return []
+        names = sorted({n.id for n in nodes if isinstance(n, ast.Name)})
+        return [_report("upheld", self._clause(stmt), _tuple([ast.Constant(n) for n in names]), ast.Constant(self.owner))]
 
     def _refined(self, stmt: ast.stmt) -> list[ast.stmt]:
         """After a simple statement: whether the variables in it still conform to their annotations."""
@@ -220,6 +237,8 @@ class Instrument(ast.NodeTransformer):
         invariants = [_tuple([self._clause(c.args[0]), function((), self.formula.of(c.args[0]))]) for c in clauses(spec, "invariant")]
         made = ast.Assign([ast.Name(record, ast.Store())], _method(MONITOR, "loop", self._clause(node)))
         head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]
+        if self.owner is not None:
+            head.insert(0, _report("upheld", self._clause(node), _tuple([ast.Constant(self.owner)]), ast.Constant(None)))
         if isinstance(node, ast.While):
             head.append(ast.Expr(_method(record, "turn", self._measure(clauses(spec, "decreases")))))
         else:

@@ -94,6 +94,7 @@ def invariant[F: Callable[[Any], bool]](method: F, /) -> F: ...
 def invariant(arg: Any, /) -> Any:
     """Loop invariant (first statements of a loop body), or ``@invariant`` on a class method."""
     if callable(arg):
+        setattr(arg, "__adder_invariant__", True)
         return arg
     _spec_only("invariant")
 

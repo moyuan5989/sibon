@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from adder.tool.source import Span
 
 
+# The kinds whose obligation can have the place of the statement around the operation or the call.
+_INSIDE = ("no ", "equal lengths", "assertion", "unreachable", "precondition", "refinement", "class invariant", "disjoint", "termination")
+
+
 @dataclass(frozen=True, slots=True)
 class Claim:
     """A proof obligation: its kind, its place, and the start of its text."""
@@ -30,10 +34,10 @@ class Failure:
         for claim in self.claims:
             fitting = [i for i, o in enumerate(obligations) if o.kind == claim.kind and o.text.startswith(claim.text)]
             exact = [i for i in fitting if obligations[i].span == claim.span]
-            if not exact and claim.kind.startswith(("no ", "equal lengths", "assertion", "unreachable")):
+            if not exact and claim.kind.startswith(_INSIDE):
                 around = [i for i in fitting if contains(obligations[i].span, claim.span)]
                 exact = [i for i in around if all(contains(obligations[j].span, obligations[i].span) for j in around)]
-            if not exact and claim.kind == "refinement":            # a run tells only the statement that stored the value
+            if not exact and claim.kind in ("refinement", "class invariant"):   # a run tells only the statement that stored the value
                 exact = [i for i in fitting if contains(claim.span, obligations[i].span)]
             found.update(exact)
         return sorted(found)

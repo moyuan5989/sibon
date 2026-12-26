@@ -24,7 +24,7 @@ from adder.tool.vc.contracts import RESULT, Raises, clauses
 from adder.tool.vc.state import Exit, Order, State, assigned, path_condition
 from adder.tool.vc.terms import BOOL as BOOL_SORT
 from adder.tool.vc.terms import (
-    FALSE, TRUE, Term, and_, compare, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute, subterms, value_of, var,
+    FALSE, TRUE, Term, and_, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute, subterms, value_of, var,
     variables,
 )
 from adder.tool.vc.texts import text_method
@@ -81,6 +81,9 @@ class Executor:
         self.pure = pure
         self.refined = context.refined_locals(function)
         self.where = context.nowhere                    # the statement that is executed
+        fn = context.functions.get(function)
+        own = fn is not None and "." in function and (fn.invariant or fn.procedure and fn.params[0].mode == "mut")
+        self.owner = fn.params[0] if fn is not None and own else None       # an object whose invariants can be broken here
         self.unfolding = unfolding or {}
         self.depth = 0
 
@@ -262,6 +265,8 @@ class Executor:
 
     def check_function(self, arg: ir.Arg, args: Sequence[Val], *known: Term) -> None:
         """A lambda must be defined for the arguments that it can get. Any other function value is, by rule S417."""
+        if isinstance(arg, ir.BoundMethod):
+            self.intact(self.value(arg.receiver), self.where)
         if not self.pure and isinstance(arg, ir.Closure):
             with self.aside(self.now, pure=False):
                 self.assume(*known, *(self.context.refinements.of_type(a) for a in args))
@@ -393,15 +398,70 @@ class Executor:
             value = self.project(value, projection)
 
     def update(self, place: ir.Place, new: Val) -> None:
+        self.write(place, new)
+        self.uphold(place)
+
+    def write(self, place: ir.Place, new: Val) -> None:
         name = place.root
         old = self.root(name)
         value = self.named(name, self.replaced(old, place.path, new))
         self.store(name, value)
 
+    # --- objects ------------------------------------------------------------------------------------------------
+
+    def uphold(self, place: ir.Place) -> None:
+        """After a change: the fields on the way still conform to their annotations, and the objects to their invariants.
+
+        A method that changes its own object can break the invariants of that object for a while.
+        """
+        if self.pure:
+            return
+        refinements = self.context.refinements
+        value = self.root(place.root)
+        passed: list[Val] = []
+        for projection in place.path:
+            passed.append(value)
+            inner = self.project(value, projection)
+            if isinstance(projection, ir.Field):
+                for test, part in self.values.cases(value):
+                    annotation = refinements.field_annotations(part.ty.name).get(projection.name) if isinstance(part.ty, Record) else None
+                    if annotation is not None and refinements.is_refined(annotation):
+                        claim = refinements.stated(annotation, self.values.field(part, projection.name))
+                        self.prove("refinement", implies(test, claim), self.where, f"{projection.name}: {self.context.shown(annotation)}")
+            value = inner
+        for i, value in reversed([*enumerate(passed)]):
+            if i > 0 or self.owner is None or place.root != self.owner.name:
+                self.conform(value, self.where)
+
+    def conform(self, value: Val, span: Span) -> None:
+        """The obligation that the invariants of an object hold."""
+        for name, claim in self.context.refinements.invariants(value) if not self.pure else ():
+            if not all(c in self.now.facts for c in conjuncts(claim)):
+                self.prove("class invariant", claim, span, name)
+
+    def intact(self, value: Val, span: Span) -> None:
+        """The obligation to restore the invariants of an object before anything else gets it as a whole."""
+        if self.owner is not None and self.owner.ty in members(value.ty):
+            self.conform(value, span)
+
+    def intact_owner(self, span: Span) -> None:
+        if self.owner is not None and self.owner.mode == "mut" and not self.pure:
+            self.conform(self.root(self.owner.name), span)
+
     def replaced(self, value: Val, path: tuple[ir.Projection, ...], new: Val) -> Val:
         if not path:
             return self.values.coerce(new, value.ty)
         first, *rest = path
+        if isinstance(value.ty, Union):
+            cases = [(test, self.replaced(part, path, new) if self.reaches(part.ty, first) else part)
+                     for test, part in self.values.cases(value)]
+            return self.values.choose(cases, value.ty)
+        if isinstance(first, ir.Field) and isinstance(value.ty, Record):
+            fields = self.context.module.records[value.ty.name].fields
+            parts = [self.values.field(value, f.name) for f in fields]
+            changed = next(i for i, f in enumerate(fields) if f.name == first.name)
+            parts[changed] = self.replaced(parts[changed], tuple(rest), new)
+            return Val(self.theory.new(value.term.sort, [p.term for p in parts]), value.ty)
         if isinstance(first, ir.Item) and isinstance(value.ty, TupleFix):
             parts = [self.values.component(value, i) for i in range(len(value.ty.items))]
             parts[first.index] = self.replaced(parts[first.index], tuple(rest), new)
@@ -415,6 +475,16 @@ class Executor:
             inner = self.replaced(self.entry_of(value, key), tuple(rest), new)
             return Val(self.theory.on("set", value.term, key, inner.term), value.ty)
         raise Unsupported(f"changing a part of `{show(value.ty)}`")
+
+    def reaches(self, ty: Ty, projection: ir.Projection) -> bool:
+        """Whether a value of this type can have the part. The checker has excluded the other members of a union."""
+        match projection:
+            case ir.Field(name):
+                return isinstance(ty, Record) and self.context.module.records[ty.name].field_type(name) is not None
+            case ir.Item(index):
+                return isinstance(ty, TupleFix) and index < len(ty.items)
+            case ir.At():
+                return isinstance(ty, (ListOf, DictOf))
 
     def separate(self, args: Sequence[ir.Arg], span: Span) -> None:
         """The obligation that rule S503 leaves: borrowed places with unknown indices do not overlap."""
@@ -543,7 +613,7 @@ class Executor:
         self.state = self.now.bind(name, value)
         for annotation in self.refined.get(name, ()) if not self.pure else ():
             assert isinstance(value, Val)
-            self.prove("refinement", self.context.refinements.of_annotation(annotation, value),
+            self.prove("refinement", self.context.refinements.stated(annotation, value),
                        self.where, f"{name}: {self.context.shown(annotation)}")
 
     def bind_target(self, target: ir.Target, value: Val) -> None:
@@ -801,7 +871,10 @@ class Executor:
                     self.block(before)
                     return self.binding(arg)
             case ir.CallValue(name, args):
-                returned = self.context.arrows.apply(self.root(name), [self.value(a) for a in args])
+                given = [self.value(a) for a in args]
+                for each in given:
+                    self.intact(each, span)
+                returned = self.context.arrows.apply(self.root(name), given)
                 if not self.pure:
                     self.assume(self.context.refinements.of_type(returned))
                 return returned
@@ -830,9 +903,12 @@ class Executor:
         parts = [self.values.coerce(a, f.ty) for f, a in zip(fields, args, strict=True)]
         annotations = self.context.refinements.field_annotations(kind)
         for field, part in zip(fields, parts, strict=True):
-            self.prove("refinement", self.context.refinements.of_annotation(annotations[field.name], part), span,
+            self.prove("refinement", self.context.refinements.stated(annotations[field.name], part), span,
                        f"{field.name}: {self.context.shown(annotations[field.name])}")
-        return Val(self.theory.new(self.theory.sort(Record(kind)), [p.term for p in parts]), Record(kind))
+        record = self.context.module.records[kind].ty
+        made = Val(self.theory.new(self.theory.sort(record), [p.term for p in parts]), record)
+        self.conform(made, span)
+        return made
 
     # --- calls --------------------------------------------------------------------------------------------------------------
 
@@ -846,7 +922,10 @@ class Executor:
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         text = self.context.source(span)
         for param in fn.params:
-            self.prove("refinement", self.context.parameter_condition(fn, param.name, given[param.name]), span, text)
+            self.prove("refinement", self.context.parameter_statement(fn, param.name, given[param.name]), span, text)
+            if not self.pure and not fn.invariant:
+                self.intact(given[param.name], span)
+                self.assume(self.context.refinements.of_type(given[param.name]))
         if not self.pure:
             for clause in contract.requires:
                 self.prove("precondition", self.formula(clause, given, given), span, f"{name} requires {clause.text}")
@@ -938,6 +1017,8 @@ class Executor:
                 self.check_iterator(arg.source, span)
         if op.name == "isinstance":
             return Val(self.is_instance(args[0], op.names), BOOL)
+        if op.name == "clone":
+            self.intact(args[0], span)
         count = len(args) - len(op.names)
         keywords = dict(zip(op.names, args[count:], strict=True))
         if isinstance(first, ir.Use) and first.mode == "mut":
@@ -1431,8 +1512,10 @@ class Executor:
                 self.update(place, new)
             case ir.Swap(first, second):
                 a, b = self.load(first), self.load(second)
-                self.update(first, b)
-                self.update(second, a)
+                self.write(first, b)
+                self.write(second, a)
+                self.uphold(first)
+                self.uphold(second)
             case ir.If(condition, then, orelse):
                 test, before = self.truth(condition), self.now
                 ends: list[State | None] = []
@@ -1513,7 +1596,10 @@ class Executor:
         """
         if self.pure:
             raise Unsupported("a loop in a definition")
-        entry = self.now
+        entry, span = self.now, self.where
+        changes_owner = self.owner is not None and self.owner.name in changed
+        if changes_owner:
+            self.intact_owner(span)
         for invariant in invariants:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
         self.forget(changed)
@@ -1531,6 +1617,8 @@ class Executor:
         self.sinks[-1].extend(e for e in exits if e.kind in ("return", "raise"))
         for end in ends:
             self.state = at(end, "end")
+            if changes_owner:
+                self.intact_owner(span)
             for invariant in invariants:
                 self.establish("invariant preserved", invariant, self.now.env)
         self.state = self.merge(leaving, entry)

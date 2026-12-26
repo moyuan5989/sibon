@@ -22,7 +22,7 @@ from typing import Annotated
 
 from annotated_types import Ge, MinLen
 
-from adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires
+from adder import SPEC, Mut, decreases, ensures, implies, invariant, mutating, old, raises, requires
 
 
 """
@@ -141,6 +141,26 @@ def test_planted_faults_of_the_prototype_are_rejected() -> None:
 # No small input breaks the last program. No input breaks the others: what they lack is a measure, or a contract for `Callable`.
 NOT_REFUTED = {"a recursive function without a measure", "a loop without a measure",
                "a lambda that fails for an argument that its receiver can choose", "a character that does not exist"}
+BUCKET = """\
+@dataclass(slots=True)
+class Bucket:
+    capacity: int
+    tokens: int
+
+    @invariant
+    def valid(self) -> bool:
+        return self.capacity >= 1 and 0 <= self.tokens <= self.capacity
+
+    def percent(self) -> int:
+        return self.tokens * 100 // self.capacity
+
+    @mutating
+    def take(self, n: int) -> None:
+        if SPEC:
+            requires(0 <= n <= self.tokens)
+        self.tokens -= n
+
+"""
 # Each program, and the kinds of the goals that must stay open.
 REJECTED = {
     "an exception that the contract does not declare": ("""\
@@ -373,6 +393,42 @@ def f(g: Callable[[int], int], x: int) -> int:
         ensures(lambda r: r >= x)
     return g(x)
 """, {"postcondition"}),
+    "an object that breaks its invariant": (BUCKET + """\
+
+
+def f(n: int) -> Bucket:
+    return Bucket(n, 0)
+""", {"class invariant"}),
+    "a function that breaks the invariant of an object": (BUCKET + """\
+
+
+def f(b: Mut[Bucket]) -> None:
+    b.tokens += 1
+""", {"class invariant"}),
+    "a broken invariant that a later statement repairs": (BUCKET + """\
+
+
+def f(b: Mut[Bucket]) -> None:
+    b.capacity = 0
+    b.capacity = b.tokens + 1
+""", {"class invariant"}),
+    "a method call without its precondition": (BUCKET + """\
+
+
+def f(b: Mut[Bucket]) -> None:
+    b.take(1)
+""", {"precondition"}),
+    "a claim about a field that changed": (BUCKET + """\
+
+
+def f(b: Mut[Bucket]) -> int:
+    if SPEC:
+        requires(b.tokens > 0)
+        ensures(lambda r: r == b.tokens)
+    before = b.tokens
+    b.take(1)
+    return before
+""", {"postcondition"}),
     "a character that does not exist": ("""\
 def f(n: int) -> str:
     return chr(n) if n >= 0 else ""
@@ -386,6 +442,36 @@ def test_wrong_programs_are_rejected(name: str) -> None:
     report = reports(HEADER + program)["f"]
     assert report.verdict == ("unproved" if name in NOT_REFUTED else "refuted")
     assert {o.goal.kind for o in report.open} == kinds
+
+
+def test_where_a_method_must_restore_the_invariant() -> None:
+    """A method can break the invariants of `self`, but not while something else sees the object."""
+    found = reports(HEADER + BUCKET + """\
+    @mutating
+    def swap(self, capacity: int) -> None:
+        self.capacity = 0
+        self.capacity = abs(capacity) + 1
+        self.tokens = 0
+
+    @mutating
+    def early(self, capacity: int) -> int:
+        self.capacity = capacity
+        n = self.percent()
+        self.capacity = self.tokens + 1
+        return n
+
+    @mutating
+    def leaves(self, capacity: int) -> None:
+        if SPEC:
+            raises(ValueError, capacity < 1)
+        self.capacity = capacity
+        self.tokens = 0
+        if capacity < 1:
+            raise ValueError
+""")
+    assert found["Bucket.swap"].verdict == "proved"
+    for name in ("Bucket.early", "Bucket.leaves"):
+        assert (found[name].verdict, open_goals(found[name])) == ("refuted", ["class invariant: Bucket.valid"])
 
 
 def test_a_branch_about_a_character_says_nothing_about_the_other_branch() -> None:

@@ -666,6 +666,8 @@ class SubsetChecker:
             if kw.arg is not None and kw.arg not in allowed:
                 self.report("S129", kw.value, f"dataclass option `{kw.arg}` is not in the subset: construction and "
                                               f"equality must involve every field")
+            elif kw.arg is not None and not (isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, bool)):
+                self.report("S129", kw.value, f"`{kw.arg}=` takes `True` or `False`")
         for arg in dec.args:
             self.report("S129", arg, "dataclass options are given by keyword")
 

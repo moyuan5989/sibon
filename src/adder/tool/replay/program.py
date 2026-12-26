@@ -22,7 +22,7 @@ from adder.tool.replay.contract import Arguments, Clause, Contract, shorten, sho
 from adder.tool.replay.failure import Claim, Failure, contains
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
 from adder.tool.replay.trusted import Lines, StandIns
-from adder.tool.replay.values import Values, conforms, field_hints, weight
+from adder.tool.replay.values import Values, broken, conforms, field_hints, weight
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import parse
 from adder.tool.surface.names import RAISABLE
@@ -152,6 +152,7 @@ class Monitor:
 
     def __init__(self, program: Program) -> None:
         self.program = program
+        self.running = True
         self.inner: list[Arguments] | None = None               # a list collects the calls of the watched function to itself
         self.begin(RUN_STEPS)
 
@@ -161,6 +162,8 @@ class Monitor:
         self.program.stand_ins.begin()
 
     def step(self, count: int = 1) -> None:
+        if not self.running:                                    # an invariant is evaluated to make arguments
+            return
         self.steps -= count
         if self.steps < 0:
             raise OutOfSteps
@@ -228,7 +231,8 @@ class Monitor:
         if any(a is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
             wrong("disjoint")
         if not all(map(conforms, args, contract.hints)):
-            wrong("refinement")
+            kind, text = broken(args) or ("", "")
+            wrong("refinement") if kind != "class invariant" else wrong(kind, text, f" while {text} is false")
         for clause in contract.requires:
             if not clause.holds(args, *args, None):
                 wrong("precondition", f"{name} requires {clause.text}")
@@ -267,6 +271,21 @@ class Monitor:
             value = getattr(record, name)
             if not conforms(value, hint):
                 self.fail("refinement", self.program.span_of(caller), f"{name}:", f"makes {name} = {shown(value)}")
+                raise Stop
+        found = broken(record)
+        if found is not None:
+            self.fail(found[0], self.program.span_of(caller), found[1], f"makes {shown(record)}, for which {found[1]} is false")
+            raise Stop
+
+    def upheld(self, clause: int, names: Sequence[str], owner: str | None) -> None:
+        """Whether objects satisfy their invariants after a statement. A method can break those of its `owner`."""
+        values = self.variables()
+        for name in names:
+            found = broken(values[name], whole=name != owner) if name in values else None
+            if found is not None:
+                kind, text = found
+                what = f"makes {name} = {shown(values[name])}, for which {text.rstrip(':')} is {'false' if kind == 'class invariant' else 'wrong'}"
+                self.fail(kind, self.program.clauses[clause][0], text, what)
                 raise Stop
 
     # --- the state of the watched function -------------------------------------------------------------------
@@ -310,6 +329,7 @@ class Program:
         for value in self.namespace.values():
             if isinstance(value, enum.EnumType) and value.__module__ == module.__name__:
                 setattr(value, "__repr__", enum.Enum.__str__)   # as a program writes it
+        self.monitor.running = False
         self._contracts: dict[str, Contract] = {}
         self.watching = self.contract(name)
         self.codes = frozenset(self.watching.codes)
@@ -374,6 +394,7 @@ class Program:
         self.given = list(args)
         self.returned = False
         self.monitor.begin(steps)
+        self.monitor.running = True
         try:
             self._run(self.given, copy.deepcopy(self.given))
         except (OutOfSteps, *LIMITS) as error:
@@ -384,6 +405,8 @@ class Program:
                 raise Skipped from error
         except Stop:
             pass
+        finally:
+            self.monitor.running = False
         answers = self.stand_ins.described()
         return [Failure(f.claims, f"{f.what}, if {answers}") for f in self.monitor.failures] if answers else self.monitor.failures
 
@@ -412,7 +435,8 @@ class Program:
             kinds = [c.__name__ for c in self.exceptions if isinstance(error, c)]
             if not declared:
                 monitor.escaped(error)
-            elif len(kinds) > 1:                                # a handler for the other one would catch it
+            self._arguments(now)
+            if declared and len(kinds) > 1:                     # a handler for the other one would catch it
                 monitor.fail("raises", self.header, f"only one of {', '.join(kinds)}", f"raises {shown(error)}")
             for then in [r.then for r in declared if r.then is not None]:
                 self._promise("raises", then, before, now, error, f"raises {shown(error)}")
@@ -421,6 +445,7 @@ class Program:
             outcome = "returns", result
             what = f"returns {shown(result)}"
             self.returned = True
+            self._arguments(now)
             for missed in expected:
                 if missed.condition is not None:
                     text = f"{missed.exception.__name__} is raised if {missed.condition.text}"
@@ -431,9 +456,15 @@ class Program:
                 self._promise("postcondition", clause, before, now, result, what)
         if contract.trusted:
             self._again(before, outcome)
+
+    def _arguments(self, now: Arguments) -> None:
+        """Whether the arguments still have their types. The rest of the contract relies on that."""
+        contract = self.watching
         for name, hint, value in zip(contract.params, contract.hints, now, strict=True):
             if not conforms(value, hint):
-                monitor.fail("refinement", self.header, name, f"leaves {name} = {shown(value)}")
+                kind, text = broken(value) or ("refinement", name)
+                self.monitor.fail(kind, self.header, text if kind == "class invariant" else name, f"leaves {name} = {shown(value)}")
+                raise Stop
 
     def _again(self, args: Arguments, first: tuple[str, Any]) -> None:
         """Proofs treat a trusted function as a function of its arguments."""

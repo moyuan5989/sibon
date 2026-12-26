@@ -563,8 +563,8 @@ class BorrowChecker:
                     self.bind_pattern(part, tuple(p.then(ir.Item(index)) for p in source), span)
             case ir.ClassPattern(_, fields, whole):
                 self.bind_pattern(whole, source, span)
-                for _, part in fields:
-                    self.bind_pattern(part, (), span)               # fields are immutable
+                for name, part in fields:
+                    self.bind_pattern(part, tuple(p.then(ir.Field(name)) for p in source), span)
             case _:
                 pass
 

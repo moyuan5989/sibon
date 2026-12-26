@@ -126,14 +126,14 @@ _ALL: tuple[Rule, ...] = (
     Rule("S403", "S", "4.2", "a name has one type and one definition", "use a different name", stage="types"),
     Rule("S404", "S", "4.2", "missing or malformed annotation",
          "annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], "
-         "dict[K, V], a frozen dataclass, or a union of these", stage="types"),
+         "dict[K, V], a data class, or a union of these", stage="types"),
     Rule("S405", "S", "4.2", "union members cannot be told apart at run time",
          "wrap the alternatives in frozen dataclasses", stage="types"),
     Rule("S406", "S", "4.2, 4.3 O3", "parameter-only type used elsewhere",
          "Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a "
          "Sequence with tuple(xs) to keep it", stage="types"),
-    Rule("S407", "S", "4.2", "dictionary key or record field with a mutable type",
-         "use a tuple instead of a list; use a dict's items as a tuple of pairs", stage="types"),
+    Rule("S407", "S", "4.2", "dictionary key, set element or field of a frozen class with a mutable type",
+         "use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen", stage="types"),
     Rule("C408", "C", "4.2", "the type of an empty or None value is not known", "annotate the variable: "
          "`xs: list[int] = []`", autofix=True, stage="types"),
     Rule("C409", "C", "4.4", "value computed and not used", "remove it, or assign it to `_`", stage="types"),

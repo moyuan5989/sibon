@@ -10,7 +10,7 @@ from typing import Any
 
 from adder import Mut
 from adder.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
-from adder.tool.replay.values import Table
+from adder.tool.replay.values import BARE, Table
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import contract_block
 
@@ -70,7 +70,9 @@ class Contract:
         self.keywords = [a.arg for a in node.args.kwonlyargs]
         hints = typing.get_type_hints(self.function, namespace, include_extras=True)
         if owner:
-            hints = {self.params[0]: namespace[owner], **hints}
+            cls: Any = namespace[owner]
+            hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
+                     typing.Annotated[cls, BARE] if decorated(node, "invariant") else cls, **hints}
         self.hints = [hints[p] for p in self.params]
         self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
         self.result = hints["return"]

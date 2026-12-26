@@ -17,8 +17,19 @@ from adder.tool.types.check import check_types
 PRELUDE = """\
 # adder: 2027
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 
-from adder import SPEC, Mut, Own, clone, invariant, old, raises
+from adder import SPEC, Mut, Own, clone, invariant, mutating, old, raises
+
+
+@dataclass(slots=True)
+class Pair:
+    left: list[int]
+    right: list[int]
+
+    @mutating
+    def add(self, x: int) -> None:
+        self.left.append(x)
 
 
 def push(xs: Mut[list[int]], x: int) -> int:
@@ -87,6 +98,15 @@ PAIRS: list[tuple[str, str, str]] = [
                "        return len(ys)", "    _ = drain(xs)", "return 0"),
      f(OWN, "for x in (1, 2):", "    if SPEC:", "        invariant(len(xs) >= 0)", "    if x > 1:", "        ys = xs",
        "        return len(ys)", "return 0")),
+    ("S502", f("p: Mut[Pair]", "for x in p.left:", "    p.add(x)", "return 0"),
+     f("p: Mut[Pair]", "for x in p.right:", "    p.left.append(x)", "return 0")),
+    ("S502", f("p: Mut[Pair]", "xs = p.left", "p.left = []", "return len(xs)"),
+     f("p: Mut[Pair]", "xs = p.left", "p.right = []", "return len(xs)")),
+    ("S503", f("p: Mut[Pair]", "both(p.left, p.left)", "return 0"), f("p: Mut[Pair]", "both(p.left, p.right)", "return 0")),
+    ("S504", f("p: Mut[Pair], xs: list[int]", "p.left = xs", "return 0"), f("p: Mut[Pair], xs: Own[list[int]]", "p.left = xs", "return 0")),
+    ("S505", f("p: Pair", "p.left = []", "return 0"), f("p: Mut[Pair]", "p.left = []", "return 0")),
+    ("S505", f("p: Pair", "p.add(1)", "return 0"), f("p: Mut[Pair]", "p.add(1)", "return 0")),
+    ("S506", f("p: Mut[Pair]", "return p.left", result="list[int]"), f("p: Mut[Pair]", "return clone(p.left)", result="list[int]")),
     ("S502", f("xs: Mut[list[int]]", "for x in xs:", "    xs.append(x)", "return 0"),
      f("xs: Mut[list[int]]", "for x in tuple(xs):", "    xs.append(x)", "return 0")),
     ("S502", f("d: Mut[dict[str, int]]", "for k in d:", "    d[k] = 0", "return 0"),

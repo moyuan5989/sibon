@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md A7
 # cause: non-name-reference
 # stage: borrow
-# expect: reject
+# expect: S503
 # fix: DESIGN 4.3 O5, a view argument stands for its origin path
 # run: caller(Matrix([[1, 2]]))
 # cpython: 102

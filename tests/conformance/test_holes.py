@@ -2,7 +2,7 @@
 
 Each file starts with the edition line and `# key: value` metadata. A closed hole names the rule that
 rejects it. `expect: reject` marks a hole that no implemented rule rejects yet; those are strict expected
-failures, so the metadata must be updated once a rule does. U001 (not supported yet) closes nothing. Every `run:` expression is
+failures, so the metadata must be updated once a rule does. `expect: unproved` marks one that the verifier closes. U001 (not supported yet) closes nothing. Every `run:` expression is
 executed on CPython and compared with the recorded result.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import pytest
 
 from adder.tool.rules import RULES
 from adder.tool.source import SourceFile
-from adder.tool.stages import check
+from adder.tool.stages import check, prove
 from adder.tool.surface.subset import check_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,7 +111,7 @@ def test_hole_metadata(entry: Entry) -> None:
     if entry.meta["stage"] == "L0":
         assert expect in RULES, "a hole closed at L0 names the rule that closes it"
     else:
-        assert expect in {"reject", "accept"} or RULES[expect].stage == entry.meta["stage"]
+        assert expect in {"reject", "accept"} or (expect, entry.meta["stage"]) == ("unproved", "verify") or RULES[expect].stage == entry.meta["stage"]
 
 
 @pytest.mark.parametrize("entry", ACCEPT_ENTRIES, ids=str)
@@ -137,6 +137,9 @@ def test_hole_is_closed(entry: Entry) -> None:
     if expect == "accept":
         # The fix for these is semantic (a defined order, a runtime change); the program is legal.
         assert found == [], found
+    elif expect == "unproved":
+        assert found == []
+        assert any(r.verdict == "refuted" for r in prove(SourceFile(entry.path.name, entry.path.read_text(encoding="utf-8"))))
     elif expect == "reject":
         assert found, "a later stage must reject this program"
     else:

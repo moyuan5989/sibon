@@ -31,9 +31,7 @@ _TAKES_OWNERSHIP = frozenset({"list.append", "list.insert", "dict.pop"})
 
 
 def lower_module(src: SourceFile, typed: TypedModule) -> dict[str, ir.FunctionBody]:
-    functions = [*typed.module.functions.values(),
-                 *(m for r in typed.module.records.values() for m in r.methods.values())]
-    return {fn.name: Lowerer(src, typed).function(fn) for fn in functions if fn.supported and not fn.lemma and not fn.trusted}
+    return {n: Lowerer(src, typed).function(fn) for n, fn in typed.module.everything.items() if fn.supported and not fn.lemma and not fn.trusted}
 
 
 def is_mutable(ty: Ty) -> bool:
@@ -178,7 +176,7 @@ class Lowerer:
         """An operand for a mutable value: a place of the program, or a temporary that holds a new value."""
         span, ty = self.span(expr), self.type_of(expr)
         match expr:
-            case ast.Name() | ast.Subscript() if not _is_slice(expr):
+            case ast.Name() | ast.Attribute() | ast.Subscript() if not _is_slice(expr):
                 return ir.Use(self.place(expr), reading, span, ty)
             case ast.IfExp():
                 name = self.temp()
@@ -199,7 +197,7 @@ class Lowerer:
     def assigned(self, expr: ast.expr, reading: Reading) -> ir.Value:
         """The right side of an assignment. A new value needs no temporary."""
         if self.mutable(expr):
-            simple = isinstance(expr, (ast.Name, ast.IfExp)) or (isinstance(expr, ast.Subscript) and not _is_slice(expr))
+            simple = isinstance(expr, (ast.Name, ast.Attribute, ast.IfExp)) or (isinstance(expr, ast.Subscript) and not _is_slice(expr))
         else:
             simple = isinstance(expr, (ast.Constant, ast.Name, ast.Attribute, ast.IfExp, ast.BoolOp, ast.Compare)) \
                 or self.static_index(expr) is not None
@@ -217,6 +215,8 @@ class Lowerer:
         """The place of an expression that names one, after a check that it exists; otherwise a temporary."""
         if isinstance(expr, ast.Name) and expr.id in self.names:
             return ir.Place(self.names[expr.id])
+        if isinstance(expr, ast.Attribute) and self.enum_member(expr) is None:
+            return self.place(expr.value).then(ir.Field(expr.attr))
         if isinstance(expr, ast.Subscript) and self.mutable(expr) and not _is_slice(expr):
             static = self.static_index(expr)
             if static is not None:
@@ -442,7 +442,7 @@ class Lowerer:
         """A default is a constant expression of the module; the caller's names mean nothing in it."""
         saved, self.names = self.names, {}
         try:
-            return self.value(expr)
+            return self.value(expr, "move")
         finally:
             self.names = saved
 
@@ -493,7 +493,7 @@ class Lowerer:
         name = self.method_name(func)
         if isinstance(base, Record):
             fn = self.module.records[base.name].methods[func.attr]
-            receiver = self.value(func.value)
+            receiver = self.argument(func.value, fn.params[0])
             return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts)
         method = table.methods(base)[func.attr]
         receiver = ir.Use(self.place(func.value), "mut", self.span(func.value)) if method.procedure \
@@ -650,14 +650,15 @@ class Lowerer:
                 self.out.append(ir.Let(None, self.assigned(value, "ro"), span, self.type_of(value)))
             else:
                 self.out.append(ir.Let(self.names[target.id], self.assigned(value, "take"), span, self.type_of(value)))
-        elif isinstance(target, ast.Subscript):
+        elif isinstance(target, (ast.Subscript, ast.Attribute)):
             self.store(target, self.value(value, "move"), span)
         else:
             assert isinstance(target, ast.Tuple)
             self.assign_tuple(target, value, span)
 
-    def store(self, target: ast.Subscript, arg: ir.Arg, span: Span) -> None:
-        self.out.append(ir.Store(self.element_place(target), arg, self.asserts, span))
+    def store(self, target: ast.Subscript | ast.Attribute, arg: ir.Arg, span: Span) -> None:
+        place = self.place(target) if isinstance(target, ast.Attribute) else self.element_place(target)
+        self.out.append(ir.Store(place, arg, self.asserts, span))
 
     def assign_tuple(self, target: ast.Tuple, value: ast.expr, span: Span) -> None:
         if not isinstance(value, ast.Tuple) or len(value.elts) != len(target.elts) \
@@ -671,13 +672,13 @@ class Lowerer:
         # Every right side is evaluated before the first target, and each target's index just before its store.
         values: list[ir.Arg] = []
         for part, source in zip(target.elts, value.elts, strict=True):
-            name = self.bind(self.assigned(source, "move" if isinstance(part, ast.Subscript) else "take"), source)
+            name = self.bind(self.assigned(source, "take" if isinstance(part, ast.Name) else "move"), source)
             values.append(ir.Use(ir.Place(name), "take" if self.mutable(source) else "copy", self.span(source)))
         for part, arg in zip(target.elts, values, strict=True):
             self.assign_part(part, arg, span)
 
     def assign_part(self, target: ast.expr, arg: ir.Arg, span: Span) -> None:
-        if isinstance(target, ast.Subscript):
+        if isinstance(target, (ast.Subscript, ast.Attribute)):
             if isinstance(arg, ir.Use) and arg.mode == "take":
                 arg = ir.Use(arg.place, "move", arg.span)
             with self.obligations():
@@ -688,8 +689,8 @@ class Lowerer:
                 self.out.append(ir.Let(self.names[target.id], ir.Load(arg), span))
 
     def unpack(self, target: ast.Tuple, arg: ir.Arg, span: Span) -> None:
-        """Unpack one tuple. With element targets, the parts go to temporaries and are stored from left to right."""
-        direct = not any(isinstance(n, ast.Subscript) for n in ast.walk(target))
+        """Unpack one tuple. With other targets than names, the parts go to temporaries and are stored from left to right."""
+        direct = not any(isinstance(n, (ast.Subscript, ast.Attribute)) for n in ast.walk(target))
         parts: list[tuple[ast.expr, ir.Use]] = []
 
         def convert(part: ast.expr) -> ir.Target:
@@ -744,6 +745,11 @@ class Lowerer:
             assert isinstance(projection, ir.At) and projection.index is not None
             container = ir.Place(place.root, place.path[:-1])
             old = self.bind(self.operation("index", ir.Use(container, "ro", self.span(target.value)), projection.index), target)
+            new = self.bind(self.operation(name, ir.Use(ir.Place(old)), self.value(stmt.value)), stmt)
+            self.out.append(ir.Store(place, ir.Use(ir.Place(new)), self.asserts, span))
+        elif isinstance(target, ast.Attribute) and not self.mutable(target):
+            place = self.place(target)
+            old = self.bind(ir.Load(ir.Use(place, "copy", self.span(target), self.type_of(target))), target)
             new = self.bind(self.operation(name, ir.Use(ir.Place(old)), self.value(stmt.value)), stmt)
             self.out.append(ir.Store(place, ir.Use(ir.Place(new)), self.asserts, span))
         else:
@@ -814,8 +820,8 @@ def _shape(expr: ast.expr) -> str:
 
 def _is_stable_place(expr: ast.expr) -> bool:
     """Whether evaluating the place again after a store gives the same place (spec 4.5)."""
-    while isinstance(expr, ast.Subscript):
-        if not _is_stable_index(expr.slice):
+    while isinstance(expr, (ast.Subscript, ast.Attribute)):
+        if isinstance(expr, ast.Subscript) and not _is_stable_index(expr.slice):
             return False
         expr = expr.value
     return isinstance(expr, ast.Name)

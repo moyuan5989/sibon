@@ -23,12 +23,12 @@ PRELUDE = """\
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Annotated, assert_never
+from typing import Annotated, Protocol, assert_never
 
 from annotated_types import Ge, MinLen
 
 from adder import (
-    SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires, trace,
+    SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires, trace,
     trusted,
 )
 
@@ -62,6 +62,21 @@ class Refused(Exception):
 @dataclass(eq=False)
 class Limited(Exception):
     retry_after: int
+
+
+@dataclass(slots=True)
+class Box:
+    items: list[int]
+    best: int | None = None
+
+    def size(self) -> int:
+        return len(self.items)
+
+    @mutating
+    def put(self, x: int) -> int:
+        self.items.append(x)
+        self.best = x
+        return len(self.items)
 
 
 def push(xs: Mut[list[int]], x: int) -> int:
@@ -98,7 +113,7 @@ def codes(body: str) -> list[str]:
 PAIRS: list[tuple[str, str, str]] = [
     ("U001", "def f(xs: bytes) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
     ("U001", "async def f() -> int:\n    return 0", "def f() -> int:\n    return 0"),
-    ("U001", "@dataclass(slots=True)\nclass Box:\n    x: int", "@dataclass(frozen=True, slots=True)\nclass Box:\n    x: int"),
+    ("U001", "class Sized(Protocol):\n    def size(self) -> int: ...", "@dataclass(slots=True)\nclass Sized:\n    size: int"),
     ("U001", "def f(xs: list[Annotated[int, Ge(0)]]) -> int:\n    return 0",
      "def f(xs: tuple[Annotated[int, Ge(0)], ...]) -> int:\n    return 0"),
     ("U001", "@lemma\n@trusted\ndef f(n: int) -> None:\n    pass", "@trusted\ndef f(n: int) -> None:\n    pass"),
@@ -286,6 +301,32 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S419", "def f(xs: Mut[list[int]]) -> None:\n    xs *= 2", "def f(xs: Mut[list[int]]) -> None:\n    xs += xs.copy()"),
     ("S425", "def f(d: dict[str, list[int]]) -> int:\n    row = d.get('a')\n    return 0 if row is None else len(row)",
      "def f(d: dict[str, list[int]]) -> int:\n    return len(d['a']) if 'a' in d else 0"),
+    ("S414", "@dataclass(frozen=True, slots=True)\nclass P:\n    x: int\n\n    @mutating\n    def f(self) -> None:\n        pass",
+     "@dataclass(slots=True)\nclass P:\n    x: int\n\n    @mutating\n    def f(self) -> None:\n        self.x = 0"),
+    ("S414", "def f(c: Circle) -> None:\n    c.radius = 1",
+     "def f(b: Mut[Box]) -> None:\n    b.best = 1"),
+    ("S414", "def f(b: Mut[Box]) -> None:\n    b.worst = 1",
+     "def f(b: Mut[Box]) -> None:\n    b.items = [1]"),
+    ("S410", "def f(b: Mut[Box]) -> None:\n    b.best = 'a'",
+     "def f(b: Mut[Box]) -> None:\n    b.best = None"),
+    ("S410", "def f(b: Mut[Box]) -> int:\n    if b.best is None:\n        return 0\n    b.best = None\n    return b.best",
+     "def f(b: Mut[Box]) -> int:\n    if b.best is None:\n        return 0\n    b.best = 2\n    return b.best"),
+    ("S419", "def f(b: Mut[Box]) -> int:\n    if b.best is None:\n        return 0\n    n = b.put(1)\n    return b.best + n",
+     "def f(b: Mut[Box]) -> int:\n    if b.best is None:\n        return 0\n    n = b.size()\n    return b.best + n"),
+    ("S415", "def f() -> int:\n    return Box([]).put(1)",
+     "def f() -> int:\n    b = Box([])\n    return b.put(1)"),
+    ("S416", "def f(b: Mut[Box]) -> int:\n    return b.put(1) + 1",
+     "def f(bs: Mut[list[Box]]) -> int:\n    n = bs[0].put(1)\n    return n + 1"),
+    ("S424", "@dataclass(slots=True)\nclass P:\n    x: int\n\n    @invariant\n    def ok(self) -> int:\n        return self.x",
+     "@dataclass(slots=True)\nclass P:\n    x: int\n\n    @invariant\n    def ok(self) -> bool:\n        return self.x > 0"),
+    ("S424", "@dataclass(slots=True)\nclass P:\n    x: int\n\n    @invariant\n    def ok(self, y: int) -> bool:\n        return self.x > y",
+     "@dataclass(slots=True)\nclass P:\n    x: int\n\n    @invariant\n    def ok(self) -> bool:\n        return self.x > 0"),
+    ("S425", "def f(b: Box) -> Box:\n    return replace(b, best=1)",
+     "def f(b: Box) -> Box:\n    return replace(b, items=[1])"),
+    ("S407", "@dataclass(frozen=True, slots=True)\nclass P:\n    b: Box",
+     "@dataclass(slots=True)\nclass P:\n    b: Box"),
+    ("S407", "def f(b: Box) -> int:\n    return len({b})",
+     "def f(b: Box) -> int:\n    return len([clone(b)])"),
     ("S426", "def f(x: int) -> int:\n    return x\n    x.append(1)", "def f(x: int) -> int:\n    x += 1\n    return x"),
     ("S426", "def f() -> int:\n    while True:\n        pass\n    return 1",
      "def f() -> int:\n    while True:\n        break\n    return 1"),

@@ -46,8 +46,9 @@ class SetOf:
 
 @dataclass(frozen=True, slots=True)
 class Record:
-    """A frozen dataclass, identified by name within its module."""
+    """A dataclass, identified by name within its module."""
     name: str
+    mutable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +180,10 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
 def is_value(ty: Ty) -> bool:
     """`val`: deeply immutable, so it can be shared."""
     match ty:
-        case Prim() | Record() | Choice() | Never() | Unknown():
+        case Prim() | Choice() | Never() | Unknown():
             return True
+        case Record(_, mutable):
+            return not mutable
         case SetOf(_, frozen):
             return frozen
         case TupleOf(elem):

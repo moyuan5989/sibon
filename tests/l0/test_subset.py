@@ -117,6 +117,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass E(Exception):\n    code: int\n",
              "frozen exception"),
     ("S129", "from dataclasses import dataclass, field\n@dataclass(frozen=True, slots=True, eq=False)\nclass A:\n    x: int\n", "record eq option"),
+    ("S129", "from dataclasses import dataclass\n@dataclass(frozen=not 0, slots=True)\nclass A:\n    x: int\n", "computed option"),
     ("S129", "from dataclasses import dataclass, field\n@dataclass(frozen=True, slots=True)\nclass A:\n    x: int = field(compare=False)\n", "field compare"),
     ("S129", "from dataclasses import dataclass, field\n@dataclass\nclass E(Exception):\n    x: int\n", "exception with generated eq"),
     ("S104", "from typing import ClassVar\n", "ClassVar"),

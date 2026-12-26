@@ -181,7 +181,9 @@ class Interpreter:
             key = self.index(first, env)
             inner = self.replaced(value.entries[key], tuple(rest), new, env) if rest else new
             return DictValue({**value.entries, key: inner})
-        assert not isinstance(first, ir.Field)
+        if isinstance(first, ir.Field):
+            return RecordValue(value.name, tuple((n, self.replaced(v, tuple(rest), new, env) if n == first.name else v)
+                                                 for n, v in value.fields))
         elements = items_of(value)
         where = first.index if isinstance(first, ir.Item) else position(self.index(first, env), len(elements))
         inner = self.replaced(elements[where], tuple(rest), new, env)

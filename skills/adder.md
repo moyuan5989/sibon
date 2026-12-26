@@ -104,8 +104,13 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 
 ## Types in short
 
-- Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, frozen
-  dataclasses, and unions whose members differ at run time. Annotate every parameter, result and field.
+- Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, data
+  classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field.
+- `@dataclass(frozen=True, slots=True)` is a value: change it with `replace(p, x=1)`. `@dataclass(slots=True)` can be
+  changed, has one owner like a list, and can have mutable fields: `items: list[int] = field(default_factory=list)`.
+- A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
+  for every object: callers get it for free, and every change must keep it. A `@mutating` method can break it for a
+  while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
 - Parameters only: `Mut[list[T]]` (changed for the caller), `Own[list[T]]` (handed over), `Sequence[T]` and
   `Mapping[K, V]` (read-only), `Callable[[A], R]`.
 - Conditions are `bool`: write `len(xs) > 0`, `n != 0`, `x is not None`.
@@ -174,10 +179,10 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S401 | S | undefined name | define or import the name; `_` can only be assigned | yes | 4.2 |
 | S402 | S | name may be used before it has a value | assign it on every path that reaches this point |  | 4.2 |
 | S403 | S | a name has one type and one definition | use a different name |  | 4.2 |
-| S404 | S | missing or malformed annotation | annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], dict[K, V], a frozen dataclass, or a union of these |  | 4.2 |
+| S404 | S | missing or malformed annotation | annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], dict[K, V], a data class, or a union of these |  | 4.2 |
 | S405 | S | union members cannot be told apart at run time | wrap the alternatives in frozen dataclasses |  | 4.2 |
 | S406 | S | parameter-only type used elsewhere | Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a Sequence with tuple(xs) to keep it |  | 4.2, 4.3 O3 |
-| S407 | S | dictionary key or record field with a mutable type | use a tuple instead of a list; use a dict's items as a tuple of pairs |  | 4.2 |
+| S407 | S | dictionary key, set element or field of a frozen class with a mutable type | use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen |  | 4.2 |
 | C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` | yes | 4.2 |
 | C409 | C | value computed and not used | remove it, or assign it to `_` |  | 4.4 |
 | S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes | 4.2 |

@@ -10,7 +10,7 @@ from adder.tool.diag import Edit, Fix
 from adder.tool.source import SourceFile
 from adder.tool.surface.names import BUILTIN_NAMES
 from adder.tool.types import table
-from adder.tool.types.flow import Path, State, join
+from adder.tool.types.flow import BELOW, Path, State, join
 from adder.tool.types.symbols import UNSUPPORTED_TYPES, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix,
@@ -991,7 +991,7 @@ class Expressions:
         elif name in self.module.records:
             info = self.module.records[name]
             self.bind_arguments(expr, name, info.fields)
-            return Record(name)
+            return info.ty
         elif name in self.module.enums:
             self.report("U001", expr, f"finding a member with `{name}(...)`; use `match` on the value")
         elif name in self.module.exceptions:
@@ -1101,6 +1101,13 @@ class Expressions:
         got = self.infer(arg)
         if not same(got, want):
             self.report("S410", arg, f"expected exactly `{show(want)}` for a `Mut` parameter, got `{show(got)}`")
+        self.changes_below(arg)
+
+    def changes_below(self, place: ast.expr) -> None:
+        """What was known about the fields of an object that a call can change is void."""
+        path = self.path(place)
+        if path is not None:
+            self.state = self.state.forget(((*path, BELOW),))
 
     def is_place(self, expr: ast.expr) -> bool:
         """A variable, or a path of fields and indices from one."""
@@ -1211,7 +1218,7 @@ class Expressions:
         if isinstance(base, Record):
             info = self.module.records[base.name]
             if func.attr in info.methods:
-                return self.call_function(expr, info.methods[func.attr], statement, receiver=func.value)
+                return self._own_method(expr, func, info.methods[func.attr], statement)
         method = table.methods(base).get(func.attr)
         if method is None:
             if not isinstance(base, Unknown):
@@ -1235,6 +1242,15 @@ class Expressions:
         if func.attr == "sort" and not expr.keywords and isinstance(base, ListOf):
             self._require_ordered(expr, base.elem)
         return method.result
+
+    def _own_method(self, expr: ast.Call, func: ast.Attribute, fn: Function, statement: bool) -> Ty:
+        if fn.procedure and not self.ghost and not self.is_place(func.value):
+            self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable, a field or "
+                                      f"an element of one")
+        result = self.call_function(expr, fn, statement, receiver=func.value)
+        if fn.procedure:
+            self.changes_below(func.value)
+        return result
 
     def _method_arguments(self, expr: ast.Call, method: table.Method) -> None:
         positional = [p for p in method.params if p.name is None]
@@ -1466,6 +1482,11 @@ class Expressions:
                 self.report("S415", kw.value, f"`{ty.name}` has no field `{kw.arg}`")
             else:
                 self.check(kw.value, field)
+        given = {kw.arg for kw in expr.keywords}
+        shared = next((f.name for f in info.fields if f.name not in given and not is_value(f.ty)), None)
+        if shared is not None:
+            self.report("S425", expr, f"the copy would share the mutable field `{shared}` with the original; use `clone(...)` "
+                                      f"and assign to the fields")
         return ty
 
     def _call_trace(self, expr: ast.Call) -> Ty:
