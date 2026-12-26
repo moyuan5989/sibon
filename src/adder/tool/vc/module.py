@@ -83,6 +83,14 @@ class Context:
         params = {p.name: p.ty for p in self.functions[function].params}
         return params | dict(self.typed.local_types.get(function, {}))
 
+    def refined_locals(self, function: str) -> Mapping[str, list[ast.expr]]:
+        """The local variables whose annotations say more than a type."""
+        found: dict[str, list[ast.expr]] = {}
+        for node in ast.walk(self.functions[function].node) if function in self.functions else ():
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and self.refinements.is_refined(node.annotation):
+                found.setdefault(node.target.id, []).append(node.annotation)
+        return found
+
     # --- contracts --------------------------------------------------------------------------------------
 
     def contract(self, name: str) -> Contract:

@@ -187,6 +187,24 @@ class Model:
         built = [tuple(self.run(p, e) for p in image.parts) for e in rounds if self.run(image.condition, e)]
         return tuple(parts[0] for parts in built) if len(image.parts) == 1 else tuple({k: v for k, v in built}.items())
 
+    def _text_method(self, method: str, sort: str, op: str, args: list[Value]) -> Value:
+        def python(x: Value) -> Any:
+            if not isinstance(x, tuple):
+                return x
+            return "".join(chr(c) for c in x if isinstance(c, int)) if all(isinstance(c, int) for c in x) else [python(y) for y in x]
+
+        text, *rest = map(python, args)
+        if method == "join":
+            assert isinstance(args[1], tuple)
+            rest = [[python(x) for x in args[1]]]
+        try:
+            found = getattr(text, method)(*rest)
+        except ValueError:                                          # an argument that the obligations exclude
+            return self.arbitrary(sort, op, *args)
+        if method == "split":
+            return tuple(tuple(map(ord, part)) for part in found)
+        return tuple(map(ord, found)) if isinstance(found, str) else found
+
     def _table(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
         if name == "empty":
             return ()
@@ -270,6 +288,14 @@ class Model:
     def _builtin(self, name: str, op: str, sort: str, args: list[Value]) -> Value:
         if op == DIGIT_LIMIT:
             return 10**4300
+        if name == "flat":
+            return tuple(x for row in args[0] if isinstance(row, tuple) for x in row) if isinstance(args[0], tuple) else ()
+        if name == "str":
+            return self._text_method(op.partition(".")[2].partition("(")[0], sort, op, args)
+        if name == "bitand" and isinstance(args[0], int) and isinstance(args[1], int):
+            return args[0] & args[1]
+        if name == "power_of_two" and isinstance(args[0], int) and args[0] >= 0:
+            return 1 << args[0]
         if name == "size":
             return self.size(op.partition(".")[2], args[0])
         if op.partition(".")[2] in self.theory.maps:

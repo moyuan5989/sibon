@@ -511,6 +511,30 @@ class Theory:
                                eq(self.take(whole, n), self.call(name, self.take(s, n), self.take(t, n)))), self.take(whole, n))
         return self.call(name, first, second)
 
+    def flat(self, s: Term) -> Term:
+        """The elements of the elements of a sequence, in order."""
+        outer, inner = s.sort, self.elements[s.sort]
+        name = f"flat.{outer}"
+        if name not in self.functions:
+            self.declare(name, (outer,), inner)
+            t, u, part = var("s", outer), var("t", outer), var("p", inner)
+            x, i, j = var("x", self.elements[inner]), var("i", INT), var("j", INT)
+            whole = self.call(name, t)
+            nil, longer, both = self.nil(outer), self.append(t, part), self.concat(t, u)
+            row = self.at(t, j)
+            inside = and_((num(0) <= j, j < self.length(t)))
+            self.axiom(f"nil_{name}", [], eq(self.call(name, nil), self.nil(inner)), self.call(name, nil))
+            self.axiom(f"append_{name}", [t, part], eq(self.call(name, longer), self.concat(whole, part)), self.call(name, longer))
+            self.axiom(f"concat_{name}", [t, u], eq(self.call(name, both), self.concat(whole, self.call(name, u))), self.call(name, both))
+            self.axiom(f"kept_{name}", [t, j, x], implies(and_((inside, self.contains(row, x))), self.contains(whole, x)),
+                       (self.contains(row, x), whole))
+            item = self.at(row, i)
+            self.axiom(f"item_{name}", [t, j, i], implies(and_((inside, num(0) <= i, i < self.length(row))), self.contains(whole, item)),
+                       (item, whole))
+            origin = quantify("exists", [j], and_((inside, self.contains(row, self.at(whole, i)))), [(row,)])
+            self.axiom(f"origin_{name}", [t, i], implies(and_((num(0) <= i, i < self.length(whole))), origin), self.at(whole, i))
+        return self.call(name, s)
+
     # --- further functions, declared when first used -----------------------------------------------------------
 
     def filled(self, sort: str, x: Term, n: Term) -> Term:

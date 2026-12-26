@@ -555,8 +555,21 @@ class Interpreter:
             case "pow":
                 self.require(b >= 0)
                 return a**b
-            case "or":
+            case "or" if isinstance(a, DictValue):
                 return DictValue({**a.entries, **b.entries})
+            case "or":
+                return a | b
+            case "and":
+                return a & b
+            case "xor":
+                return a ^ b
+            case "lshift" | "rshift":
+                self.require(b >= 0)
+                if name == "lshift" and b > 100_000:
+                    raise OutOfFuel
+                return a << b if name == "lshift" else a >> b
+            case "invert":
+                return ~a
             case "neg":
                 return -a
             case "pos":
@@ -661,7 +674,7 @@ class Interpreter:
             case "join":
                 return text.join(rest[0] if isinstance(rest[0], tuple) else self.sequence(rest[0]))
             case "replace":
-                self.require(rest[0] != "" and all(-INDEX_LIMIT <= n < INDEX_LIMIT for n in rest[2:]))
+                self.require(all(-INDEX_LIMIT <= n < INDEX_LIMIT for n in rest[2:]))
             case "split":
                 self.require(all(-INDEX_LIMIT <= n < INDEX_LIMIT for n in rest[1:]))
             case _:

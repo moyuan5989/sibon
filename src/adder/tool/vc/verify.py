@@ -84,7 +84,9 @@ def _module_obligations(context: Context) -> Obligations:
     try:
         for node in module.constant_nodes:
             if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
-                raise Unsupported("a refined annotation on a constant")
+                assert isinstance(node.target, ast.Name)
+                executor.prove("refinement", context.refinements.of_annotation(node.annotation, context.constant(node.target.id)),
+                               context.src.span(node.annotation), f"{node.target.id}: {context.shown(node.annotation)}")
         for expression in expressions:
             executor.defined(context.lowerer.formula(expression, {}), {})
         return Obligations(MODULE, span, tuple(executor.goals), tuple(context.axioms_for(MODULE, None)))
@@ -98,9 +100,6 @@ def _function_obligations(context: Context, fn: Function) -> Obligations:
     try:
         if not fn.supported or isinstance(fn.node, ast.AsyncFunctionDef):
             raise Unsupported("this kind of function")
-        for node in ast.walk(fn.node):
-            if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
-                raise Unsupported("a refined annotation on a local variable")
         executor = Executor(context, fn.name)
         start = _enter(context, executor, fn)
         if fn.trusted:

@@ -33,6 +33,8 @@ class Failure:
             if not exact and claim.kind.startswith(("no ", "equal lengths", "assertion", "unreachable")):
                 around = [i for i in fitting if contains(obligations[i].span, claim.span)]
                 exact = [i for i in around if all(contains(obligations[j].span, obligations[i].span) for j in around)]
+            if not exact and claim.kind == "refinement":            # a run tells only the statement that stored the value
+                exact = [i for i in fitting if contains(claim.span, obligations[i].span)]
             found.update(exact)
         return sorted(found)
 

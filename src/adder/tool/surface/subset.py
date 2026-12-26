@@ -885,6 +885,10 @@ class SubsetChecker:
             sep = "" if before.endswith("(") else " " if before.endswith(",") else ", "
             self.report("C202", node, "`zip` silently stops at the shortest argument",
                         Fix("add strict=True", (Edit(cut, cut, f"{sep}strict=True"),)))
+        elif name == "zip" and (strict := _keyword(node, "strict")) is not None \
+                and not (isinstance(strict.value, ast.Constant) and strict.value.value is True):
+            low, high = self.src.node_range(strict.value)
+            self.report("C202", node, "`strict` must be `True`", Fix("write strict=True", (Edit(low, high, "True"),)))
         if name in ALL_CLAUSES:
             self._check_clause(node, name)
         elif name in SPEC_ONLY_FUNCTIONS and not self.in_spec(node):

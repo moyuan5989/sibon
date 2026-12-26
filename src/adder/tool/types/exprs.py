@@ -21,6 +21,7 @@ from adder.tool.types.ty import (
 _ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
 _DISPLAYS = (ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
 _ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow)
+_BITWISE = (ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift)
 _SET_OPERATORS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
 _CONTAINERS: dict[str, type[ListOf | TupleOf | DictOf | SetOf]] = {
     "list": ListOf, "tuple": TupleOf, "dict": DictOf, "set": SetOf, "frozenset": SetOf,
@@ -473,7 +474,7 @@ class Expressions:
 
     def _sign(self, expr: ast.UnaryOp) -> Ty:
         ty = self.infer(expr.operand)
-        if isinstance(expr.op, ast.Invert) or not same(ty, INT):
+        if not same(ty, INT):
             symbol = "-" if isinstance(expr.op, ast.USub) else "+" if isinstance(expr.op, ast.UAdd) else "~"
             self.report("S419", expr, f"unary `{symbol}` is not defined on `{show(ty)}`",
                         self._as_int(expr.operand) if ty == BOOL else None)
@@ -528,7 +529,7 @@ class Expressions:
         """The result of `left op right` (spec 7.1)."""
         if isinstance(left, Unknown) or isinstance(right, Unknown):
             return UNKNOWN
-        if left == right == INT and isinstance(op, _ARITHMETIC):
+        if left == right == INT and isinstance(op, (*_ARITHMETIC, *_BITWISE)):
             return INT
         if isinstance(op, ast.Add):
             if left == right == STR:
@@ -549,7 +550,7 @@ class Expressions:
             return left
         fix = None
         for ty, expr in ((left, left_expr), (right, right_expr)):
-            if ty == BOOL and isinstance(op, _ARITHMETIC):
+            if ty == BOOL and isinstance(op, (*_ARITHMETIC, *_BITWISE)):
                 fix = self._as_int(expr)
         advice = "; `bool` is not a number, convert it with `int(...)`" if fix is not None else ""
         optional = next((e for t, e in ((left, left_expr), (right, right_expr)) if NONE in members(t)), None)
@@ -819,7 +820,7 @@ class Expressions:
         """`[None] * n` and `[] + xs`, where a display cannot be inferred alone."""
         target = next((m for m in members(want) if isinstance(m, (ListOf, TupleOf))), None)
         displays = [e for e in (expr.left, expr.right) if _is_display(e)]
-        if target is None or not displays:
+        if target is None or not displays or isinstance(expr.op, ast.Mult) and len(displays) > 1:
             return False
         for operand in (expr.left, expr.right):
             if isinstance(expr.op, ast.Mult) and operand not in displays:

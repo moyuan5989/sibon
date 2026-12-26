@@ -16,7 +16,7 @@ PROGRAM = '''\
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from adder import SPEC, decreases
+from adder import SPEC, decreases, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +92,15 @@ def trees(t: Tree, todo: list[Tree], known: dict[str, Tree], groups: set[tuple[i
         rest.extend(t.others)
         return trees(t, rest + todo[1:], known, groups) + trees(todo[-1], [], known, groups)
     return 0 if t.left is None else trees(t.left, [t], known, groups) + sum(trees(o, [], known, groups) for o in t.others)
+
+def everyday(rows: tuple[tuple[int, ...], ...], s: str, words: list[str], a: int, b: int) -> int:
+    if SPEC:
+        requires(0 <= b < 9 and s != "")
+    c = [x + a for row in rows for x in row if x > a]
+    d = (a & b | a ^ 12) + (a << b) + (a >> b) + (a * 8 & b) + ~a
+    e = s.find("a") + s.find("b", a) + s.rfind("a") + s.count("ab") + len(s.strip()) + len(s.split()) + len(s.split("a")) + len(s.split("a", a % 3))
+    f = s.isdigit() or s.islower() or s.removesuffix("a") == s.replace("a", "b") or ", ".join(words) == s or s.endswith("b")
+    return sum(c) + d + e if f else sum(x * y * z for x, y, z in zip(range(0, a, 2), range(0, a, 2), range(0, a, 2), strict=True))
 '''
 
 
@@ -114,7 +123,9 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
             "at_filled", "order_sorted", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
-            "size_made", "size_parts", "sum_first"} <= labels
+            "size_made", "size_parts", "sum_first", "append_flat", "origin_flat", "item_flat", "bits_either_order", "bits_natural", "bits_negative",
+            "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
+            "join_append", "isdigit_empty"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

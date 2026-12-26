@@ -200,6 +200,9 @@ PAIRS: list[tuple[str, str, str]] = [
      "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
      "def even(n: int) -> int:\n    return n\ndef odd(n: int) -> int:\n    return app(even, n)"),
     ("S419", "def f(n: int, b: bool) -> int:\n    return n + b", "def f(n: int, b: bool) -> int:\n    return n + int(b)"),
+    ("S419", "def f() -> list[int]:\n    return [1] * [2]", "def f() -> list[int]:\n    return [1] * 2"),
+    ("S419", "def f(a: bool, b: bool) -> bool:\n    return a & b", "def f(a: int, b: int) -> int:\n    return a & b | ~a ^ b << 2"),
+    ("S410", "def f(flag: bool) -> None:\n    if SPEC:\n        decreases(flag)", "def f(xs: list[int]) -> None:\n    if SPEC:\n        decreases(xs)"),
     ("S419", "def f(d: dict[str, int] | None) -> int:\n    return d['a']",
      "def f(d: dict[str, int] | None) -> int:\n    if d is None:\n        return 0\n    return d['a']"),
     ("S420", "def f(s: Shape) -> int:\n    match s:\n        case Circle(r):\n            return r",

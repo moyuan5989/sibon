@@ -31,7 +31,12 @@ def literal(value: Any) -> str:
     if type(value) in (set, frozenset) and value:
         inner = f"{{{', '.join(sorted(map(literal, value), key=lambda s: (len(s), s)))}}}"
         return inner if type(value) is set else f"frozenset({inner})"
-    return value.shown(literal) if isinstance(value, Table) else repr(value)
+    if isinstance(value, Table):
+        return value.shown(literal)
+    try:
+        return repr(value)
+    except ValueError:
+        return "a value with an integer that is too large to print"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

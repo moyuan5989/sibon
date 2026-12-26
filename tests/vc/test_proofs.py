@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from annotated_types import Ge
+from annotated_types import Ge, MinLen
 
 from adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires
 
@@ -185,6 +185,35 @@ def f(xs: list[int]) -> None:
             decreases(xs)
         xs = xs[1:] + [0]
 """, {"termination"}),
+    "a local variable that leaves its annotation": ("""\
+def f(n: int) -> int:
+    left: Annotated[int, Ge(0)] = 5
+    left -= n
+    return left
+""", {"refinement"}),
+    "a list that becomes shorter than its annotation": ("""\
+def f(xs: tuple[int, ...]) -> int:
+    ys: Annotated[list[int], MinLen(1)] = [1]
+    ys.extend(xs)
+    ys.pop()
+    return len(ys)
+""", {"refinement"}),
+    "a step that can be zero": ("""\
+def f(n: int, step: int) -> list[int]:
+    return [i for i in range(0, n, step)]
+""", {"no ValueError"}),
+    "a shift by a negative number": ("""\
+def f(a: int, n: int) -> int:
+    return a << n
+""", {"shift is not negative"}),
+    "a separator that can be empty": ("""\
+def f(s: str, by: str) -> list[str]:
+    return s.split(by)
+""", {"no ValueError"}),
+    "text that need not be there": ("""\
+def f(s: str) -> int:
+    return s.index("a")
+""", {"no ValueError"}),
     "a loop without a measure": ("""\
 def f(n: int) -> int:
     while n > 0:

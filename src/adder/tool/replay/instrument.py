@@ -84,6 +84,9 @@ def define_ghosts(tree: ast.Module, path: str, namespace: dict[str, Any]) -> Non
     exec(compile(ast.fix_missing_locations(ast.Module(ghosts, [])), path, "exec"), namespace)
 
 
+_PLAIN = frozenset({"int", "str", "bool", "list", "dict", "set", "frozenset", "tuple"})
+
+
 class Instrument(ast.NodeTransformer):
     """Counts steps everywhere. In the watched function, specifications become checks; elsewhere they disappear.
     The body of a trusted function stays as it is, or the monitor answers for it if it must not run.
@@ -99,6 +102,7 @@ class Instrument(ast.NodeTransformer):
         self.params = parameters(watched)
         self.clauses: list[tuple[Span, str]] = []
         self.loops: dict[str, str] = {}
+        self.annotations: dict[str, ast.expr] = {}              # of local variables, unless they name only builtin types
         self.count = 0
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
@@ -138,9 +142,28 @@ class Instrument(ast.NodeTransformer):
     def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:
         found: list[ast.stmt] = []
         for stmt in body:
+            touched = self._refined(stmt) if self.inside else []
             result: Any = self.visit(stmt)
             found += typing.cast(list[ast.stmt], result) if isinstance(result, list) else [result]
+            found += [ast.copy_location(check, stmt) for check in touched]
         return found
+
+    def _refined(self, stmt: ast.stmt) -> list[ast.stmt]:
+        """After a simple statement: whether the variables in it still conform to their annotations."""
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr)):
+            return []
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            names = {n.id for n in ast.walk(stmt.annotation) if isinstance(n, ast.Name)}
+            if not names <= _PLAIN:
+                self.annotations[stmt.target.id] = stmt.annotation
+            if stmt.value is None:
+                return []
+        checks: list[ast.stmt] = []
+        for name in sorted({n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)} & self.annotations.keys()):
+            annotation = self.annotations[name]
+            fits = function((), _method(MONITOR, "conforms", ast.Name(name, ast.Load()), copy.deepcopy(annotation)))
+            checks.append(_report("check", ast.Constant("refinement"), self._clause(stmt, f"{name}: {ast.unparse(annotation)}"), fits))
+        return checks
 
     # --- specifications ----------------------------------------------------------------------------------------
 
@@ -152,8 +175,8 @@ class Instrument(ast.NodeTransformer):
         parts = [self.formula.of(a) for c in found for a in c.args]
         return function((), _tuple(parts)) if parts else ast.Constant(None)
 
-    def _clause(self, node: ast.expr | ast.stmt) -> ast.expr:
-        self.clauses.append((self.src.span(node), self.src.segment(node)))
+    def _clause(self, node: ast.expr | ast.stmt, text: str | None = None) -> ast.expr:
+        self.clauses.append((self.src.span(node), self.src.segment(node) if text is None else text))
         return ast.Constant(len(self.clauses) - 1)
 
     def check(self, node: ast.Assert) -> ast.stmt:

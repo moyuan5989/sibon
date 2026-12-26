@@ -61,6 +61,9 @@ FIXES: list[tuple[str, str, str]] = [
      "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(a, b)]\n",
      "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(a, b, strict=True)]\n"),
     ("C202",
+     "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(a, b, strict=False)]\n",
+     "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(a, b, strict=True)]\n"),
+    ("C202",
      "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(\n        a,\n        b,\n    )]\n",
      "def f(a: list[int], b: list[int]) -> list[int]:\n    return [x + y for x, y in zip(\n        a,\n        b, strict=True\n    )]\n"),
 ]

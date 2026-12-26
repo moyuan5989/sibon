@@ -129,7 +129,7 @@ def _operation(error: Exception) -> tuple[str, ...]:
         case TypeError():
             return ("one character",)
         case ValueError():
-            return "no ValueError", "equal lengths"
+            return "no ValueError", "equal lengths", "shift is not negative"
         case _:
             return (f"no {type(error).__name__}",)
 
@@ -148,6 +148,7 @@ class Monitor:
     """Counts the steps of a run and collects its failures."""
 
     copy = staticmethod(copy.deepcopy)
+    conforms = staticmethod(conforms)
 
     def __init__(self, program: Program) -> None:
         self.program = program

@@ -4,7 +4,7 @@
 # source: docs/research/05_design_review.md H5
 # cause: representation
 # stage: types
-# expect: reject
+# expect: S429
 # fix: DESIGN 4.4, sets only go to order-independent consumers
 # run: (first_by_parity(frozenset((1, 9))), first_by_parity(frozenset((9, 1))))
 # cpython: (1, 9)
