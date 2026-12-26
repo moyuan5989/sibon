@@ -3,7 +3,7 @@
 semantics and the checker's value semantics give the same answers."""
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, Own, ensures, mutating, old, requires
+from adder import SPEC, Mut, Own, done, ensures, invariant, mutating, old, requires
 
 
 def extend(dst: Mut[list[int]], src: list[int]) -> None:
@@ -12,6 +12,8 @@ def extend(dst: Mut[list[int]], src: list[int]) -> None:
     if SPEC:
         ensures(dst == old(dst) + src)
     for x in src:
+        if SPEC:
+            invariant(dst == old(dst) + list(done(src)))
         dst.append(x)
 
 

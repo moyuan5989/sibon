@@ -1,0 +1,330 @@
+# Language reference
+
+Version 0.1. This page says what the language has and what it means. For a first contact read the [README](../README.md);
+`adder rules CODE` explains a single diagnostic; [limits.md](limits.md) lists what is missing.
+
+A program that `adder check` accepts means what the same text means in Python 3.15. This page therefore describes what is
+left out, what is added, and what has to be proved.
+
+## Modules
+
+The first line of an Adder module is `# adder: 2027`. Files without that line are ordinary Python and are not checked.
+
+The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. An
+Adder module can import:
+
+- names from other Adder modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
+- `adder`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
+
+All other libraries are imported inside the body of a `@trusted` function.
+
+## Types
+
+| type | values |
+|---|---|
+| `int`, `bool`, `str`, `None` | as in Python; a `bool` is not an `int` here |
+| `tuple[T, ...]`, `tuple[A, B]` | immutable sequences and fixed tuples |
+| `list[T]`, `dict[K, V]`, `set[K]` | mutable containers |
+| `frozenset[K]` | immutable set |
+| a frozen data class | an immutable record |
+| a data class that is not frozen | an object with one owner |
+| a class with base `Enum` | its members |
+| `A \| B` | one of several types that differ at run time |
+| `Annotated[int, Ge(0)]` | the values that also satisfy the condition (`Ge`, `Gt`, `Le`, `Lt`, `MinLen`, `MaxLen`) |
+
+Dictionary keys, set elements and the fields of frozen classes have immutable types.
+
+These are for parameters only:
+
+| annotation | the function |
+|---|---|
+| `list[T]` | reads the argument |
+| `Mut[list[T]]` | changes the argument, and the caller sees it |
+| `Own[list[T]]` | takes the argument over; the caller cannot use it afterwards |
+| `Sequence[T]`, `Mapping[K, V]` | reads a list or tuple, or a dict |
+| `Callable[[A, B], R]` | calls the argument |
+
+Every parameter, result and field has an annotation. A local variable needs one only if its first value does not
+determine the type: `xs: list[int] = []`. A name keeps one type. Conditions are of type `bool`.
+
+### Records and objects
+
+```python
+# adder: 2027
+from dataclasses import dataclass, field, replace
+
+from adder import SPEC, ensures, invariant, mutating, old, requires
+
+
+@dataclass(frozen=True, slots=True)
+class Point:
+    x: int
+    y: int
+
+    def shifted(self, dx: int) -> Point:
+        if SPEC:
+            ensures(lambda p: p.x == self.x + dx and p.y == self.y)
+        return replace(self, x=self.x + dx)
+
+
+@dataclass(slots=True)
+class Stack:
+    limit: int
+    items: list[int] = field(default_factory=list)
+
+    @invariant
+    def fits(self) -> bool:
+        return len(self.items) <= self.limit
+
+    @mutating
+    def push(self, x: int) -> None:
+        if SPEC:
+            requires(len(self.items) < self.limit)
+            ensures(self.items == old(self.items) + [x])
+            ensures(self.limit == old(self.limit))
+        self.items.append(x)
+```
+
+A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for every object that a caller can see.
+Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
+but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
+end.
+
+There is no inheritance. Use a union.
+
+### Enums, unions and `match`
+
+```python
+# adder: 2027
+from dataclasses import dataclass
+from enum import Enum
+
+from adder import SPEC, ensures, requires
+
+
+class Unit(Enum):
+    GRAM = "g"
+    KILO = "kg"
+
+
+@dataclass(frozen=True, slots=True)
+class Weight:
+    amount: int
+    unit: Unit
+
+
+@dataclass(frozen=True, slots=True)
+class Pieces:
+    count: int
+
+
+type Quantity = Weight | Pieces
+
+
+def grams(q: Quantity, per_piece: int) -> int:
+    if SPEC:
+        requires(per_piece >= 0)
+        ensures(lambda r: r == q.count * per_piece if isinstance(q, Pieces) else True)
+    match q:
+        case Weight(amount, Unit.GRAM):
+            return amount
+        case Weight(amount, Unit.KILO):
+            return amount * 1000
+        case Pieces(count):
+            return count * per_piece
+```
+
+A `match` covers every case; a missing one is an error. `isinstance(x, C)` and `x is not None` narrow a type.
+
+### Generic functions
+
+```python
+# adder: 2027
+from collections.abc import Callable
+
+from adder import SPEC, done, ensures, invariant
+
+
+def count_if[T](xs: list[T], keep: Callable[[T], bool]) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(1 for x in xs if keep(x)))
+        ensures(lambda r: 0 <= r <= len(xs))
+    n = 0
+    for x in xs:
+        if SPEC:
+            invariant(n == sum(1 for y in done(xs) if keep(y)))
+            invariant(0 <= n <= len(done(xs)))
+        if keep(x):
+            n += 1
+    return n
+```
+
+A type parameter stands for any immutable type without `None`. `T: Hashable` allows dictionary keys and set elements of
+type `T`. The function is proved once, for all types.
+
+## Ownership
+
+Every mutable value has one owner. This is what makes a proof about values true for Python's references.
+
+- `ys = xs` hands the list over. After that, `xs` cannot be used. `ys = clone(xs)` makes a second list.
+- `row = grid[i]`, loop variables and parameters without `Mut` or `Own` are views: they can be read, but not changed,
+  stored or returned.
+- An element is changed through its full path: `grid[i].append(x)`.
+- A container cannot be changed while a loop goes over it or a view of it is in use. Loop over `tuple(xs)` instead.
+- One call cannot get the same value twice if it changes one of them.
+
+## Statements and expressions
+
+Assignment, `if`, `while`, `for`, `match`, `try`, `raise`, `return`, `break`, `continue`, `assert`, `pass`; conditional
+expressions, comprehensions, comparison chains in one direction, f-strings of `str` and `int`, lambdas as arguments.
+
+- A call that changes an argument is a statement of its own, a whole `return` value, or the whole right side of an
+  assignment: `x = xs.pop()`.
+- Names from `for`, `except` and `case` end with their block.
+- `assert` is executed by Python, and has to be proved.
+- `zip` needs `strict=True`. Loops have no `else`. Slices have no step.
+- The order of a set does not exist: loop over `sorted(s)`.
+
+## Operations
+
+There is no other builtin function or method.
+
+- Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `adder`.
+- `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
+- `list`: `append clear copy count extend index insert pop remove reverse sort`. `tuple`: `count index`.
+- `dict`: `clear copy get items keys pop setdefault update values`, and `|`.
+- `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset
+  issuperset symmetric_difference union` and `| & - ^ <=`.
+- `str`: `count endswith find index isalnum isalpha isdigit islower isspace isupper join lower lstrip removeprefix
+  removesuffix replace rfind rstrip split startswith strip upper`, and slices.
+
+## Exceptions
+
+A function raises only what its contract declares. Everything else that could be raised needs a proof that it is not.
+
+```python
+# adder: 2027
+from adder import SPEC, ensures, raises
+
+
+class Unknown(Exception):
+    pass
+
+
+def price_of(prices: dict[str, int], name: str) -> int:
+    if SPEC:
+        raises(Unknown, name not in prices)
+        ensures(lambda r: r == prices[name])
+    if name not in prices:
+        raise Unknown()
+    return prices[name]
+
+
+def price_or_zero(prices: dict[str, int], name: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == (prices[name] if name in prices else 0))
+    try:
+        return price_of(prices, name)
+    except Unknown:
+        return 0
+```
+
+`raises(E, condition)` says that `E` is raised exactly when the condition holds at the call. `raises(E)` says that it can
+be raised. Programs can raise their own exception classes, `ValueError`, `KeyError`, `IndexError` and `ZeroDivisionError`.
+They cannot catch `MemoryError`, `RecursionError` and the like; a run that ends with one of these is outside every contract.
+
+## Specifications
+
+Specifications are inside `if SPEC:`. Python skips these blocks, because `SPEC` is `False`.
+
+| clause | place | meaning |
+|---|---|---|
+| `requires(P)` | start of a function | callers prove `P`, the body may use it |
+| `ensures(P)`, `ensures(lambda r: P)` | start of a function | `P` holds after a normal return; `r` is the result |
+| `raises(E, P)` | start of a function | see above |
+| `decreases(m, ...)` | start of a function or a loop | the measure gets smaller, so it ends |
+| `invariant(P)` | start of a loop | `P` holds before every round and after the last one |
+
+In them, `old(e)` is the value of `e` at the call, `done(xs)` the elements that a `for` loop has finished,
+`implies(P, Q)` an implication, and `all(...)` and `any(...)` quantify over a collection or a range.
+
+A `while` loop needs `decreases`. A recursive function needs it only if its arguments do not get smaller by themselves:
+parts of a record, `xs[1:]` and `n - 1` are recognized. The measure of a tree, a list or a text is the number of its parts.
+
+### Proof steps
+
+Other `if SPEC:` blocks help the checker: `assert P` proves `P` and then uses it, a call of a lemma adds what the lemma
+ensures, and new variables can hold ghost values. `assume(P)` is not proved. The checker counts it as an assumption.
+
+```python
+# adder: 2027
+from adder import SPEC, ensures, ghost, invariant, lemma, requires
+
+
+@ghost
+def triangle(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+    return 0 if n == 0 else n + triangle(n - 1)
+
+
+@lemma
+def closed_form(n: int) -> None:
+    if SPEC:
+        requires(n >= 0)
+        ensures(2 * triangle(n) == n * (n + 1))
+    if n > 0:
+        closed_form(n - 1)
+
+
+def sum_to(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+        ensures(lambda r: r == triangle(n))
+        closed_form(n)
+    return n * (n + 1) // 2
+```
+
+A `@ghost` function exists only for specifications. A `@lemma` is a function whose contract is a theorem and whose body is
+the proof; calling itself is the induction step.
+
+## Verdicts
+
+| verdict | meaning |
+|---|---|
+| `proved` | every obligation holds for all arguments, given the functions it calls |
+| `refuted` | the call that is shown breaks the contract in Python |
+| `unproved` | not proved, and no call was found that fails |
+| `unknown` | the solver reached its limit |
+| `contradictory` | no arguments satisfy the contract, or no result can satisfy a trusted one |
+| `trusted` | the contract is an assumption |
+| `unsupported` | the verifier does not cover a construct |
+
+`f is proved if these functions are: g` names functions of other modules. Check the whole package to see their verdicts.
+
+## Ordinary Python on either side
+
+```python
+# adder: 2027
+from adder import SPEC, ensures, raises, trusted
+
+
+@trusted
+def read_amount(text: str) -> int:
+    if SPEC:
+        ensures(lambda r: r >= 0)
+        raises(ValueError)
+    import json
+    value = json.loads(text)
+    if type(value) is not int or value < 0:
+        raise ValueError(text)
+    return value
+```
+
+The body of a `@trusted` function is any Python. Its contract is an assumption: the call ends, has no visible effects,
+gives equal results for equal arguments, and raises nothing but the declared exceptions. Parameters and result are
+immutable values. `adder test --run-trusted` tests the contract against the real body.
+
+Ordinary Python imports an Adder module like any other. `guarded(f)` from `adder.guard` checks the types and the
+`requires` clauses of every call, and raises `BrokenContract` instead of making a call that no proof covers.

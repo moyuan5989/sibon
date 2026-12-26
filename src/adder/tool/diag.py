@@ -71,7 +71,6 @@ class Diagnostic:
             lines.append(f"    rewrite: {rule.rewrite}")
         if self.fix is not None:
             lines.append(f"    autofix: {self.fix.description} (adder fix)")
-        lines.append(f"    design: {rule.design}")
         return "\n".join(lines)
 
 

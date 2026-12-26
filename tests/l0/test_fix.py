@@ -98,3 +98,15 @@ def test_skill_file_rule_table_is_current() -> None:
     text = (Path(__file__).resolve().parents[2] / "skills" / "adder.md").read_text(encoding="utf-8")
     table = text.split("<!-- rules:begin -->\n", 1)[1].split("<!-- rules:end -->", 1)[0]
     assert table.strip() == rules_markdown().strip(), "run: adder rules --markdown, and paste into skills/adder.md"
+
+
+def test_skill_file_names_every_operation() -> None:
+    from pathlib import Path
+
+    from adder.tool.types import table
+    from adder.tool.types.ty import INT, STR, DictOf, ListOf, SetOf
+
+    text = (Path(__file__).resolve().parents[2] / "skills" / "adder.md").read_text(encoding="utf-8")
+    section = text.split("## Operations\n", 1)[1].split("\n## ", 1)[0]
+    operations = {*table.FUNCTIONS, *(m for ty in (STR, ListOf(INT), DictOf(STR, INT), SetOf(INT)) for m in table.methods(ty))}
+    assert {o for o in operations if o not in section.replace("`", " ").split() and f"{o}`" not in section} - {"assert_never"} == set()

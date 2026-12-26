@@ -239,7 +239,7 @@ class Expressions:
             case ast.GeneratorExp():
                 self.report("S410", expr, "a generator expression is not a value; use a list or tuple")
             case _:
-                self.report("U001", expr, f"`{type(expr).__name__}` expressions")
+                self.reporter.later(expr, f"`{type(expr).__name__}` expressions")
         return UNKNOWN
 
     def _constant(self, expr: ast.Constant) -> Ty:
@@ -253,7 +253,7 @@ class Expressions:
             case None:
                 return NONE
             case bytes():
-                self.report("U001", expr, "`bytes`")
+                self.reporter.later(expr, "`bytes`")
             case _:
                 self.report("S410", expr, f"`{self.text(expr)}` is not a value of the subset")
         return UNKNOWN
@@ -337,7 +337,7 @@ class Expressions:
         elif name in module.records or name in module.exceptions or name in module.enums or name in _LITERAL_CLASSES:
             self.report("S417", expr, f"the class `{name}` is not a value")
         elif name in UNSUPPORTED_TYPES:
-            self.report("U001", expr, f"`{name}`")
+            self.reporter.later(expr, f"`{name}`")
         elif name in BUILTIN_NAMES or name in module.vocabulary:
             self.report("S414", expr, f"`{name}` is not an operation of the subset")
         else:
@@ -410,7 +410,10 @@ class Expressions:
             advice = "test `is not None` first" if NONE in base.members else "narrow it with `isinstance` or `match`"
             self.report("S410", expr, f"`{self.text(expr.value)}` is `{show(base)}`; {advice}")
         else:
-            self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}` in the subset")
+            known = sorted(self.module.records[base.name].methods) + [f.name for f in self.module.records[base.name].fields] \
+                if isinstance(base, Record) else ["name", "value"] if isinstance(base, Choice) else [*table.methods(base)]
+            listed = f"; it has {', '.join(known)}" if known else ""
+            self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}`{listed}")
 
     def _subscript(self, expr: ast.Subscript) -> Ty:
         base = self.infer(expr.value)
@@ -998,7 +1001,7 @@ class Expressions:
             self.bind_arguments(expr, name, info.fields)
             return info.ty
         elif name in self.module.enums:
-            self.report("U001", expr, f"finding a member with `{name}(...)`; use `match` on the value")
+            self.reporter.later(expr, f"finding a member with `{name}(...)`", "use `match` on the value")
         elif name in self.module.exceptions:
             self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
         elif self.is_builtin(name):
@@ -1008,7 +1011,7 @@ class Expressions:
         elif self.module.vocabulary.get(name) in ("old", "done", "implies"):
             return self._specification_call(expr, name)
         elif self.module.vocabulary.get(name) in ("forall", "exists"):
-            self.report("U001", expr, f"`{name}`")
+            self.reporter.later(expr, f"`{self.module.vocabulary[name]}`")
         elif name not in self.module.unsupported:
             self.infer(func)
         self._infer_arguments(expr)
@@ -1107,7 +1110,7 @@ class Expressions:
         name = f"{fn.name}[{shown.replace(' | ', ' or ')}]"     # the solver has no names with a bar
         if name not in self.module.functions:
             if len(name) > LONGEST_INSTANCE:
-                self.report("U001", expr, f"`{fn.name}` for a type of this size; a generic function cannot call itself for ever larger types")
+                self.reporter.later(expr, f"`{fn.name}` for a type of this size", "a generic function cannot call itself for ever larger types")
                 return None
             with self.reporter.captured() as wrong:
                 made = self.annotations.instance(fn, name, types)

@@ -12,6 +12,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict
+from importlib import metadata, resources
 from pathlib import Path
 
 from adder.tool.diag import Diagnostic, to_json_lines
@@ -256,8 +257,14 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_skill(_: argparse.Namespace) -> int:
+    print(resources.files("adder").joinpath("skill.md").read_text(encoding="utf-8"), end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adder", description="Checker for the Adder language (edition 2027).")
+    parser.add_argument("--version", action="version", version=f"adder {metadata.version('adder-lang')}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     checking = sub.add_parser("check", help="report diagnostics")
@@ -286,6 +293,9 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--markdown", action="store_true", help="the rule table used in the skill file")
     rules.add_argument("--json", action="store_true")
     rules.set_defaults(run=cmd_rules)
+
+    skill = sub.add_parser("skill", help="print the guide for coding agents")
+    skill.set_defaults(run=cmd_skill)
     return parser
 
 

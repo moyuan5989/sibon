@@ -1,29 +1,131 @@
 # Adder
 
-一门验证优先的语言：语法是 Python 3.15 的严格子集，语义是自己定义的，程序不经转换就能在 CPython 上运行。设计见 `docs/DESIGN.md`，实施计划见 `docs/PLAN.md`。
+Adder is a subset of Python 3.15 whose programs can be proved correct automatically. You write ordinary functions with
+contracts. The checker proves that every contract holds for all arguments, or shows a call that breaks it. The same file
+runs unchanged on CPython, and any Python program can import it.
 
-能用的部分：子集、类型和所有权检查（L0）；执行契约并寻找反例；用 Z3 证明契约（L3）。验证器还不支持 `Callable`、`key=` 和多数文本方法，遇到时报 `unsupported`。`async` 只有语法检查。
+[中文说明](README.zh.md) · [Language reference](docs/reference.md) · [Known limits](docs/limits.md) · [Changelog](CHANGELOG.md)
+
+This is version 0.1, an alpha. The language can still change.
+
+## Quick start
+
+Adder needs Python 3.15. It installs the Z3 solver as a dependency.
+
+```sh
+git clone <this repository> adder
+uv venv --python 3.15 .venv
+uv pip install --python .venv/bin/python ./adder
+source .venv/bin/activate
+```
+
+Save this as `seats.py`. The first line makes it an Adder module:
+
+```python
+# adder: 2027
+from adder import SPEC, ensures, requires
+
+
+def rows_needed(people: int, per_row: int) -> int:
+    """The smallest number of rows in which everybody has a seat."""
+    if SPEC:
+        requires(people >= 0 and per_row > 0)
+        ensures(lambda r: r * per_row >= people)
+        ensures(lambda r: (r - 1) * per_row < people)
+    return people // per_row + 1
+```
+
+Ask for a proof:
+
+```console
+$ adder check --level L3 seats.py
+0 diagnostics in 1 file; functions: 1 refuted
+seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
+    rows_needed(0, 1): returns 1
+```
+
+Nobody needs a row when there are no people. Change the last line to
+`return (people + per_row - 1) // per_row`, and the proof goes through:
+
+```console
+$ adder check --level L3 seats.py
+0 diagnostics in 1 file; functions: 1 proved
+```
+
+This is not a test that passed: it covers every pair of integers that `requires` allows. An exception that the contract
+does not declare counts as a failure too. Without `per_row > 0`, the checker reports the division by zero.
+
+Use the function from ordinary Python. A proof only covers arguments that the contract allows, and `guarded` checks them:
+
+```python
+from adder.guard import guarded
+from seats import rows_needed
+
+guarded(rows_needed)(10, 4)     # 3
+guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_row > 0
+```
+
+## What is in the language
+
+Integers, booleans, strings, tuples, lists, dictionaries, sets, data classes, enums, unions with `match`, exceptions,
+generic functions, functions as arguments, and modules. A program that passes `adder check` behaves the same in CPython and
+in the model that proofs use. For that, some habits of Python are errors, each with a rewrite: two names for one list,
+truth values of non-booleans, floating-point numbers.
+
+[`examples/`](examples) has a short module for each part of the language. All of them are proved:
+
+| file | shows |
+|---|---|
+| [`search.py`](examples/search.py) | loops: invariants and measures |
+| [`pricing.py`](examples/pricing.py), [`orders.py`](examples/orders.py) | records, refined types, exceptions |
+| [`limiter.py`](examples/limiter.py), [`ledger.py`](examples/ledger.py) | objects that change, and class invariants |
+| [`tree.py`](examples/tree.py) | recursive data |
+| [`lists.py`](examples/lists.py) | generic functions |
+| [`traffic.py`](examples/traffic.py) | enums and exhaustive `match` |
+| [`leaderboard.py`](examples/leaderboard.py) | texts, and sorting by a key |
+| [`ownership.py`](examples/ownership.py) | who may change a list |
+| [`shop/`](examples/shop) | a package of two modules |
+| [`interop/`](examples/interop) | libraries and ordinary Python around Adder code |
+
+## Commands
+
+| command | does |
+|---|---|
+| `adder check PATH` | checks syntax, types and ownership; takes well under a second for a file |
+| `adder check --level L3 PATH` | also proves the contracts; `--fn NAME` for one function |
+| `adder test PATH` | runs the functions on small and random arguments and checks their contracts |
+| `adder fix PATH` | applies the mechanical rewrites; `--diff` only shows them |
+| `adder rules CODE` | explains a rule |
+| `adder skill` | prints the guide for coding agents |
+
+`check` and `test` print JSON with `--json`. The exit code is 0 when there is nothing to report, 1 for a diagnostic or a
+missing proof, 2 for a usage error, and 3 when the solver ran out of resources.
+
+## Coding agents
+
+The checker is made for a loop of writing, checking and repairing: errors name the rewrite, failed proofs come with a call
+that fails, and the verdicts are JSON. Put the guide where your agent reads its instructions:
+
+```sh
+adder skill >> AGENTS.md
+```
+
+## What a proof rests on
+
+- `requires`: callers in Adder are checked. Callers in ordinary Python are not, unless they use `guarded`.
+- `@trusted` functions: their contracts are assumptions, and the checker lists them.
+- The checker itself and Z3. The checker is not verified. It is tested by random programs that are run on CPython and
+  compared with the model, and by random changes to proved programs.
+- Enough memory and stack: `MemoryError` and `RecursionError` are outside the model.
+
+## Development
 
 ```sh
 uv venv --python 3.15 .venv
 uv pip install --python .venv/bin/python -e . pytest pyright mypy
-.venv/bin/adder check examples        # 报告不在子集里的写法
-.venv/bin/adder fix --diff examples   # 能机械改写的，给出改写
-.venv/bin/adder rules S111            # 解释一条规则
-.venv/bin/adder test examples/search.py               # 用小实参和随机实参运行，检查契约
-.venv/bin/adder check --level L3 examples/search.py   # 证明契约；证不出时给反例
 .venv/bin/python -m pytest
+.venv/bin/python conformance/fuzz_proofs.py --seconds 60 --seed 1
 ```
 
-和普通 Python 一起用（样例 `examples/interop/`）：
-
-- Adder 调用库：写一个 `@trusted` 函数，函数体是任意 Python，契约是假设。`adder check` 列出这些假设，`adder test --run-trusted` 用随机实参测试它们。这个选项会以你的权限运行函数体，没有沙箱。
-- 普通 Python 调用 Adder：直接 import。`adder.guard.guarded(f)` 在调用前检查实参的类型、`requires` 和共享。证明只对合格的实参成立。
-
-```sh
-.venv/bin/adder check --level L3 examples/interop
-.venv/bin/adder test --run-trusted examples/interop/payout.py
-echo '{"cents": 100, "shares": {"ada": 1, "bob": 2}}' | .venv/bin/python examples/interop/main.py
-```
-
-目录：`src/adder/` 是用户代码 import 的词汇，`src/adder/tool/` 是检查器，`conformance/` 是一致性测试和漏洞语料库，`skills/adder.md` 是给 agent 的技能文件，`docs/decisions/` 记录实现时对设计的解释。
+`src/adder/` has the names that programs import, and `src/adder/tool/` the checker. `conformance/` has the corpora and the
+fuzzers. The design, the semantics and the decisions are in `docs/`, in Chinese.

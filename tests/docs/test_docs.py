@@ -1,0 +1,70 @@
+"""The examples and the output that the documentation shows are real."""
+import re
+from pathlib import Path
+
+import pytest
+
+from adder.guard import BrokenContract, guarded
+from adder.tool.cli import main
+
+ROOT = Path(__file__).parents[2]
+PAGES = [ROOT / name for name in ("README.md", "README.zh.md", "CHANGELOG.md", "docs/reference.md", "docs/limits.md")]
+FENCE = re.compile(r"^```(\w+)\n(.*?)^```$", re.DOTALL | re.MULTILINE)
+
+
+def blocks(page: Path, language: str) -> list[str]:
+    return [text for kind, text in FENCE.findall(page.read_text(encoding="utf-8")) if kind == language]
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.zh.md"])
+def test_quick_start(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    page = ROOT / name
+    module, use = blocks(page, "python")
+    first, second = blocks(page, "console")
+    (change,) = re.findall(r"`(return [^`]*)`", page.read_text(encoding="utf-8"))
+    monkeypatch.chdir(tmp_path)
+    source = Path("seats.py")
+
+    source.write_text(module)
+    assert main(["check", "--level", "L3", "seats.py"]) == 1
+    shown = capsys.readouterr()
+    assert first == "$ adder check --level L3 seats.py\n" + shown.err + shown.out
+
+    source.write_text(module.replace("return people // per_row + 1", change))
+    assert main(["check", "--level", "L3", "seats.py"]) == 0
+    shown = capsys.readouterr()
+    assert second == "$ adder check --level L3 seats.py\n" + shown.err + shown.out
+
+    monkeypatch.syspath_prepend(str(tmp_path))  # pyright: ignore[reportUnknownMemberType]
+    from seats import rows_needed  # type: ignore[import-not-found]  # pyright: ignore
+
+    assert "from seats import rows_needed" in use
+    assert guarded(rows_needed)(10, 4) == 3     # pyright: ignore[reportUnknownArgumentType]
+    with pytest.raises(BrokenContract, match="requires people >= 0 and per_row > 0"):
+        guarded(rows_needed)(10, 0)             # pyright: ignore[reportUnknownArgumentType]
+
+
+REFERENCE = blocks(ROOT / "docs" / "reference.md", "python")
+
+
+@pytest.mark.parametrize("text", REFERENCE, ids=[f"block{i}" for i in range(len(REFERENCE))])
+def test_reference_examples_are_proved(text: str, tmp_path: Path) -> None:
+    path = tmp_path / "block.py"
+    path.write_text(text)
+    assert main(["check", "--level", "L3", str(path)]) == 0
+
+
+def test_every_example_is_proved(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check", "--level", "L3", str(ROOT / "examples")]) == 0
+    assert "unproved" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_links_lead_to_files(page: Path) -> None:
+    targets = re.findall(r"\]\(([^)#\s]+)\)", page.read_text(encoding="utf-8"))
+    assert [t for t in targets if "://" not in t and not (page.parent / t).exists()] == []
+
+
+def test_every_example_is_in_the_readme() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert [p.name for p in (ROOT / "examples").iterdir() if not p.name.startswith("_") and f"examples/{p.name}" not in text] == []

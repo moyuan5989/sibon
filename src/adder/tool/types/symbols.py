@@ -22,6 +22,32 @@ type Mode = Literal["ro", "mut", "own"]
 
 UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Literal", "NewType", "Set", "Final",
                                "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
+# What to write instead of a part of the language that this version does not have.
+INSTEAD = {
+    "Protocol classes": "take a `Callable` parameter, or a union of data classes",
+    "generic classes": "write the class for one type",
+    "async functions": "keep `async` code in an ordinary Python module that calls this one",
+    "`with`": "open and close resources in an ordinary Python module, or in the body of a `@trusted` function",
+    "generic type aliases": "write the type out",
+    "generic methods": "write a function",
+    "`@trusted` methods": "write a `@trusted` function that takes the object",
+    "a lemma without a proof": "write the claim with `assume(...)`, which is reported",
+    "`frozendict`": "use a tuple of pairs, or a dict",
+    "`bytes`": "use `tuple[int, ...]`",
+    "`Literal`": "define an Enum class",
+    "`NewType`": "define a frozen dataclass with one field",
+    "`Iterable`": "take a `Sequence`",
+    "`Iterator`": "return a list",
+    "`Final`": "a constant of the module needs no annotation",
+    "`Set`": "take a `frozenset`, or a `set` that the function only reads",
+    "`forall`": "use `all(... for x in ...)` over a range or a collection",
+    "`exists`": "use `any(... for x in ...)` over a range or a collection",
+    "`prove`": "use `assert` in a proof block, or a lemma",
+    "`reveal`": "definitions are always visible",
+    "`@opaque`": "leave it out",
+    "`@transparent`": "leave it out",
+    "`diverges()`": "give the loop or the recursion a measure with `decreases(...)`",
+}
 PARAMETER_TYPES = frozenset({"Mut", "Own", "Sequence", "Mapping", "Callable"})
 _EXAMPLES = {"list": "list[int]", "dict": "dict[str, int]", "tuple": "tuple[int, ...]", "set": "set[int]",
              "frozenset": "frozenset[int]"}
@@ -43,6 +69,11 @@ class Reporter:
 
     def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
         self._emit(code, node, message, fix)
+
+    def later(self, node: ast.AST, what: str, advice: str | None = None) -> None:
+        """Report a part of the language that this version does not have."""
+        advice = advice or INSTEAD.get(what)
+        self.report("U001", node, f"{what}: not in this version" + (f"; {advice}" if advice else ""))
 
     @contextmanager
     def captured(self) -> Generator[list[Message]]:
@@ -250,7 +281,7 @@ class Collector:
             case ast.Import():
                 for alias in stmt.names:
                     module.unsupported.add(alias.asname or alias.name.split(".")[0])
-                    self.report("U001", stmt, f"`import {alias.name}`; use `from {alias.name} import ...`")
+                    self.reporter.later(stmt, f"`import {alias.name}`", f"use `from {alias.name} import ...`")
             case ast.ClassDef():
                 self._declare_class(stmt, classes)
                 return (stmt.name,)
@@ -274,8 +305,7 @@ class Collector:
         name = stmt.module or ""
         known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "adder", "adder.aio")
         if not known:
-            self.report("U001", stmt, f"names imported from the module `{name}`; import a library in the body of a "
-                                      f"`@trusted` function")
+            self.reporter.later(stmt, f"names from the module `{name}`", "import a library in the body of a `@trusted` function")
         for alias in stmt.names:
             if known:
                 self.module.vocabulary[alias.asname or alias.name] = alias.name
@@ -329,14 +359,14 @@ class Collector:
         else:
             what = "Protocol classes"
         self.module.unsupported.add(node.name)
-        self.report("U001", node, what)
+        self.reporter.later(node, what)
 
     def _members(self, node: ast.ClassDef) -> dict[str, Member]:
         """The members of an `Enum` class. Two with equal values would be the same object."""
         found: dict[str, Member] = {}
         for stmt in node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.report("U001", stmt, "methods of Enum classes; write a function")
+                self.reporter.later(stmt, "methods of Enum classes", "write a function")
             if not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
                 continue
             name = stmt.targets[0].id
@@ -350,7 +380,7 @@ class Collector:
             if name.startswith("_") or name in ("name", "value"):
                 self.report("S403", stmt, f"`{name}` has a meaning of its own in an Enum class; use another name")
             elif value is None:
-                self.report("U001", stmt.value, "Enum values other than integer and string literals")
+                self.reporter.later(stmt.value, "Enum values other than integer and string literals", "map the members with a function")
             elif name in found:
                 self.report("S403", stmt, f"`{node.name}` already has a member `{name}`")
             elif value in values or len({type(v) for v in (*values, value)}) > 1:
@@ -439,7 +469,7 @@ class Collector:
         for param in node.type_params:
             if not isinstance(param, ast.TypeVar) or param.default_value is not None \
                     or param.bound is not None and self._head(param.bound) != "Hashable":
-                self.report("U001", param, "type parameters other than `T` and `T: Hashable`")
+                self.reporter.later(param, "type parameters other than `T` and `T: Hashable`", "take a `Callable` parameter for what the function needs")
             elif param.name in BUILTIN_NAMES or param.name in self.defined:
                 self.report("S403", param, f"the type parameter `{param.name}` hides another `{param.name}`")
             if isinstance(param, ast.TypeVar):
@@ -462,7 +492,7 @@ class Collector:
     def _function(self, node: FunctionNode, owner: Record | None) -> Function:
         name = node.name if owner is None else f"{owner.name}.{node.name}"
         unsupported = "async functions" if isinstance(node, ast.AsyncFunctionDef) \
-            else "generic methods; write a function" if node.type_params and owner is not None else None
+            else "generic methods" if node.type_params and owner is not None else None
         decorators = decorator_names(node)
         for decorator in decorators:
             if decorator not in SUPPORTED_DECORATORS and (owner is None or decorator not in METHOD_DECORATORS):
@@ -472,7 +502,7 @@ class Collector:
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
         if unsupported is not None:
-            self.report("U001", node, unsupported)
+            self.reporter.later(node, unsupported)
             return Function(name, node, (), UNKNOWN, supported=False)
         args = node.args
         first_default = len(args.posonlyargs) + len(args.args) - len(args.defaults)
@@ -620,7 +650,7 @@ class Collector:
         if plain is not None:
             return plain, False
         if head in UNSUPPORTED_TYPES:
-            self.report("U001", ann, f"the type `{head}`")
+            self.reporter.later(ann, f"`{head}`")
         elif head in _EXAMPLES:
             example = _EXAMPLES[head]
             self.report("S404", ann, f"`{head}` needs type arguments, such as `{example}`")
@@ -639,7 +669,7 @@ class Collector:
                                              f"recursive data")
             return UNKNOWN, False
         if node.type_params:
-            self.report("U001", node, "generic type aliases")
+            self.reporter.later(node, "generic type aliases")
             self._aliases[name] = (UNKNOWN, False)
             return self._aliases[name]
         self._resolving.append(name)
@@ -659,7 +689,7 @@ class Collector:
         if head == "Annotated":
             return self._annotated(ann, parts)
         if head in UNSUPPORTED_TYPES:
-            self.report("U001", ann, f"the type `{head}`")
+            self.reporter.later(ann, f"`{head}`")
             return UNKNOWN, False
         if head in PARAMETER_TYPES:
             self.report("S406", ann, f"`{head}[...]` is only for the outermost level of a parameter annotation")
@@ -674,7 +704,7 @@ class Collector:
             return UNKNOWN, False
         resolved = [self._resolve(p) for p in parts]
         if any(refined for _, refined in resolved):
-            self.report("U001", ann, f"refined element types inside `{head}`")
+            self.reporter.later(ann, f"refined element types inside `{head}`", "use a tuple, or say it with `all(...)` in the contract")
         if head == "list":
             return ListOf(resolved[0][0]), False
         if head in ("set", "frozenset"):
@@ -696,7 +726,7 @@ class Collector:
         for bound in parts[1:]:
             name = self._head(bound.func) if isinstance(bound, ast.Call) else ""
             if name not in INT_BOUNDS | LENGTH_BOUNDS:
-                self.report("U001", bound, f"the refinement `{ast.unparse(bound)}`")
+                self.reporter.later(bound, f"the refinement `{ast.unparse(bound)}`", "say it with `requires` or `ensures`")
                 continue
             assert isinstance(bound, ast.Call)
             if len(bound.args) != 1 or bound.keywords or not _is_int_constant(bound.args[0]):

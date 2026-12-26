@@ -205,7 +205,7 @@ class Checker(Expressions):
             elif name == "raises" and self.arguments(call, 1, 2, ("then",)):
                 self._raises_clause(call)
             elif name == "diverges":
-                self.report("U001", call, "`diverges()`")
+                self.reporter.later(call, "`diverges()`")
 
     def _postcondition(self, expr: ast.expr, result: Ty) -> None:
         self.in_postcondition = True
@@ -332,9 +332,9 @@ class Checker(Expressions):
             case ast.Pass():
                 pass
             case ast.With():
-                self.report("U001", stmt, "`with`")
+                self.reporter.later(stmt, "`with`")
             case _:
-                self.report("U001", stmt, f"`{type(stmt).__name__}` statements")
+                self.reporter.later(stmt, f"`{type(stmt).__name__}` statements")
         return True
 
     def _expression_statement(self, expr: ast.expr) -> bool:
@@ -351,7 +351,7 @@ class Checker(Expressions):
                 return self._continue(holds)
             return True
         if name in ("prove", "reveal") and self.ghost:
-            self.report("U001", expr, f"`{name}`")
+            self.reporter.later(expr, f"`{name}`")
             return True
         if name and self.is_builtin(name):
             if self.module.vocabulary.get(name) == "trace":

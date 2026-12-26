@@ -1,0 +1,52 @@
+# Known limits of version 0.1
+
+A limit here means that something is not provable, not available or slow. If Adder says `proved` for something that is
+false, or a checked program behaves differently in CPython, that is a bug: please report it.
+
+## Not in this version
+
+The checker reports these with `U001` and says what to write instead.
+
+| missing | use |
+|---|---|
+| `async`, `with`, capabilities | keep input, output and scheduling in ordinary Python, and call Adder functions from there |
+| `Protocol`, generic classes and methods, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
+| `bytes`, `frozendict`, `Literal`, `NewType` | `tuple[int, ...]`, a tuple of pairs, an `Enum`, a data class with one field |
+| `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
+| methods of enums, `Color(value)` | a function with a `match` |
+| `@trusted` methods | a `@trusted` function that takes the object |
+
+There are no floating-point numbers, generators, nested functions, inheritance or `*args`. That is a decision, not a gap.
+
+## Not proved, although true
+
+- **Invariants are not guessed.** A loop that matters for a contract needs an `invariant`.
+- **Induction is not guessed.** A claim about all lists of a recursive function often needs a lemma that calls itself.
+- **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.
+- **Texts.** Little is known about the results of `upper`, `lower`, `isdigit` and the like, and of `strip()` and `split()`
+  without an argument.
+- **`str(n)` and `f"{n}"`** need a proof that `n` has at most 4300 digits, because CPython raises `ValueError` beyond that.
+  Add a bound to the contract, such as `requires(abs(n) < 10**9)`.
+- **Sorting with a key** keeps the order of equal elements, but the checker does not know that.
+
+## Not supported by the verifier
+
+These pass `adder check`, and `--level L3` reports them as `unsupported`.
+
+- A refined type inside `Callable[...]`.
+- `==` between values that contain dictionaries inside other containers.
+- An invariant or a refined field in a class that contains itself.
+
+A refined type inside a list, dict or set, such as `list[Annotated[int, Ge(0)]]`, is reported with `U001`. Use a tuple, or
+write `all(x >= 0 for x in xs)` in the contract.
+
+## Ownership
+
+- A mutable field cannot be handed over: `return self.items` is an error. Return `clone(self.items)`.
+- A type parameter stands for immutable types without `None`.
+
+## Running
+
+- `adder test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
+- `guarded` checks all arguments, so it takes time proportional to their size.
+- Proofs are not cached. A module is verified again each time.

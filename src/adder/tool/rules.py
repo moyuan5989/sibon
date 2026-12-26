@@ -88,7 +88,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S127", "S", "4.4", "`case NAME:` captures instead of comparing",
          "write the qualified constant, such as `case Color.RED:`", autofix=True),
     Rule("S128", "S", "4.2", "type not in the 2027 edition",
-         "use int, bool, str, bytes, tuple, frozenset, frozendict, frozen dataclasses, Enum, list, dict, set"),
+         "use int, bool, str, tuple, frozenset, dataclasses, Enum, list, dict, set"),
     Rule("S129", "S", "4.8, 4.3 O10", "class form not in the subset",
          "use @dataclass(slots=True) or @dataclass(frozen=True, slots=True) with no other option, Enum, Exception, "
          "Protocol or (Capability, Protocol); no class attributes", autofix=True),
@@ -118,8 +118,8 @@ _ALL: tuple[Rule, ...] = (
          "chain only < and <=, or only > and >=; split the rest with `and`"),
     Rule("C207", "C", "4.4", "assignment expression `:=`", "assign in a separate statement"),
     # --- types (docs/spec/m1.md, sections 2 and 3) --------------------------------------------------
-    Rule("U001", "U", "15.1", "in the edition, but this checker does not support it yet",
-         "nothing is wrong with the program; this part of it is not checked", stage="types"),
+    Rule("U001", "U", "15.1", "in the language, but not in this version of the checker",
+         "write it as the message says, or keep this part in an ordinary Python module", stage="types"),
     Rule("S401", "S", "4.2", "undefined name", "define or import the name; `_` can only be assigned", autofix=True, stage="types"),
     Rule("S402", "S", "4.2", "name may be used before it has a value",
          "assign it on every path that reaches this point", stage="types"),
@@ -145,7 +145,7 @@ _ALL: tuple[Rule, ...] = (
          "fixed tuple of them", stage="types"),
     Rule("C413", "C", "4.2", "condition is not `bool`", "write `len(xs) > 0`, `n != 0` or `x is not None`",
          autofix=True, stage="types"),
-    Rule("S414", "S", "4.4", "operation not in the subset", "use an operation listed in the skill file", stage="types"),
+    Rule("S414", "S", "4.4", "operation not in the subset", "use an operation that the type has", stage="types"),
     Rule("S415", "S", "4.4", "arguments do not fit the parameters", "pass each parameter once; pass a variable to a "
          "Mut parameter", stage="types"),
     Rule("S416", "S", "4.4", "procedure called inside an expression", "give the call a statement of its own: "
@@ -213,10 +213,10 @@ assert len(RULES) == len(_ALL), "duplicate rule code"
 
 def rules_markdown() -> str:
     """The rule table as it appears in the skill file. Generated, so it cannot drift from the code."""
-    out = ["| code | class | rule | write instead | autofix | design |", "|---|---|---|---|---|---|"]
+    out = ["| code | class | rule | write instead | autofix |", "|---|---|---|---|---|"]
     for rule in _ALL:
         fix = "yes" if rule.autofix else ""
         rewrite = rule.rewrite.replace("|", "\\|")
         title = rule.title.replace("|", "\\|")
-        out.append(f"| {rule.code} | {rule.category} | {title} | {rewrite} | {fix} | {rule.design} |")
+        out.append(f"| {rule.code} | {rule.category} | {title} | {rewrite} | {fix} |")
     return "\n".join(out)
