@@ -7,13 +7,14 @@ no goals. A specification is executed in both: once for the goals that make it w
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
 from adder.tool.bir import ir
 from adder.tool.source import Span
+from adder.tool.types.symbols import Function
 from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
@@ -61,6 +62,23 @@ def usual(term: Term) -> Term | None:
     if term.op == "ite" and term.args[0].op == "<" and term.args[2] in term.args[0].args:
         return term.args[2]
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Child:
+    """A call in a `gather` whose arguments have been evaluated. For `gather_all`: the elements, and what each one gives."""
+    fn: Function
+    given: Mapping[str, Val]
+    changed: Sequence[tuple[ir.Place, str]]
+    asserts: bool
+    span: Span
+    elements: Val | None = None
+    arguments: Callable[[Val], Mapping[str, Val]] = lambda _: {}
+
+
+def _changed(fn: Function, args: Sequence[ir.Arg]) -> list[tuple[ir.Place, str]]:
+    """The places that a call can change, and the parameters that stand for them."""
+    return [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
 
 
 class Executor:
@@ -794,14 +812,16 @@ class Executor:
                 missing -= inside
         return [] if missing else [tuple(chosen)]
 
-    def check_comprehension(self, comprehension: ir.Comprehension, span: Span) -> None:
-        """The body must be defined for an arbitrary element."""
+    def check_comprehension(self, comprehension: ir.Comprehension, span: Span, use: Callable[[], None] | None = None) -> None:
+        """The body must be defined for an arbitrary element, and what `use` proves about it must hold."""
         if self.pure:
             return
 
         def clause(rest: Sequence[ir.Clause]) -> None:
             if not rest:
                 self.block(comprehension.body)
+                if use is not None:
+                    use()
                 return
             first, *others = rest
             self.block(first.before)
@@ -862,6 +882,8 @@ class Executor:
                 return self.operation(value, ty, span)
             case ir.Call(function, args, asserts):
                 return self.call(function, args, asserts, span)
+            case ir.Each() | ir.Gather():
+                return self.gather(value, span)
             case ir.Build(kind, args):
                 return self.build(kind, [self.value(a) for a in args], ty, span)
             case ir.Comprehension():
@@ -915,42 +937,169 @@ class Executor:
 
     def call(self, name: str, args: Sequence[ir.Arg], asserts: bool, span: Span) -> Val:
         fn = self.context.functions[name]
-        contract = self.context.contract(name)
-        plain = not fn.procedure and not fn.lemma
-        if self.pure and not plain:
+        if self.pure and (fn.procedure or fn.lemma):
             raise Unsupported(f"a call of `{name}` in a definition")
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
-        text = self.context.source(span)
+        self.admit(fn, given, span)
+        return self.outcome(fn, given, _changed(fn, args), asserts, span)
+
+    def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
+        """What a caller owes for these arguments."""
+        name, text = fn.name, self.context.source(span)
         for param in fn.params:
             self.prove("refinement", self.context.parameter_statement(fn, param.name, given[param.name]), span, text)
             if not self.pure and not fn.invariant:
                 self.intact(given[param.name], span)
                 self.assume(self.context.refinements.of_type(given[param.name]))
         if not self.pure:
-            for clause in contract.requires:
+            for clause in self.context.contract(name).requires:
                 self.prove("precondition", self.formula(clause, given, given), span, f"{fn.origin or name} requires {clause.text}")
             self.check_decrease(name, given, span, text)
+
+    def changes(self, fn: Function, given: Mapping[str, Val]) -> dict[str, Val]:
+        """The arguments after a call: something is known about the changed ones only from the contract."""
         after = dict(given)
         for param in fn.params:
             if param.mode == "mut":
                 after[param.name] = self.unknown(param.name, param.ty)
                 self.assume(self.context.parameter_condition(fn, param.name, after[param.name]))
-        changed = [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
+        return after
+
+    def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], asserts: bool, span: Span) -> Val:
+        """The exits of a call, and its result."""
+        name = fn.name
+        after = self.changes(fn, given)
         if not self.pure:
-            self.raised(name, given, after, changed, asserts, span, text)
-        if plain:
+            self.raised(name, given, after, changed, asserts, span, self.context.source(span))
+        if not fn.procedure and not fn.lemma:
             terms = [given[p.name].term for p in fn.params]
             result = Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
         else:
             result = self.unknown(name, fn.result)
             self.assume(self.context.result_condition(fn, result))
             env = {**after, RESULT: result}
-            for clause in contract.ensures:
+            for clause in self.context.contract(name).ensures:
                 self.assume(self.formula(clause, env, given))
         for place, changed_name in changed:
             self.update(place, after[changed_name])
         return result
+
+    # --- gather -------------------------------------------------------------------------------------------------------------
+
+    def gather(self, value: ir.Each | ir.Gather, span: Span) -> Val:
+        """The children run one after the other, each to its own exit. The first exception of all is raised after the last child."""
+        def operands(call: ir.Call | ir.Each | ir.Gather) -> Iterator[ir.Arg]:
+            match call:
+                case ir.Gather(children):
+                    for child in children:
+                        yield from operands(child.call)
+                case ir.Call(args=args):
+                    yield from args
+                case ir.Each():
+                    yield from (a for a in call.args if not isinstance(a, int))
+                    yield from call.reads
+
+        def ready(call: ir.Call | ir.Each | ir.Gather, at: Span) -> Iterator[_Child]:
+            match call:
+                case ir.Gather(children):
+                    for child in children:
+                        yield from ready(child.call, child.span)
+                case ir.Call(function, args):
+                    fn = self.context.functions[function]
+                    given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
+                    self.admit(fn, given, at)
+                    yield _Child(fn, given, _changed(fn, args), call.asserts, at)
+                case ir.Each():
+                    yield self.ready_for_each(call, at)
+
+        def shaped(call: ir.Call | ir.Each | ir.Gather) -> Val:
+            return self.values.tuple([shaped(c.call) for c in call.children]) if isinstance(call, ir.Gather) else next(results)
+
+        self.separate([*operands(value)], span)
+        children = [*ready(value, span)]
+        found: list[Val] = []
+        for i, child in enumerate(children):
+            with self.sink() as exits:
+                found.append(self.outcome_for_each(child) if child.elements is not None else
+                             self.outcome(child.fn, child.given, child.changed, child.asserts, child.span))
+            after = self.state
+            for exit_ in exits:
+                self.state = exit_.state
+                for later in children[i + 1:]:
+                    self.any_outcome(later)
+                self.sinks[-1].append(replace(exit_, state=self.now))
+            self.state = after
+        results = iter(found)
+        return shaped(value)
+
+    def ready_for_each(self, call: ir.Each, span: Span) -> _Child:
+        fn = self.context.functions[call.function]
+        shared = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, call.args, strict=True) if not isinstance(a, int)}
+        positions = {p.name: a for p, a in zip(fn.params, call.args, strict=True) if isinstance(a, int)}
+
+        def given(element: Val) -> dict[str, Val]:
+            parts = {n: element if len(positions) == 1 else self.values.component(element, i) for n, i in positions.items()}
+            return {p.name: shared[p.name] if p.name in shared else self.values.coerce(parts[p.name], p.ty) for p in fn.params}
+
+        self.check_comprehension(call.elements, span, lambda: self.admit(fn, given(self.value(call.elements.parts[0])), span))
+        return _Child(fn, shared, (), call.asserts, span, self.image(Lazy(call.elements, self.now.env)), given)
+
+    def outcome_for_each(self, child: _Child) -> Val:
+        fn, elements, contract = child.fn, child.elements, self.context.contract(child.fn.name)
+        assert elements is not None and isinstance(elements.ty, ListOf)
+        count, element_type = self.theory.length(elements.term), elements.ty.elem
+
+        def one(k: Term) -> Mapping[str, Val]:
+            return child.arguments(Val(self.theory.at(elements.term, k), element_type))
+
+        for clause in contract.raises:
+            caught = not child.asserts and any(clause.exception in names for names in self.catching)
+            catching = self.catching
+            with self.aside(self.now, pure=False):
+                k = self.context.fresh("k", "Int")
+                self.assume(num(0) <= k, k < count)
+                given = one(k)
+                condition = self.context.raise_condition(self, fn.name, clause, given)
+                if not caught:
+                    self.prove(f"no {clause.exception}", not_(condition), child.span, self.context.source(child.span))
+                    continue
+                self.catching, self.state = catching, self.now.branch(condition)
+                if self.state is not None:
+                    error = self.unknown("error", Exc(clause.exception))
+                    if clause.then is not None:
+                        self.assume(self.formula(clause.then, {**given, RESULT: error}, given))
+                    self.leave("raise", error, clause.exception)
+        results = self.unknown("results", ListOf(fn.result))
+        self.assume(eq(self.theory.length(results.term), count))
+        self.depth += 1
+        k = var(f"k@{self.depth}", "Int")
+        inside = and_((num(0) <= k, k < count))
+        with self.aside(self.now.knowing(inside), pure=True):
+            given, result = one(k), Val(self.theory.at(results.term, k), fn.result)
+            known = and_((self.context.result_condition(fn, result),
+                          *(self.formula(c, {**given, RESULT: result}, given) for c in contract.ensures),
+                          *(not_(self.context.raise_condition(self, fn.name, c, given)) for c in contract.raises if c.condition is not None)))
+        self.depth -= 1
+        if known != TRUE:
+            self.assume(self.quantify("forall", [k], implies(inside, known)))
+        return results
+
+    def any_outcome(self, child: _Child) -> None:
+        """A child runs after another one has failed. It returns or raises, and only what it changes matters."""
+        if not child.changed:
+            return
+        fn, given, contract = child.fn, child.given, self.context.contract(child.fn.name)
+        after, result = self.changes(fn, given), self.unknown(fn.name, fn.result)
+        conditions = [self.context.raise_condition(self, fn.name, c, given) for c in contract.raises]
+        ways = [and_((*map(not_, conditions), self.context.result_condition(fn, result),
+                      *(self.formula(c, {**after, RESULT: result}, given) for c in contract.ensures)))]
+        for clause, condition in zip(contract.raises, conditions, strict=True):
+            error = self.unknown("error", Exc(clause.exception))
+            ways.append(and_((condition, self.formula(clause.then, {**after, RESULT: error}, given) if clause.then is not None else TRUE)))
+        self.assume(or_(ways))
+        for place, name in child.changed:
+            self.update(place, after[name])
 
     def argument(self, arg: ir.Arg, ty: Ty) -> Val:
         if not isinstance(ty, Fn):
@@ -1003,6 +1152,10 @@ class Executor:
         if op.name in ("all", "any"):
             return Val(self.quantifier(op), BOOL)
         if op.name == "trace":
+            return self.values.constant(None)
+        if op.name == "limit":
+            holds = and_(implies(test, num(1) <= part.term) for test, part in self.values.cases(self.value(op.args[0])) if part.ty == INT)
+            self.prove("limit is at least 1", holds, span, self.context.source(span))
             return self.values.constant(None)
         if op.name == "assume":
             if not self.pure:

@@ -10,7 +10,7 @@ import typing
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import cache
 from itertools import product
-from typing import Any
+from typing import Any, TypeIs
 
 import annotated_types
 
@@ -150,6 +150,8 @@ def checker(hint: Any) -> Callable[[Any], bool]:
         return lambda v: fields(v) and all(_satisfied(i, v) for i in own)
     if isinstance(hint, typing.TypeVar):
         return _is_value
+    if is_capability(hint):
+        return lambda v: all(callable(getattr(v, name, None)) for name in methods_of(hint))
     return lambda v: _exactly(v, hint)
 
 
@@ -184,6 +186,37 @@ def _holds(value: Any, bound: Any) -> bool:
             return bool(len(value) <= limit)
         case _:
             return True
+
+
+def is_capability(hint: Any) -> TypeIs[type]:
+    """Whether an annotation names a `Capability` class."""
+    return isinstance(hint, type) and bool(getattr(hint, "_is_protocol", False))
+
+
+def capability_of(hint: Any) -> type | None:
+    """The `Capability` class of a parameter, also under `Mut`."""
+    found = _resolved(hint)
+    return found if is_capability(found) else None
+
+
+def methods_of(capability: type) -> list[str]:
+    members: Mapping[str, object] = vars(capability)
+    return [n for n, v in members.items() if isinstance(v, types.FunctionType) and not n.startswith("_")]
+
+
+@cache
+def _stand_in(capability: type) -> type:
+    """A class for a capability whose methods are the ones of the declaration. All its objects are alike."""
+    def equal(one: object, other: object) -> bool:
+        return type(one) is type(other)
+
+    def number(_: object) -> int:
+        return 0
+
+    def shown(_: object) -> str:
+        return f"{capability.__name__}()"
+
+    return type(capability.__name__, (capability,), {"__eq__": equal, "__hash__": number, "__repr__": shown})
 
 
 class Values:
@@ -230,6 +263,8 @@ class Values:
                 yield from (v for v in objects if all(_satisfied(i, v) for i in own)) if own else objects
         elif isinstance(hint, enum.EnumType):
             yield from hint if size == 0 else ()
+        elif is_capability(hint):
+            yield from (_stand_in(hint)(),) if size == 0 else ()
         elif hint is type(None):
             yield from (None,) if size == 0 else ()
         elif hint is bool:
@@ -320,6 +355,8 @@ class Values:
             return tuple(self.random(a, rng, depth + 1) for a in args)
         if isinstance(hint, enum.EnumType):
             return rng.choice([*hint])
+        if is_capability(hint):
+            return _stand_in(hint)()
         if hint is type(None):
             return None
         if hint is bool:

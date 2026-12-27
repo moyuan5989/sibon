@@ -1,4 +1,5 @@
 """Calls from ordinary Python: what `guarded` lets through, and what goes wrong without it."""
+import asyncio
 import importlib.util
 import subprocess
 import sys
@@ -257,3 +258,106 @@ def test_clone_shares_nothing() -> None:
     parts = [copied[0][0], copied[0][1], copied[1]["a"], copied[2].items]
     assert len({id(p) for p in [*parts, row]}) == 5
     assert copied[3] is not value[3]
+
+
+# --- capabilities -------------------------------------------------------------------------------------------------------
+
+HOST = """\
+# adder: 2027
+from typing import Protocol
+
+from adder import SPEC, Capability, Mut, ensures, mutating, raises, requires
+from adder.aio import gather
+
+
+class Down(Exception):
+    pass
+
+
+class Meter(Capability, Protocol):
+    async def read(self, name: str) -> int:
+        if SPEC:
+            requires(name != "")
+            raises(Down)
+            ensures(lambda n: n >= 0)
+        raise NotImplementedError
+
+    @mutating
+    def step(self, by: int = 1) -> int:
+        if SPEC:
+            ensures(lambda n: n >= by)
+        raise NotImplementedError
+
+
+async def both(meter: Meter, a: str, b: str) -> int:
+    if SPEC:
+        requires(a != "" and b != "")
+        raises(Down)
+        ensures(lambda n: n >= 0)
+    x, y = await gather(meter.read(a), meter.read(b))
+    return x + y
+
+
+def steps(one: Mut[Meter], two: Mut[Meter]) -> int:
+    if SPEC:
+        ensures(lambda n: n >= 2)
+    a = one.step()
+    b = two.step()
+    return a + b
+"""
+
+
+class Device:
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+
+    def _next(self) -> Any:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    async def read(self, name: str) -> Any:
+        return self._next()
+
+    def step(self, by: int = 1) -> Any:
+        return self._next()
+
+
+@pytest.fixture(scope="module")
+def host(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
+    src = SourceFile("host.py", HOST)
+    assert [d.render() for d in check(src)] == []
+    assert {r.verdict for r in prove(src)} == {"proved", "trusted"}
+    path = tmp_path_factory.mktemp("host") / "host.py"
+    path.write_text(HOST)
+    spec = importlib.util.spec_from_file_location("host_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_async_functions_are_checked_by_the_call(host: ModuleType) -> None:
+    assert asyncio.run(guarded(host.both)(Device(2), "a", "b")) == 4
+    with pytest.raises(BrokenContract, match="requires"):
+        guarded(host.both)(Device(2), "", "b")
+    with pytest.raises(BrokenContract):
+        guarded(host.both)(object(), "a", "b")
+
+
+def test_answers_of_a_host_are_checked(host: ModuleType) -> None:
+    with pytest.raises(host.Down):
+        asyncio.run(guarded(host.both)(Device(host.Down()), "a", "b"))
+    for answer in (-1, True, "1", None, KeyError("a")):
+        with pytest.raises(BrokenContract, match="its contract does not allow"):
+            asyncio.run(guarded(host.both)(Device(answer), "a", "b"))
+    assert guarded(host.steps)(Device(1), Device(3)) == 4
+    with pytest.raises(BrokenContract, match="returned 0"):
+        guarded(host.steps)(Device(1), Device(0))
+
+
+def test_a_changing_capability_is_not_shared(host: ModuleType) -> None:
+    device = Device(1)
+    with pytest.raises(BrokenContract):
+        guarded(host.steps)(device, device)

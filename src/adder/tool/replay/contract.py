@@ -10,9 +10,9 @@ from typing import Any
 
 from adder import Mut
 from adder.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
-from adder.tool.replay.values import BARE, Table
+from adder.tool.replay.values import BARE, Table, is_capability
 from adder.tool.source import SourceFile, Span
-from adder.tool.surface.blocks import contract_block
+from adder.tool.surface.blocks import FunctionNode, contract_block
 
 SHOWN = 200                                     # characters of a value in a message
 type Arguments = list[Any]
@@ -59,12 +59,13 @@ class Contract:
     Clauses are functions of the arguments at entry, the arguments now, and the result or the exception.
     """
 
-    def __init__(self, src: SourceFile, name: str, node: ast.FunctionDef, namespace: dict[str, Any]) -> None:
+    def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any]) -> None:
         self.src = src
         self.name = name
-        self.trusted = decorated(node, "trusted")
         self.namespace = namespace
         owner, _, method = name.rpartition(".")
+        self.declared = is_capability(namespace.get(owner))     # every call can have another answer
+        self.trusted = self.declared or decorated(node, "trusted")
         self.function: Callable[..., Any] = getattr(namespace[owner], method) if owner else namespace[name]
         self.params = parameters(node)
         self.keywords = [a.arg for a in node.args.kwonlyargs]
@@ -94,6 +95,7 @@ class Contract:
         return Clause(self.src.span(expr), self.src.segment(expr), eval(compile(whole, self.src.path, "eval"), self.namespace))
 
     def call(self, args: Arguments) -> Any:
+        """The result, or the coroutine of an async function."""
         count = len(args) - len(self.keywords)
         return self.function(*args[:count], **dict(zip(self.keywords, args[count:], strict=True)))
 

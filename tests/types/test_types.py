@@ -28,9 +28,31 @@ from typing import Annotated, Protocol, assert_never
 from annotated_types import Ge, MinLen
 
 from adder import (
-    SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires, trace,
+    SPEC, Capability, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires, trace,
     trusted,
 )
+from adder.aio import gather, gather_all
+
+
+class Clock(Capability, Protocol):
+    def now(self) -> int:
+        raise NotImplementedError
+
+    @mutating
+    def tick(self, by: int) -> int:
+        raise NotImplementedError
+
+    async def sleep(self, n: int) -> int:
+        raise NotImplementedError
+
+
+async def one(x: int) -> int:
+    return x
+
+
+async def grow(xs: Mut[list[int]], x: int) -> int:
+    xs.append(x)
+    return x
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +142,7 @@ def codes(body: str) -> list[str]:
 # (code, rejected, accepted)
 PAIRS: list[tuple[str, str, str]] = [
     ("U001", "def f(xs: bytes) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
-    ("U001", "async def f() -> int:\n    return 0", "def f() -> int:\n    return 0"),
+    ("U001", "@trusted\nasync def f() -> int:\n    return 0", "async def f() -> int:\n    return 0"),
     ("U001", "class Sized(Protocol):\n    def size(self) -> int: ...", "@dataclass(slots=True)\nclass Sized:\n    size: int"),
     ("U001", "def f(xs: list[Annotated[int, Ge(0)]]) -> int:\n    return 0",
      "def f(xs: tuple[Annotated[int, Ge(0)], ...]) -> int:\n    return 0"),
@@ -538,3 +560,36 @@ def test_operations_match_the_specification() -> None:
     assert set(table.methods(TupleOf(BOOL))) == set(table.methods(SeqView(BOOL))) == {"count", "index"}
     assert set(table.methods(MapView(STR, INT))) == {"get", "keys", "values", "items"}
     assert table.methods(SetOf(INT, True)).keys() == {n for n, m in table.methods(SetOf(INT)).items() if not m.procedure}
+
+
+ASYNC: list[tuple[str, str, str]] = [
+    ("S131", "async def f(c: Clock) -> int:\n    x = c.sleep(1)\n    return x", "async def f(c: Clock) -> int:\n    x = await c.sleep(1)\n    return x"),
+    ("S131", "async def f(c: Clock) -> None:\n    c.sleep(1)", "async def f(c: Clock) -> None:\n    await c.sleep(1)"),
+    ("S131", "async def f(xs: list[int]) -> int:\n    return await last(xs)", "async def f(xs: list[int]) -> int | None:\n    return last(xs)"),
+    ("S131", "async def f(xs: list[int]) -> None:\n    await gather(one(1), last(xs))", "async def f() -> None:\n    await gather(one(1), one(2))"),
+    ("S404", "class D(Capability, Protocol):\n    def now(self) -> int:\n        return 1",
+     "class D(Capability, Protocol):\n    def now(self) -> int:\n        raise NotImplementedError"),
+    ("S406", "def f(c: Clock) -> Clock:\n    return c", "def f(c: Clock) -> int:\n    return c.now()"),
+    ("S406", "def f(c: Clock | None) -> int:\n    return 0", "def f(c: Clock) -> int:\n    return 0"),
+    ("S406", "@dataclass(slots=True)\nclass D:\n    c: Clock", "@dataclass(slots=True)\nclass D:\n    c: int"),
+    ("S406", "def f(c: Clock) -> int:\n    d = c\n    return 0", "def f(c: Clock) -> int:\n    d = c.now()\n    return d"),
+    ("S406", "def f(c: Clock) -> int:\n    return len([c])", "def f(c: Clock) -> int:\n    t = c.now()\n    return len([t])"),
+    ("S406", "def f() -> int:\n    c = Clock()\n    return 0", "def f(c: Clock) -> int:\n    return 0"),
+    ("S411", "def f(c: Clock, d: Clock) -> bool:\n    return c == d", "def f(c: Clock, d: Clock) -> bool:\n    t = c.now()\n    return t == 1"),
+    ("S414", "def f(c: Clock) -> int:\n    return c.later()", "def f(c: Clock) -> int:\n    return c.now()"),
+    ("S416", "def f(c: Clock) -> int:\n    return c.now() + 1", "def f(c: Clock) -> int:\n    t = c.now()\n    return t + 1"),
+    ("S417", "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=one)", "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=abs)"),
+    ("S424", "def f(c: Clock) -> int:\n    if SPEC:\n        ensures(lambda r: r == c.now())\n    return c.now()",
+     "def f(c: Clock) -> int:\n    if SPEC:\n        ensures(lambda r: r == r)\n    return c.now()"),
+    ("S424", "@ghost\nasync def f() -> int:\n    return 1", "@ghost\ndef f() -> int:\n    return 1"),
+    ("S427", "class D(Capability, Protocol):\n    def put(self, xs: list[int]) -> None:\n        raise NotImplementedError",
+     "class D(Capability, Protocol):\n    def put(self, xs: tuple[int, ...]) -> None:\n        raise NotImplementedError"),
+    ("U001", "async def f(xs: Mut[list[int]]) -> None:\n    await gather_all(grow(xs, i) for i in range(2))",
+     "async def f() -> None:\n    await gather_all(one(i) for i in range(2))"),
+]
+
+
+@pytest.mark.parametrize(("code", "rejected", "accepted"), ASYNC, ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(ASYNC)])
+def test_effects(code: str, rejected: str, accepted: str) -> None:
+    assert code in codes(rejected)
+    assert codes(accepted) == []

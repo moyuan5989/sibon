@@ -32,11 +32,13 @@ from typing import Any, cast
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from adder.tool.replay.failure import Claim, Failure  # noqa: E402
+from adder.tool.replay.instrument import FUNCTIONS  # noqa: E402
 from adder.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
 from adder.tool.replay.triage import recursive_callees  # noqa: E402
 from adder.tool.replay.values import Values  # noqa: E402
 from adder.tool.source import SourceFile  # noqa: E402
 from adder.tool.stages import check, deep_recursion  # noqa: E402
+from adder.tool.surface.blocks import FunctionNode  # noqa: E402
 from adder.tool.types.check import check_types  # noqa: E402
 from adder.tool.types.ty import is_value  # noqa: E402
 from adder.tool.vc import execute, module, state, verify  # noqa: E402
@@ -49,7 +51,7 @@ GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flo
 PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
 RUNS = 150
 STEPS, FEW_STEPS = 1_000_000, 10_000            # of a run that should end, and of one that may not
-type Function = ast.FunctionDef
+type Function = FunctionNode
 
 _COMPARISONS: tuple[type[ast.cmpop], ...] = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
 _ARITHMETIC: tuple[type[ast.operator], ...] = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)
@@ -261,9 +263,10 @@ def limit(seconds: float) -> Generator[None]:
 
 
 def functions_of(tree: ast.Module) -> list[tuple[str, Function]]:
-    found = [(n.name, n) for n in tree.body if isinstance(n, ast.FunctionDef)]
+    """The functions and the methods, except the ones that a host implements."""
+    found: list[tuple[str, Function]] = [(n.name, n) for n in tree.body if isinstance(n, FUNCTIONS)]
     return found + [(f"{c.name}.{n.name}", n) for c in tree.body if isinstance(c, ast.ClassDef)
-                    for n in c.body if isinstance(n, ast.FunctionDef)]
+                    if not any(isinstance(b, ast.Name) and b.id == "Protocol" for b in c.bases) for n in c.body if isinstance(n, FUNCTIONS)]
 
 
 def mutant(rng: random.Random) -> tuple[str, str]:

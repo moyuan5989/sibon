@@ -448,11 +448,24 @@ class BorrowChecker:
                 return self.loaded(arg, span)
             case ir.Op(args=args) | ir.Call(args=args) | ir.CallValue(args=args) | ir.Build(args=args):
                 self.activate(args, span)
+            case ir.Each() | ir.Gather():
+                self.activate(self.gathered(value, span), span)
             case ir.Comprehension():
                 self.comprehension(value, 0, span)
             case ir.Old():
                 raise AssertionError("specifications are not lowered with the program")
         return OWNED
+
+    def gathered(self, value: ir.Call | ir.Each | ir.Gather, span: Span) -> tuple[ir.Arg, ...]:
+        """The operands of all children: they are borrowed at the same time."""
+        match value:
+            case ir.Call(args=args):
+                return args
+            case ir.Each():
+                self.comprehension(value.elements, 0, span)
+                return *(a for a in value.args if not isinstance(a, int)), *value.reads
+            case ir.Gather():
+                return tuple(a for child in value.children for a in self.gathered(child.call, span))
 
     def comprehension(self, value: ir.Comprehension, depth: int, span: Span) -> None:
         if depth == len(value.clauses):

@@ -4,7 +4,7 @@
 # source: docs/research/06_async_review.md AA2
 # cause: effect-order
 # stage: types
-# expect: reject
+# expect: S416
 # fix: DESIGN 4.4, a procedure call (Mut or capability parameter, capability method, async) only in statement position
 # cpython: the call order over a frozenset differs between processes; under python -O checked makes no call
 # model: the call sequence is an observable, so it must be fixed

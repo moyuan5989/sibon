@@ -63,6 +63,50 @@ Ordinary Python imports an Adder module and calls it. Nothing checks `requires` 
 `split = guarded(payout.split)`, with `guarded` from `adder.guard`. It raises `BrokenContract` instead of calling the
 function with arguments that the proof does not cover.
 
+## Capabilities and async
+
+Input and output go through a parameter whose class is a capability. The host implements it in ordinary Python.
+
+```python
+from typing import Protocol
+
+from adder import SPEC, Capability, ensures, raises
+from adder.aio import gather, gather_all
+
+
+class Down(Exception):
+    pass
+
+
+class Http(Capability, Protocol):
+    async def get(self, url: str) -> str:      # contract and `raise NotImplementedError`, nothing else
+        if SPEC:
+            raises(Down)
+        raise NotImplementedError
+
+
+async def size(http: Http, url: str) -> int:
+    if SPEC:
+        raises(Down)
+        ensures(lambda n: n >= 0)
+    body = await http.get(url)
+    return len(body)
+
+
+async def sizes(http: Http, urls: list[str]) -> list[int]:
+    if SPEC:
+        raises(Down)
+        ensures(lambda r: len(r) == len(urls))
+    return await gather_all((size(http, u) for u in urls), limit=8)
+```
+
+- A call with an effect is a statement of its own: `t = clock.now()`, then use `t`. Two calls can give two answers.
+- A capability is only passed on: no field, no return value, no `Http | None`. A method with `@mutating` needs `Mut[Http]`.
+- Await a coroutine at once, or write it directly in `gather(f(x), g(y))` or `gather_all(f(x) for x in xs)`.
+- Arguments of the calls in `gather` cannot raise. Compute them in statements before it.
+- Two calls in one `gather` cannot share a value that one of them changes. In `gather_all`, return new values.
+- Keep decisions in ordinary functions and call them from the async ones. They are easier to prove and to test.
+
 ## Where specifications go
 
 ```python

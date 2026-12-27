@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from adder import SPEC, Mut, Own, clone, invariant, mutating, old, raises
+from adder.aio import gather, gather_all
 
 
 @dataclass(slots=True)
@@ -56,6 +57,18 @@ def app(g: Callable[[int], int], n: int) -> int:
     return g(n)
 
 
+async def add(xs: Mut[list[int]], x: int) -> None:
+    xs.append(x)
+
+
+async def size(xs: list[int]) -> int:
+    return len(xs)
+
+
+async def keep(xs: Own[list[int]]) -> int:
+    return len(xs)
+
+
 """
 
 
@@ -82,6 +95,14 @@ OWN = "xs: Own[list[int]]"
 
 # (code, rejected, accepted)
 PAIRS: list[tuple[str, str, str]] = [
+    ("S501", "async " + f(OWN, "n = await keep(xs)", "return n + len(xs)"), "async " + f(OWN, "n = len(xs)", "m = await keep(xs)", "return n + m")),
+    ("S503", "async " + f("xs: Mut[list[int]]", "await gather(add(xs, 1), add(xs, 2))", "return 0"),
+     "async " + f("xs: Mut[list[int]], ys: Mut[list[int]]", "await gather(add(xs, 1), add(ys, len(xs)))", "return 0")),
+    ("S503", "async " + f("xs: Mut[list[int]]", "await gather(add(xs, 1), gather(size([1]), size(xs)))", "return 0"),
+     "async " + f("xs: Mut[list[int]]", "await gather(add(xs, 1), gather(size([1]), size([2])))", "return 0")),
+    ("S503", "async " + f(GRID, "await gather(add(grid[0], 1), gather_all(size(r) for r in grid))", "return 0"),
+     "async " + f(f"{GRID}, ys: Mut[list[int]]", "await gather(add(ys, 1), gather_all(size(r) for r in grid))", "return 0")),
+    ("S503", "async " + f(OWN, "await gather(keep(xs), size(xs))", "return 0"), "async " + f(OWN, "await gather(size(xs), size(xs))", "return 0")),
     ("S501", f(OWN, "ys = xs", "return len(xs) + len(ys)"), f(OWN, "ys = clone(xs)", "return len(xs) + len(ys)")),
     ("S501", f(OWN, "n = drain(xs)", "return n + len(xs)"), f(OWN, "n = len(xs)", "return n + drain(xs)")),
     ("S501", f(f"{OWN}, c: bool", "if c:", "    _ = drain(xs)", "return len(xs)"),

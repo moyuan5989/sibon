@@ -1,4 +1,4 @@
-# Known limits of version 0.1
+# Known limits of version 0.2
 
 A limit here means that something is not provable, not available or slow. If Adder says `proved` for something that is
 false, or a checked program behaves differently in CPython, that is a bug: please report it.
@@ -9,12 +9,15 @@ The checker reports these with `U001` and says what to write instead.
 
 | missing | use |
 |---|---|
-| `async`, `with`, capabilities | keep input, output and scheduling in ordinary Python, and call Adder functions from there |
-| `Protocol`, generic classes and methods, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
+| `with`, `async with` | keep resources in ordinary Python, and pass a capability in |
+| implementing or wrapping a capability | implement it in ordinary Python |
+| `Mut` and `Own` arguments, `gather` and `gather_all` inside `gather_all` | an async function that returns the new values, or that contains the inner `gather` |
+| `Protocol` without `Capability`, generic classes and methods, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
 | `bytes`, `frozendict`, `Literal`, `NewType` | `tuple[int, ...]`, a tuple of pairs, an `Enum`, a data class with one field |
 | `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
 | methods of enums, `Color(value)` | a function with a `match` |
 | `@trusted` methods | a `@trusted` function that takes the object |
+| `@trusted` async functions | a capability with an `async` method |
 
 There are no floating-point numbers, generators, nested functions, inheritance or `*args`. That is a decision, not a gap.
 
@@ -41,6 +44,13 @@ These pass `adder check`, and `--level L3` reports them as `unsupported`.
 
 A refined type inside a list, dict or set, such as `list[Annotated[int, Ge(0)]]`, is reported with `U001`. Use a tuple, or
 write `all(x >= 0 for x in xs)` in the contract.
+
+## Capabilities and async
+
+- The contract of a capability is an assumption, also the claim that every call ends. `adder check` lists the functions that
+  rely on it. `guarded` checks the answers of a host, but not how long they take.
+- A capability has no state in a proof. That a read gives what was written before cannot be said.
+- Nothing is proved about cancellation, timeouts and the time a call takes.
 
 ## Ownership
 

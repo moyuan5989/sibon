@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from adder.tool.types.symbols import Module
 from adder.tool.types.ty import (
-    Choice, DictOf, Exc, Fn, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var, runtime_class, show,
+    Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var, runtime_class, show,
 )
 from adder.tool.vc.maps import declare_map
 from adder.tool.vc.sets import declare_set
@@ -104,7 +104,7 @@ class Theory:
                 if TEXT not in self.elements:
                     self.sequence(TEXT, INT)
                 return TEXT
-            case Prim("None"):
+            case Prim("None") | Cap():                          # nothing can be said about a capability
                 self.datatypes.setdefault(NONE_SORT, (Constructor("none", ()),))
                 return NONE_SORT
             case ListOf(elem) | TupleOf(elem) | SeqView(elem):

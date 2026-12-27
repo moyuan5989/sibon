@@ -6,15 +6,16 @@ import copy
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from types import EllipsisType
 from typing import Literal, TypeIs
 
 from adder.tool.diag import Fix
 from adder.tool.source import SourceFile
-from adder.tool.surface.blocks import FunctionNode, contract_block
+from adder.tool.surface.blocks import FunctionNode, body_after_docstring, contract_block
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
     indistinguishable, is_value, members, runtime_class, show, union,
 )
 
@@ -24,9 +25,9 @@ UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Literal", "NewType", "Set
                                "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
 # What to write instead of a part of the language that this version does not have.
 INSTEAD = {
-    "Protocol classes": "take a `Callable` parameter, or a union of data classes",
+    "Protocol classes without `Capability`": "take a `Callable` parameter, or a union of data classes",
     "generic classes": "write the class for one type",
-    "async functions": "keep `async` code in an ordinary Python module that calls this one",
+    "`@trusted` async functions": "take a capability with an `async` method",
     "`with`": "open and close resources in an ordinary Python module, or in the body of a `@trusted` function",
     "generic type aliases": "write the type out",
     "generic methods": "write a function",
@@ -112,6 +113,7 @@ class Function:
     raises: bool = False            # its contract declares an exception
     partial: bool = False           # it has a precondition or a refined parameter
     invariant: bool = False         # what holds for every object of its class
+    is_async: bool = False
     supported: bool = True
     types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one kind of call
     origin: str | None = None       # the generic function that this is an instance of
@@ -125,8 +127,19 @@ class Function:
         return [p.name for p in self.node.type_params if isinstance(p, ast.TypeVar)]
 
     @property
+    def declared(self) -> bool:
+        """A method of a capability: the host implements it."""
+        owner = self.params[0].ty if self.params else None
+        return isinstance(owner, Cap) and self.name.startswith(f"{owner.name}.")
+
+    @property
+    def effect(self) -> bool:
+        """Its result is not determined by its arguments."""
+        return self.is_async or any(isinstance(p.ty, Cap) for p in self.params)
+
+    @property
     def procedure(self) -> bool:
-        return any(p.mode == "mut" for p in self.params)
+        return self.effect or any(p.mode == "mut" for p in self.params)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +160,17 @@ class RecordInfo:
 
     def field_type(self, name: str) -> Ty | None:
         return next((f.ty for f in self.fields if f.name == name), None)
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilityInfo:
+    name: str
+    node: ast.ClassDef
+    methods: dict[str, Function] = field(default_factory=dict[str, Function])
+
+    @property
+    def ty(self) -> Cap:
+        return Cap(self.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +204,7 @@ class Module:
     functions: dict[str, Function] = field(default_factory=dict[str, Function])
     records: dict[str, RecordInfo] = field(default_factory=dict[str, RecordInfo])
     enums: dict[str, EnumInfo] = field(default_factory=dict[str, EnumInfo])
+    capabilities: dict[str, CapabilityInfo] = field(default_factory=dict[str, CapabilityInfo])
     exceptions: dict[str, ExceptionInfo] = field(default_factory=lambda: dict(BUILTIN_EXCEPTIONS))
     constants: dict[str, Ty] = field(default_factory=dict[str, Ty])
     constant_nodes: list[ast.Assign | ast.AnnAssign] = field(default_factory=list[ast.Assign | ast.AnnAssign])
@@ -195,7 +220,8 @@ class Module:
     @property
     def everything(self) -> dict[str, Function]:
         """The functions, their instances, and the methods."""
-        return self.functions | {m.name: m for info in self.records.values() for m in info.methods.values()}
+        classes: list[RecordInfo | CapabilityInfo] = [*self.records.values(), *self.capabilities.values()]
+        return self.functions | {m.name: m for info in classes for m in info.methods.values()}
 
 
 def loop_counter(stmt: ast.For) -> str | None:
@@ -262,12 +288,13 @@ class Collector:
         for name in self._alias_nodes:
             self._alias(name)
         for cls in classes:
-            self._collect_fields(cls)
+            if cls.name not in self.module.capabilities:
+                self._collect_fields(cls)
         self._check_finite()
         for fn in functions:
             self.module.functions[fn.name] = self._signature(fn, None)
         for cls in classes:
-            info = self.module.records.get(cls.name)
+            info = self.module.records.get(cls.name) or self.module.capabilities.get(cls.name)
             if info is not None:
                 self._collect_methods(info)
         return self.module
@@ -356,8 +383,12 @@ class Collector:
         elif [self.module.vocabulary.get(b) for b in bases] == ["Enum"]:
             self.module.enums[node.name] = EnumInfo(node.name, node, self._members(node))
             return
+        elif [self.module.vocabulary.get(b) for b in bases] == ["Capability", "Protocol"]:
+            self.module.capabilities[node.name] = CapabilityInfo(node.name, node)
+            classes.append(node)
+            return
         else:
-            what = "Protocol classes"
+            what = "Protocol classes without `Capability`"
         self.module.unsupported.add(node.name)
         self.reporter.later(node, what)
 
@@ -432,11 +463,13 @@ class Collector:
             else ast.Call(factory, [], [])
         return ast.copy_location(made, call)
 
-    def _collect_methods(self, info: RecordInfo) -> None:
+    def _collect_methods(self, info: RecordInfo | CapabilityInfo) -> None:
         for stmt in info.node.body:
+            if isinstance(info, CapabilityInfo) and isinstance(stmt, ast.AnnAssign):
+                self.report("S404", stmt, "a capability has methods and no fields; its state belongs to the host")
             if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if stmt.name in info.methods or info.field_type(stmt.name) is not None:
+            if stmt.name in info.methods or isinstance(info, RecordInfo) and info.field_type(stmt.name) is not None:
                 self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
             info.methods[stmt.name] = self._signature(stmt, info.ty)
 
@@ -480,7 +513,7 @@ class Collector:
         """A copy of a generic function for some types."""
         return self._signature(copy.deepcopy(fn.node), None, name, types)
 
-    def _signature(self, node: FunctionNode, owner: Record | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
+    def _signature(self, node: FunctionNode, owner: Record | Cap | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
         types = types or self._type_parameters(node)
         self.type_names = dict(zip([p.name for p in node.type_params if isinstance(p, ast.TypeVar)], types, strict=True))
         try:
@@ -489,18 +522,20 @@ class Collector:
             self.type_names = {}
         return replace(made, types=types, name=instance or made.name, origin=node.name if instance is not None else None)
 
-    def _function(self, node: FunctionNode, owner: Record | None) -> Function:
+    def _function(self, node: FunctionNode, owner: Record | Cap | None) -> Function:
         name = node.name if owner is None else f"{owner.name}.{node.name}"
-        unsupported = "async functions" if isinstance(node, ast.AsyncFunctionDef) \
-            else "generic methods" if node.type_params and owner is not None else None
+        unsupported = "generic methods" if node.type_params and owner is not None else None
         decorators = decorator_names(node)
         for decorator in decorators:
             if decorator not in SUPPORTED_DECORATORS and (owner is None or decorator not in METHOD_DECORATORS):
                 unsupported = f"`@{decorator}`" if decorator not in METHOD_DECORATORS else f"`@{decorator}` on a function"
+        is_async = isinstance(node, ast.AsyncFunctionDef)
         lemma, trusted, mutating = "lemma" in decorators, "trusted" in decorators, "mutating" in decorators
         ghost = lemma or "ghost" in decorators
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
+        if trusted and is_async:
+            unsupported = "`@trusted` async functions"
         if unsupported is not None:
             self.reporter.later(node, unsupported)
             return Function(name, node, (), UNKNOWN, supported=False)
@@ -524,25 +559,40 @@ class Collector:
             result: Ty = UNKNOWN
         else:
             result = self.value_type(node.returns)
+        if isinstance(owner, Cap):
+            self._check_declaration(node, decorators)
+            trusted = True                                      # the host implements it
         if trusted:
             shared = [(a.annotation or a, p.ty) for a, p in zip(args.posonlyargs + args.args + args.kwonlyargs, params, strict=True)]
-            for where, ty in (*shared, (node.returns or node, result)):
+            for where, ty in (*(shared[1:] if isinstance(owner, Cap) else shared), (node.returns or node, result)):
                 if ty != UNKNOWN and not is_value(ty):
                     self.report("S427", where, f"`{show(ty)}` is not a value; `{node.name}` could keep or change it unseen")
         if lemma and result not in (NONE, UNKNOWN):
             self.report("S424", node, "a lemma returns None")
-        if ghost and any(p.mode != "ro" for p in params):
-            self.report("S424", node, "a ghost function has no Mut or Own parameter")
-        if mutating and owner is not None and not owner.mutable:
+        if ghost and (is_async or any(p.mode != "ro" or isinstance(p.ty, Cap) for p in params)):
+            self.report("S424", node, "a ghost function is not async and has no Mut, Own or capability parameter")
+        if mutating and isinstance(owner, Record) and not owner.mutable:
             self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return `replace(self, ...)`")
         block = contract_block(node)
-        if "invariant" in decorators and (mutating or ghost or len(params) != 1 or result != BOOL or block is not None):
+        if "invariant" in decorators and (mutating or ghost or is_async or len(params) != 1 or result != BOOL or block is not None):
             self.report("S424", node, "a class invariant takes only `self`, returns `bool`, and has no contract")
         clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
         return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined,
-                        "invariant" in decorators)
+                        "invariant" in decorators, is_async)
+
+    def _check_declaration(self, node: FunctionNode, decorators: Sequence[str]) -> None:
+        """A method of a capability has a contract, and a body that never runs."""
+        if [d for d in decorators if d != "mutating"]:
+            self.report("S424", node, "a method of a capability can only be `@mutating`")
+        body = body_after_docstring(node.body)
+        rest = body[1:] if contract_block(node) is not None else body
+        match rest:
+            case [] | [ast.Raise(exc=ast.Name(id="NotImplementedError"))] | [ast.Expr(value=ast.Constant(value=EllipsisType()))]:
+                pass
+            case _:
+                self.report("S404", node, f"the host implements `{node.name}`; here its body is a contract and `raise NotImplementedError`")
 
     def _is_refined(self, arg: ast.arg) -> bool:
         """Whether a parameter annotation restricts the values of its type, directly or through an alias."""
@@ -555,9 +605,15 @@ class Collector:
         if ann is None:
             self.report("S404", arg, f"the parameter `{arg.arg}` needs an annotation")
             return UNKNOWN, "ro"
+        capability = self._capability(ann)
+        if capability is not None:
+            return capability, "ro"
         head = self._head(ann)
         if not isinstance(ann, ast.Subscript) or head not in PARAMETER_TYPES:
             return self.value_type(ann), "ro"
+        capability = self._capability(ann.slice)
+        if capability is not None and head == "Mut":
+            return capability, "mut"
         if head in ("Mut", "Own"):
             ty = self.value_type(ann.slice)
             if is_value(ty) and ty != UNKNOWN:
@@ -574,6 +630,10 @@ class Collector:
         if head == "Sequence":
             return SeqView(types[0]), "ro"
         return MapView(self._key(types[0], parts[0]), types[1]), "ro"
+
+    def _capability(self, ann: ast.expr) -> Cap | None:
+        info = self.module.capabilities.get(ann.id) if isinstance(ann, ast.Name) else None
+        return info.ty if info is not None else None
 
     def _callable(self, ann: ast.Subscript) -> Ty:
         parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else []
@@ -641,6 +701,9 @@ class Collector:
         if name in module.enums:
             return module.enums[name].ty, False
         if name in module.unsupported:
+            return UNKNOWN, False
+        if name in module.capabilities:
+            self.report("S406", ann, f"the capability `{name}` can only be passed on: it is the whole annotation of a parameter, or `Mut[{name}]`")
             return UNKNOWN, False
         if name in module.exceptions:
             self.report("S404", ann, f"`{name}` is an exception class; exceptions are raised, not passed around")

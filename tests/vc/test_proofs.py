@@ -43,8 +43,8 @@ def open_goals(report: Report) -> list[str]:
 def test_correct_programs_are_proved(path: Path) -> None:
     text = path.read_text()
     found = reports(text)
-    assert {n: (r.verdict, r.reason, open_goals(r)) for n, r in found.items() if r.verdict != "proved"} == {}
-    for name in found.keys() - {"<module>"}:
+    assert {n: (r.verdict, r.reason, open_goals(r)) for n, r in found.items() if r.verdict not in ("proved", "trusted")} == {}
+    for name in sorted(n for n, r in found.items() if n != "<module>" and r.verdict == "proved"):
         wrong, runs = false_claim(name, text, random.Random(name))
         assert wrong is None and runs > 10, (name, wrong, runs)
 

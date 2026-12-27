@@ -129,6 +129,8 @@ class Context:
     def raise_condition(self, executor: Executor, name: str, clause: Raises, given: Mapping[str, Val]) -> Term:
         if clause.condition is not None:
             return executor.formula(clause.condition, given, given)
+        if self.functions[name].effect:
+            return self.fresh(f"raises.{clause.exception}", BOOL)
         return self.theory.opaque(f"raises.{name}.{clause.exception}", [v.term for v in given.values()], BOOL)
 
     def recursive(self, caller: str, callee: str) -> bool:

@@ -8,24 +8,24 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from adder.tool.source import SourceFile, Span
-from adder.tool.surface.blocks import contract_block, is_spec_block, loop_block
+from adder.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block
 from adder.tool.types.symbols import loop_counter
 
+FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 BEFORE, MEASURE, MONITOR = "_adder_before", "_adder_measure", "_adder"
 
 
-def functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
+def functions(tree: ast.Module) -> dict[str, FunctionNode]:
     """The functions and methods of a module by their qualified names."""
-    found = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    return found | {f"{c.name}.{n.name}": n for c in tree.body if isinstance(c, ast.ClassDef)
-                    for n in c.body if isinstance(n, ast.FunctionDef)}
+    found: dict[str, FunctionNode] = {n.name: n for n in tree.body if isinstance(n, FUNCTIONS)}
+    return found | {f"{c.name}.{n.name}": n for c in tree.body if isinstance(c, ast.ClassDef) for n in c.body if isinstance(n, FUNCTIONS)}
 
 
-def parameters(node: ast.FunctionDef) -> list[str]:
+def parameters(node: FunctionNode) -> list[str]:
     return [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
 
 
-def decorated(node: ast.FunctionDef, name: str) -> bool:
+def decorated(node: FunctionNode, name: str) -> bool:
     return any(isinstance(d, ast.Name) and d.id == name for d in node.decorator_list)
 
 
@@ -89,12 +89,12 @@ _PLAIN = frozenset({"int", "str", "bool", "list", "dict", "set", "frozenset", "t
 
 class Instrument(ast.NodeTransformer):
     """Counts steps everywhere. In the watched function, specifications become checks; elsewhere they disappear.
-    The body of a trusted function stays as it is, or the monitor answers for it if it must not run.
+    The body of a trusted function stays as it is, or the monitor answers for it if it must not run, as for a capability.
 
     `clauses` has the place and the text of every clause that the monitor is told about by number.
     """
 
-    def __init__(self, src: SourceFile, watched: ast.FunctionDef, run_trusted: bool) -> None:
+    def __init__(self, src: SourceFile, watched: FunctionNode, run_trusted: bool) -> None:
         self.src = src
         self.run_trusted = run_trusted
         self.watched = watched
@@ -113,7 +113,8 @@ class Instrument(ast.NodeTransformer):
         return node
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
-        node.body = [self._function(n, f"{node.name}.{n.name}") if isinstance(n, ast.FunctionDef) else n for n in node.body]
+        declared = any(isinstance(b, ast.Name) and b.id == "Protocol" for b in node.bases)
+        node.body = [self._function(n, f"{node.name}.{n.name}", declared) if isinstance(n, FUNCTIONS) else n for n in node.body]
         if not node.bases:                                      # not an exception
             hook = ast.arguments([], [ast.arg("self")], None, [], [], None, [])
             node.body.append(ast.FunctionDef("__post_init__", hook, [_report("built", ast.Name("self", ast.Load()))], []))
@@ -122,14 +123,17 @@ class Instrument(ast.NodeTransformer):
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.stmt:
         return self._function(node, node.name)
 
-    def _function(self, node: ast.FunctionDef, name: str) -> ast.stmt:
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.stmt:
+        return self._function(node, node.name)
+
+    def _function(self, node: FunctionNode, name: str, declared: bool = False) -> ast.stmt:
         contract = contract_block(node)
         self.inside = node is self.watched
         body = [s for s in node.body if s is not contract]
         given = ast.Constant(name), _tuple([ast.Name(p, ast.Load()) for p in parameters(node)])
         start = [_report("enter", *given)]
-        if decorated(node, "trusted"):
-            node.body = [*start, *(body if self.run_trusted else [ast.Return(_method(MONITOR, "answer", *given))])]
+        if declared or decorated(node, "trusted"):
+            node.body = [*start, *(body if self.run_trusted and not declared else [ast.Return(_method(MONITOR, "answer", *given))])]
             return node
         if self.inside:
             args = _tuple([ast.Name(p, ast.Load()) for p in self.params])

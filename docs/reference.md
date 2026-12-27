@@ -14,7 +14,7 @@ The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes,
 Adder module can import:
 
 - names from other Adder modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
-- `adder`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
+- `adder`, `adder.aio`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
 
 All other libraries are imported inside the body of a `@trusted` function.
 
@@ -233,6 +233,111 @@ def price_or_zero(prices: dict[str, int], name: str) -> int:
 `raises(E, condition)` says that `E` is raised exactly when the condition holds at the call. `raises(E)` says that it can
 be raised. Programs can raise their own exception classes, `ValueError`, `KeyError`, `IndexError` and `ZeroDivisionError`.
 They cannot catch `MemoryError`, `RecursionError` and the like; a run that ends with one of these is outside every contract.
+
+## Capabilities
+
+A function reaches the world outside only through a parameter whose class is a capability. The class says what the host
+has to implement; its methods have a contract and no body.
+
+```python
+# adder: 2027
+from typing import Protocol
+
+from adder import SPEC, Capability, Mut, ensures, mutating, raises, requires
+
+
+class Down(Exception):
+    pass
+
+
+class Store(Capability, Protocol):
+    def read(self, key: str) -> int:
+        if SPEC:
+            requires(key != "")
+            raises(Down)
+            ensures(lambda n: n >= 0)
+        raise NotImplementedError
+
+    @mutating
+    def write(self, key: str, value: int) -> None:
+        if SPEC:
+            requires(key != "" and value >= 0)
+            raises(Down)
+        raise NotImplementedError
+
+
+def add(store: Mut[Store], key: str, n: int) -> int:
+    if SPEC:
+        requires(key != "" and n >= 0)
+        raises(Down)
+        ensures(lambda r: r >= n)
+    before = store.read(key)
+    store.write(key, before + n)
+    return before + n
+```
+
+- Every call can give another answer, also for equal arguments. A proof uses only the contract, which is an assumption.
+- A method with `@mutating` needs `Mut[Store]`, so two parts of a program cannot use it at the same time.
+- A capability can only be passed on. It cannot be stored, returned, copied or created. Its methods take and return
+  immutable values.
+- A call with an effect is a statement of its own, a whole `return` value, or the whole right side of an assignment.
+  Specifications cannot contain one.
+
+The host is ordinary Python: any object with these methods. `guarded` from `adder.guard` also checks its answers against
+the contract.
+
+## Async
+
+```python
+# adder: 2027
+from typing import Protocol
+
+from adder import SPEC, Capability, ensures, raises
+from adder.aio import gather, gather_all
+
+
+class Down(Exception):
+    pass
+
+
+class Http(Capability, Protocol):
+    async def get(self, url: str) -> str:
+        if SPEC:
+            raises(Down)
+        raise NotImplementedError
+
+
+async def size(http: Http, url: str) -> int:
+    if SPEC:
+        raises(Down)
+        ensures(lambda n: n >= 0)
+    body = await http.get(url)
+    return len(body)
+
+
+async def sizes(http: Http, urls: list[str]) -> list[int]:
+    if SPEC:
+        raises(Down)
+        ensures(lambda r: len(r) == len(urls) and all(n >= 0 for n in r))
+    return await gather_all((size(http, u) for u in urls), limit=8)
+
+
+async def compare(http: Http, a: str, b: str) -> bool:
+    if SPEC:
+        raises(Down)
+    x, y = await gather(size(http, a), size(http, b))
+    return x > y
+```
+
+A coroutine is awaited at once, or written directly in `gather` or `gather_all`. There are no tasks to keep.
+
+- `gather(f(x), g(y))` runs a fixed number of calls and returns a tuple. `gather_all(f(x) for x in xs)` returns a list;
+  `limit` bounds how many run at the same time.
+- All arguments are evaluated before the first call starts, and need a proof that they raise nothing.
+- The calls cannot share a value that one of them changes. That is why the order in which they run does not matter, and
+  a proof reads them one after the other.
+- If calls fail, the others still run to their end. Then the exception of the first one in the order of the text is raised.
+- An async function can be cancelled at each `await`. A run that ends like that is outside every contract.
 
 ## Specifications
 

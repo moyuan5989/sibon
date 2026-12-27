@@ -13,11 +13,13 @@ import inspect
 import sys
 import types
 import typing
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+import warnings
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator, Sequence
 from functools import partial
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
+from adder import aio
 from adder.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
 from adder.tool.replay.failure import Claim, Failure, contains
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
@@ -145,6 +147,34 @@ def _frame(depth: int) -> FrameType:
     return frame
 
 
+async def _in_turn(children: Sequence[Awaitable[Any]], shape: Callable[[list[Any]], Any]) -> Any:
+    """The model of `gather`: every child runs to its end, one after the other, and then the first failure is raised."""
+    results: list[Any] = []
+    failures: list[tuple[int, Exception]] = []
+    for index, child in enumerate(children):
+        try:
+            results.append(await child)
+        except LIMITS:
+            raise
+        except Exception as error:
+            failures.append((index, error))
+    if failures:
+        index, first = failures[0]                              # `Program.position_of` reads the index
+        raise first
+    return shape(results)
+
+
+def _finished(result: Any) -> Any:
+    """The result of a coroutine. It never waits: `_in_turn` runs the children, and answers are given at once."""
+    if not isinstance(result, Coroutine):
+        return result
+    try:
+        typing.cast(Any, result).send(None)
+    except StopIteration as end:
+        return end.value
+    raise AssertionError("a coroutine waits for something outside the program")
+
+
 class Monitor:
     """Counts the steps of a run and collects its failures."""
 
@@ -218,15 +248,18 @@ class Monitor:
     def enter(self, name: str, args: tuple[Any, ...]) -> None:
         """A function starts. If the watched function called it, check what the caller owes."""
         self.step()
-        caller = _frame(2)
         program = self.program
+        caller, children = _frame(2), list[int]()
+        while caller.f_code is _in_turn.__code__ and caller.f_back is not None:
+            children.insert(0, caller.f_locals["index"])
+            caller = caller.f_back
         if caller.f_code not in program.codes:
             return
         contract = program.contract(name)
 
         def wrong(kind: str, text: str = "", why: str = "") -> NoReturn:
             """The callee can do anything now, so the run ends."""
-            self.fail(kind, program.span_of(caller), text, f"calls {contract.brief(args)}{why}")
+            self.fail(kind, program.inside(program.span_of(caller), children), text, f"calls {contract.brief(args)}{why}")
             raise Stop
 
         if any(a is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
@@ -261,6 +294,36 @@ class Monitor:
         if isinstance(found.value, Exception):
             raise found.value.with_traceback(None)
         return found.value
+
+    def gather(self, *children: Awaitable[Any]) -> Awaitable[Any]:
+        borrowed = [[*self._borrowed(child)] for child in children]
+        for i, own in enumerate(borrowed):
+            for value, changes in own:
+                if changes and any(value is other for j, rest in enumerate(borrowed) if i != j for other, _ in rest):
+                    caller = _frame(1)
+                    if caller.f_code in self.program.codes:
+                        self.fail("disjoint", self.program.span_of(caller), "", f"two calls share {shown(value)}, and one changes it")
+                    raise Stop
+        return _in_turn(children, tuple)
+
+    def _borrowed(self, child: Any) -> Iterator[tuple[Any, bool]]:
+        """The arguments of a coroutine that has not started, and whether it can change them."""
+        values = child.cr_frame.f_locals
+        if child.cr_code is _in_turn.__code__:
+            for inner in values["children"]:
+                yield from self._borrowed(inner)
+            return
+        contract = self.program.contract(child.cr_code.co_qualname)
+        yield from ((values[p], i in contract.changed) for i, p in enumerate(contract.params))
+
+    def gather_all(self, children: Iterable[Awaitable[Any]], /, *, limit: int | None = None) -> Awaitable[Any]:
+        found = [*children]
+        if limit is not None and limit < 1:
+            caller = _frame(1)
+            if caller.f_code in self.program.codes:
+                self.fail("limit is at least 1", self.program.span_of(caller), "", f"has the limit {limit}")
+            raise Stop
+        return _in_turn(found, list)
 
     def exponent(self, n: int) -> int:
         """The right side of `**`. CPython would go on with a float if it is negative."""
@@ -332,13 +395,16 @@ class Program:
         instrument.visit(tree)
         self.clauses = instrument.clauses
         self.monitor = Monitor(self)
+        warnings.filterwarnings("ignore", "coroutine .* was never awaited", RuntimeWarning)     # a run can end before that
         module = types.ModuleType("_adder_program")
         sys.modules[module.__name__] = module                   # where dataclasses look up their annotations
         self.namespace = module.__dict__
         self.namespace[MONITOR] = self.monitor
         self.codes: frozenset[CodeType] = frozenset()           # nothing is checked while the module is imported
         exec(compile(ast.fix_missing_locations(tree), src.path, "exec"), self.namespace)
-        for value in self.namespace.values():
+        for name_, value in [*self.namespace.items()]:
+            if value in (aio.gather, aio.gather_all):
+                self.namespace[name_] = getattr(self.monitor, value.__name__)
             if isinstance(value, enum.EnumType) and value.__module__ == module.__name__:
                 setattr(value, "__repr__", enum.Enum.__str__)   # as a program writes it
         self.monitor.running = False
@@ -378,11 +444,27 @@ class Program:
     def position_of(self, trace: TracebackType | None) -> Span | None:
         """Where the watched function was, the last time that it occurs in a traceback."""
         found: Span | None = None
+        children: list[int] = []
+        previous: FrameType | None = None
         while trace is not None:
-            if trace.tb_frame.f_code in self.codes:
-                found = self.span_of(trace.tb_frame, trace.tb_lasti)
-            trace = trace.tb_next
-        return found
+            frame = trace.tb_frame
+            if frame.f_code in self.codes:
+                found, children = self.span_of(frame, trace.tb_lasti), []
+            elif frame.f_code is _in_turn.__code__ and frame is not previous:       # it raises the exception again
+                children.append(frame.f_locals["index"])
+            trace, previous = trace.tb_next, frame
+        return found if found is None else self.inside(found, children)
+
+    def inside(self, span: Span, children: Sequence[int]) -> Span:
+        """The call that is the child with this position in an awaited `gather`, or in one of its children."""
+        if not children:
+            return span
+        call: ast.expr | None = next((n.value for n in ast.walk(self.nodes[self.name]) if isinstance(n, ast.Await) and self.src.span(n) == span), None)
+        for index in children:
+            if not isinstance(call, ast.Call):
+                return span
+            call = call.args[0].elt if isinstance(call.args[0], ast.GeneratorExp) else call.args[index]
+        return self.src.span(call) if call is not None else span
 
     def replaced(self, error: BaseException) -> list[Exception]:
         """The exceptions that were on their way out when a `finally` block raised the next one. The first comes first."""
@@ -436,7 +518,7 @@ class Program:
             monitor.undefined(error)
             return
         try:
-            result = contract.call(now)
+            result = _finished(contract.call(now))
         except LIMITS:
             raise
         except Exception as error:

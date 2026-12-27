@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Literal
 
 from adder.tool.bir import ir
@@ -14,7 +15,7 @@ from adder.tool.types.check import TypedModule
 from adder.tool.types.exprs import is_none
 from adder.tool.types.symbols import Function, ParamInfo, int_literal, loop_counter
 from adder.tool.types.ty import (
-    UNKNOWN, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
+    UNKNOWN, Cap, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
 )
 
 type Reading = Literal["ro", "move", "take"]
@@ -279,6 +280,8 @@ class Lowerer:
                 return self.comprehension("dict", expr.generators, (expr.key, value))
             case ast.Call():
                 return self.call(expr)
+            case ast.Await(value=ast.Call() as child):
+                return self.coroutine(child, self.asserts)
             case ast.Attribute() | ast.Name() | ast.Constant():
                 return ir.Load(self.value(expr))
             case _:
@@ -340,12 +343,16 @@ class Lowerer:
 
     def comprehension(self, kind: Literal["list", "dict"], generators: Sequence[ast.comprehension],
                       parts: Sequence[ast.expr]) -> ir.Comprehension:
+        return self.generated(kind, generators, lambda: tuple(self.value(p, "move") for p in parts))
+
+    def generated(self, kind: Literal["list", "dict"], generators: Sequence[ast.comprehension],
+                  make: Callable[[], tuple[ir.Arg, ...]]) -> ir.Comprehension:
         clauses: list[ir.Clause] = []
 
         def nest(remaining: Sequence[ast.comprehension], source: ir.Iterator | None) -> tuple[ir.Block, tuple[ir.Arg, ...]]:
             if not remaining:
                 with self.collecting() as out:
-                    values = tuple(self.value(p, "move") for p in parts)
+                    values = make()
                 return tuple(out), values
             first, *rest = remaining
             with self.collecting() as before:
@@ -474,10 +481,67 @@ class Lowerer:
             case _:
                 return self.value(expr)
 
+    # --- coroutines ---------------------------------------------------------------------------------------
+
+    def coroutine(self, expr: ast.Call, asserts: bool) -> ir.Call | ir.Each | ir.Gather:
+        """A coroutine that runs at once. Its arguments cannot fail if other children of a `gather` could be left behind."""
+        word = self.builtin(expr.func)
+        if word == "gather":
+            with self.obligations():
+                return ir.Gather(tuple(ir.Child(self.coroutine(c, asserts), self.span(c)) for c in expr.args if isinstance(c, ast.Call)))
+        if word == "gather_all":
+            return self.each(expr, asserts)
+        made = self.compute(expr)
+        assert isinstance(made, ir.Call)
+        return replace(made, asserts=asserts)
+
+    def each(self, expr: ast.Call, asserts: bool) -> ir.Each:
+        source = expr.args[0]
+        assert isinstance(source, ast.GeneratorExp) and isinstance(source.elt, ast.Call)
+        for kw in expr.keywords:
+            limit = ir.Op("limit", (self.value(kw.value),), asserts=True)
+            self.out.append(ir.Let(None, limit, self.span(expr)))
+        call, receiver = source.elt, None
+        if isinstance(call.func, ast.Attribute):
+            name, receiver = self.method_name(call.func), call.func.value
+        else:
+            assert isinstance(call.func, ast.Name)
+            name = call.func.id
+        fn = self.module.everything[name]
+        params = fn.params if receiver is None else fn.params[1:]
+        given = [] if receiver is None else [(fn.params[0], receiver)]
+        given += [*zip((p for p in params if not p.keyword_only), call.args)]
+        given += [(next(p for p in params if p.name == kw.arg), kw.value) for kw in call.keywords]
+        targets = {n for g in source.generators for n in _target_names(g.target)}
+        args: dict[str, ir.Arg | int] = {}
+        varying: list[tuple[ParamInfo, ast.expr]] = []
+        with self.obligations():
+            for param, arg in given:
+                if isinstance(param.ty, (Fn, Cap)) or isinstance(arg, ast.Constant) or isinstance(arg, ast.Name) and arg.id not in targets:
+                    args[param.name] = self.argument(arg, param)
+                else:
+                    args[param.name] = len(varying)
+                    varying.append((param, arg))
+        elements = self.generated("list", source.generators, lambda: (self.element([a for _, a in varying], call),))
+        used = {n.id for n in ast.walk(source) if isinstance(n, ast.Name) and n.id in self.names and self.mutable(n)} - targets
+        shared = used if any(is_mutable(p.ty) for p, _ in varying) else set[str]()
+        reads = tuple(ir.Use(ir.Place(self.names[n]), "ro", self.span(source)) for n in sorted(shared))
+        defaults = defaults_of(fn)
+        return ir.Each(name, elements, tuple(args[p.name] if p.name in args else self.default(defaults[p.name]) for p in fn.params),
+                       reads, asserts)
+
+    def element(self, varying: Sequence[ast.expr], call: ast.Call) -> ir.Arg:
+        if len(varying) == 1:
+            return self.value(varying[0])
+        name = self.temp()
+        made = ir.Build("tuple", tuple(self.value(a) for a in varying) or (ir.Const(0), ir.Const(0)))
+        self.out.append(ir.Let(name, made, self.span(call)))
+        return ir.Use(ir.Place(name), "ro" if any(self.mutable(a) for a in varying) else "copy", self.span(call))
+
     def method_name(self, func: ast.Attribute) -> str:
         ty = self.type_of(func.value)
         match ty:
-            case Record(name):
+            case Record(name) | Cap(name):
                 return f"{name}.{func.attr}"
             case SeqView():
                 return f"tuple.{func.attr}"
@@ -491,8 +555,8 @@ class Lowerer:
     def method_call(self, expr: ast.Call, func: ast.Attribute) -> ir.Value:
         base = self.type_of(func.value)
         name = self.method_name(func)
-        if isinstance(base, Record):
-            fn = self.module.records[base.name].methods[func.attr]
+        if isinstance(base, (Record, Cap)):
+            fn = self.module.everything[name]
             receiver = self.argument(func.value, fn.params[0])
             return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts)
         method = table.methods(base)[func.attr]
@@ -607,9 +671,9 @@ class Lowerer:
                 raise AssertionError(f"not a statement of the subset: {type(stmt).__name__}")
 
     def expression_statement(self, expr: ast.expr, span: Span) -> None:
-        if not isinstance(expr, ast.Call):
+        if isinstance(expr, ast.Constant):
             return                                                              # a docstring
-        if self.builtin(expr.func) == "assert_never":
+        if isinstance(expr, ast.Call) and self.builtin(expr.func) == "assert_never":
             self.out.append(ir.Unreachable(span))
         else:
             self.out.append(ir.Let(None, self.compute(expr), span, self.type_of(expr)))

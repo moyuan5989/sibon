@@ -93,6 +93,12 @@ class Fn:
 
 
 @dataclass(frozen=True, slots=True)
+class Cap:
+    """A `Capability` class: a parameter type. What its methods do and return is not determined by their arguments."""
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Exc:
     """The object bound by `except E as e`."""
     name: str
@@ -115,8 +121,8 @@ class Unknown:
     """The type of an expression that already has a diagnostic. It fits everywhere."""
 
 
-type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Exc | Var | Never
-           | Unknown)
+type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Cap | Exc | Var
+           | Never | Unknown)
 
 INT = Prim("int")
 BOOL = Prim("bool")
@@ -164,7 +170,7 @@ def runtime_class(ty: Ty) -> str:
             return "dict"
         case SetOf():
             return ty.name
-        case Record(name) | Exc(name) | Choice(name) | Var(_, name):
+        case Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name):
             return name
         case _:
             return "?"
@@ -221,7 +227,7 @@ def is_ordered(ty: Ty) -> bool:
 
 def has_equality(ty: Ty) -> bool:
     """`eq`: `==` compares model values."""
-    return not isinstance(ty, (SeqView, Fn, Exc))
+    return not isinstance(ty, (SeqView, Fn, Cap, Exc))
 
 
 def is_subtype(ty: Ty, target: Ty) -> bool:
@@ -290,7 +296,7 @@ def element(ty: Ty) -> Ty | None:
 
 def show(ty: Ty) -> str:
     match ty:
-        case Prim(name) | Record(name) | Exc(name) | Choice(name) | Var(_, name):
+        case Prim(name) | Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name):
             return name
         case TupleOf(elem):
             return f"tuple[{show(elem)}, ...]"

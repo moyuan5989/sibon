@@ -309,6 +309,8 @@ class Interpreter:
                     raise
             case ir.Call(function, args, asserts):
                 return self.call(function, args, asserts, env)
+            case ir.Each() | ir.Gather():
+                raise OutOfFuel                                 # replay runs these programs in CPython
             case ir.CallValue(name, args):
                 callee: Any = env[name]
                 return callee.call(*(self.arg(a, env) for a in args))

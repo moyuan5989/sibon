@@ -14,7 +14,7 @@ from adder.tool.types import table
 from adder.tool.types.flow import BELOW, Path, State, join
 from adder.tool.types.symbols import UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, int_literal
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, Solution, TupleFix,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, Solution, TupleFix,
     TupleOf, Ty, Union, Unknown, Var, element, fits_argument, has_equality, indistinguishable, is_ordered, is_subtype, is_value, members,
     parameters, runtime_class, same, show, substitute, union, without,
 )
@@ -56,6 +56,7 @@ class Expressions:
         self.expr_types: dict[ast.expr, Ty] = {}
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
+        self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
         self.instances: list[tuple[ast.expr, Function, list[Message]]] = []     # calls, and instances to check
         self.misfits: list[tuple[ast.expr, Function, str]] = []                 # calls, and what is wrong with their instances
@@ -203,6 +204,8 @@ class Expressions:
                 return self._subscript(expr)
             case ast.Call():
                 return self.call(expr)
+            case ast.Await(value=ast.Call() as child):
+                return self._run(child)
             case ast.BinOp():
                 return self._binary(expr)
             case ast.UnaryOp(op=ast.Not()) | ast.BoolOp() | ast.Compare():
@@ -304,6 +307,9 @@ class Expressions:
             return UNKNOWN
         if isinstance(ty, Exc):
             self.report("S422", node, "an exception object cannot be stored; read its fields")
+            return UNKNOWN
+        if isinstance(ty, Cap):
+            self.report("S406", node, f"the capability `{ty.name}` can only be passed on: it cannot be stored, returned or copied")
             return UNKNOWN
         return ty
 
@@ -1002,6 +1008,8 @@ class Expressions:
             return info.ty
         elif name in self.module.enums:
             self.reporter.later(expr, f"finding a member with `{name}(...)`", "use `match` on the value")
+        elif name in self.module.capabilities:
+            self.report("S406", expr, f"the host makes a `{name}` and passes it in; take it as a parameter")
         elif name in self.module.exceptions:
             self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
         elif self.is_builtin(name):
@@ -1047,7 +1055,11 @@ class Expressions:
             self._infer_arguments(expr)
             return UNKNOWN
         if fn.procedure:
-            self.procedure_position(expr, fn.name, statement)
+            self.procedure_position(expr, fn.name, statement, fn.effect)
+        if fn.is_async and expr not in self.awaited and not self.ghost:
+            self.report("S131", expr, f"`{fn.name}` is async: await the call, or write it in `gather` or `gather_all`")
+        if fn.is_async:
+            self.awaited.discard(expr)
         if fn.ghost and not self.ghost:
             self.report("S424", expr, f"a call of the lemma `{fn.name}` belongs in a proof block: write `if SPEC:` above it" if fn.lemma else
                         f"the ghost function `{fn.name}` can only be used in specifications and proofs")
@@ -1119,11 +1131,12 @@ class Expressions:
             self.instances.append((expr, made, wrong))
         return self.module.functions[name]
 
-    def procedure_position(self, expr: ast.Call, name: str, statement: bool) -> None:
+    def procedure_position(self, expr: ast.Call, name: str, statement: bool, effect: bool = False) -> None:
+        what = "has an effect" if effect else "changes its argument"
         if self.ghost:
-            self.report("S424", expr, f"`{name}` changes its argument; specifications and proofs cannot")
+            self.report("S424", expr, f"`{name}` {what}; specifications and proofs cannot")
         elif not statement:
-            self.report("S416", expr, f"`{name}` changes its argument, so the call must be a statement of its own, a "
+            self.report("S416", expr, f"`{name}` {what}, so the call must be a statement of its own, a "
                                       f"whole return value, or the whole right side of an assignment to a name")
 
     def bind_arguments(self, expr: ast.Call, name: str, params: Sequence[ParamInfo]) -> None:
@@ -1244,8 +1257,8 @@ class Expressions:
                               want: Ty | None) -> Ty:
         if not fn.supported:
             return UNKNOWN
-        if any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or fn.ghost and not self.ghost:
-            reason = "is a lemma" if fn.lemma else "is a ghost function" if fn.ghost and not self.ghost \
+        if fn.effect or any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or fn.ghost and not self.ghost:
+            reason = "has an effect" if fn.effect else "is a lemma" if fn.lemma else "is a ghost function" if fn.ghost and not self.ghost \
                 else "declares an exception" if fn.raises \
                 else "has a precondition" if fn.partial else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
@@ -1281,6 +1294,9 @@ class Expressions:
             self.calls.setdefault(self.function_name, set()).add(fn.name)
             self.mentions.append((self.function_name, fn.name, expr))
             return self._named_function_value(expr, fn, fn.params[1:], params, want)
+        if isinstance(base, Cap):
+            self.report("S417", expr, "a method of a capability has an effect, so it cannot be passed as a function value")
+            return want or UNKNOWN
         method = table.methods(base).get(expr.attr)
         if method is None:
             self._no_member(expr, base)
@@ -1308,6 +1324,8 @@ class Expressions:
             info = self.module.records[base.name]
             if func.attr in info.methods:
                 return self._own_method(expr, func, info.methods[func.attr], statement)
+        if isinstance(base, Cap) and func.attr in self.module.capabilities[base.name].methods:
+            return self.call_function(expr, self.module.capabilities[base.name].methods[func.attr], statement, receiver=func.value)
         method = table.methods(base).get(func.attr)
         if method is None:
             if not isinstance(base, Unknown):
@@ -1333,13 +1351,53 @@ class Expressions:
         return method.result
 
     def _own_method(self, expr: ast.Call, func: ast.Attribute, fn: Function, statement: bool) -> Ty:
-        if fn.procedure and not self.ghost and not self.is_place(func.value):
+        changes = any(p.mode == "mut" for p in fn.params[:1])
+        if changes and not self.ghost and not self.is_place(func.value):
             self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable, a field or "
                                       f"an element of one")
         result = self.call_function(expr, fn, statement, receiver=func.value)
-        if fn.procedure:
+        if changes:
             self.changes_below(func.value)
         return result
+
+    # --- coroutines ---------------------------------------------------------------------------------
+
+    def _run(self, expr: ast.Call) -> Ty:
+        """The result of `await expr`, or of `expr` as a child of `gather`."""
+        word = self.module.vocabulary.get(expr.func.id) if isinstance(expr.func, ast.Name) else None
+        if word == "gather":
+            result: Ty = TupleFix(tuple(self._run(child) if isinstance(child, ast.Call) else UNKNOWN for child in expr.args))
+        elif word == "gather_all":
+            result = self._run_all(expr)
+        else:
+            self.awaited.add(expr)
+            result = self.call(expr, statement=True)
+            if expr in self.awaited and result != UNKNOWN:
+                self.report("S131", expr, f"`{self.text(expr.func)}` is not async, so there is nothing to await")
+        self.expr_types[expr] = result
+        return result
+
+    def _run_all(self, expr: ast.Call) -> Ty:
+        for kw in expr.keywords:
+            self.check(kw.value, union((INT, NONE)))
+        source = expr.args[0]
+        assert isinstance(source, ast.GeneratorExp) and isinstance(source.elt, ast.Call)
+        with self.comprehension(source.generators):
+            result = self._run(source.elt)
+        fn = self._callee(source.elt)
+        if fn is None and result != UNKNOWN:
+            self.reporter.later(source.elt, "`gather` or `gather_all` inside `gather_all`", "write an async function for one element")
+        elif fn is not None and any(p.mode != "ro" for p in fn.params):
+            self.reporter.later(source.elt, "`Mut` and `Own` arguments inside `gather_all`", "return the new values")
+        return ListOf(result)
+
+    def _callee(self, expr: ast.Call) -> Function | None:
+        """The function or the method of the module that a call names."""
+        if isinstance(expr.func, ast.Name):
+            return self.module.functions.get(expr.func.id)
+        base = self.expr_types.get(expr.func.value) if isinstance(expr.func, ast.Attribute) else None
+        return self.module.everything.get(f"{base.name}.{expr.func.attr}") \
+            if isinstance(expr.func, ast.Attribute) and isinstance(base, (Cap, Record)) else None
 
     def _method_arguments(self, expr: ast.Call, method: table.Method) -> None:
         positional = [p for p in method.params if p.name is None]

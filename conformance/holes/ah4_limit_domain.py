@@ -4,7 +4,7 @@
 # source: docs/research/06_async_review.md AH4
 # cause: builtin-table
 # stage: verify
-# expect: reject
+# expect: unproved
 # fix: DESIGN 4.9, limit >= 1 is a proof obligation; adder.aio raises ValueError at the call (done)
 # run: total_len(http, ("https://a/", "https://b/"), 0)
 # cpython: raises ValueError

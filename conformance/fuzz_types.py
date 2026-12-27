@@ -250,7 +250,7 @@ def call_functions(text: str, module: Module, call: Callable[[Function, ModuleTy
     try:
         exec(compile(text, "mutant.py", "exec"), namespace.__dict__)
         for fn in module.functions.values():
-            if fn.lemma or not fn.supported or fn.generic:      # its instances have types to choose arguments from
+            if fn.lemma or fn.effect or not fn.supported or fn.generic:     # its instances have types to choose arguments from
                 continue
             for _ in range(6):
                 problem = call(fn, namespace)

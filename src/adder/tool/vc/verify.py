@@ -99,7 +99,7 @@ def _function_obligations(context: Context, fn: Function) -> Obligations:
     context.counter = 0
     span = context.src.header(fn.node)
     try:
-        if not fn.supported or isinstance(fn.node, ast.AsyncFunctionDef):
+        if not fn.supported:
             raise Unsupported("this kind of function")
         executor = Executor(context, fn.name)
         start = _enter(context, executor, fn)

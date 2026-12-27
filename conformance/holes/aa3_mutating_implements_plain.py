@@ -4,7 +4,7 @@
 # source: docs/research/06_async_review.md AA3
 # cause: non-name-reference
 # stage: types
-# expect: reject
+# expect: S410
 # fix: DESIGN 4.8, an implementation must have the Protocol method's receiver mode
 # run: crawl(http, ("https://a/", "https://b/", "https://c/", "https://d/", "https://e/"))
 # cpython: 1

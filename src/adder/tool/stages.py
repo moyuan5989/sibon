@@ -69,7 +69,8 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         src = load_imports(src)[0]
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
-        names = [n for n, fn in functions.items() if run_trusted or not fn.trusted]
+        names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
         outcomes = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])
-    skipped = Outcome({}, (), 0, reason="trusted and not run; `--run-trusted` runs it")
-    return dict.fromkeys(functions, skipped) | dict(zip(names, outcomes, strict=True))
+    skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")
+               for n, fn in functions.items()}
+    return skipped | dict(zip(names, outcomes, strict=True))

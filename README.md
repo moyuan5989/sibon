@@ -86,6 +86,8 @@ truth values of non-booleans, floating-point numbers.
 | [`traffic.py`](examples/traffic.py) | enums and exhaustive `match` |
 | [`leaderboard.py`](examples/leaderboard.py) | texts, and sorting by a key |
 | [`ownership.py`](examples/ownership.py) | who may change a list |
+| [`tools.py`](examples/tools.py) | input and output through a capability |
+| [`fanout.py`](examples/fanout.py) | `async`, `gather` and `gather_all` |
 | [`shop/`](examples/shop) | a package of two modules |
 | [`interop/`](examples/interop) | libraries and ordinary Python around Adder code |
 

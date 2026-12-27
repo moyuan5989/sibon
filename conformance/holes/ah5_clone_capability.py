@@ -4,7 +4,7 @@
 # source: docs/research/06_async_review.md AH5
 # cause: representation
 # stage: types
-# expect: reject
+# expect: S406
 # fix: DESIGN 4.3, clone is unavailable on any type that contains a capability
 # cpython: over a file holding abcdefgh, twice gives (b'abef', b'cdgh')
 # model: (b'abcd', b'abcd')

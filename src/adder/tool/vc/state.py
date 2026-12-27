@@ -124,8 +124,7 @@ def assigned(block: ir.Block) -> set[str]:
             case ir.Let(target, value):
                 if target is not None:
                     found.add(target)
-                if isinstance(value, (ir.Op, ir.Call)):
-                    found |= {a.place.root for a in value.args if isinstance(a, ir.Use) and a.mode == "mut"}
+                found |= changed(value)
             case ir.Unpack(targets):
                 found |= bound(targets)
             case ir.Store(place):
@@ -150,6 +149,16 @@ def assigned(block: ir.Block) -> set[str]:
             case _:
                 pass
     return found
+
+
+def changed(value: ir.Value) -> set[str]:
+    match value:
+        case ir.Op(args=args) | ir.Call(args=args):
+            return {a.place.root for a in args if isinstance(a, ir.Use) and a.mode == "mut"}
+        case ir.Gather(children):
+            return {n for child in children for n in changed(child.call)}
+        case _:
+            return set()
 
 
 def proof_names(ghost: ir.Ghost | None) -> set[str]:

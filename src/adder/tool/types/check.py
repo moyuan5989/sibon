@@ -17,7 +17,7 @@ from adder.tool.types.flow import BELOW, Path, State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
     Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
 )
 
@@ -233,7 +233,7 @@ class Checker(Expressions):
         with self.specification(old=False):
             for arg in call.args:
                 ty = self.infer(arg)
-                if ty in (BOOL, NONE) or isinstance(ty, (Fn, Choice)):
+                if ty in (BOOL, NONE) or isinstance(ty, (Fn, Cap, Choice)):
                     self.report("S410", arg, f"a measure is an integer or a value that has parts, not `{show(ty)}`")
 
     def _loop_specification(self, loop: LoopNode) -> list[ast.stmt]:
@@ -339,6 +339,9 @@ class Checker(Expressions):
 
     def _expression_statement(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            return True
+        if isinstance(expr, ast.Await):
+            self.infer(expr)
             return True
         if not isinstance(expr, ast.Call):
             self.infer(expr)

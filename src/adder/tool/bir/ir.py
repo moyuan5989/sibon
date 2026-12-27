@@ -171,6 +171,32 @@ class Call:
 
 
 @dataclass(frozen=True, slots=True)
+class Each:
+    """`gather_all`: one call for every element of a comprehension, which has the arguments that differ.
+
+    An argument `i` is the component `i` of the element, or the element itself if no other argument differs.
+    `reads` are the variables that the elements refer to while the calls run.
+    """
+    function: str
+    elements: Comprehension
+    args: tuple[Arg | int, ...]
+    reads: tuple[Arg, ...]
+    asserts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Child:
+    call: Call | Each | Gather
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Gather:
+    """All arguments of all children are evaluated before the first child runs. Then every child runs to its end."""
+    children: tuple[Child, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CallValue:
     """A call of a `Callable` parameter."""
     name: str
@@ -208,7 +234,7 @@ class Old:
     arg: Arg
 
 
-type Value = Load | Op | Call | CallValue | Build | Comprehension | Old
+type Value = Load | Op | Call | Each | Gather | CallValue | Build | Comprehension | Old
 
 
 # --- patterns -------------------------------------------------------------------------------------------
