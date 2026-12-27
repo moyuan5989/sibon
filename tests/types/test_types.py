@@ -23,7 +23,7 @@ PRELUDE = """\
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Annotated, Protocol, assert_never
+from typing import Annotated, Literal, NewType, Protocol, assert_never
 
 from annotated_types import Ge, MinLen
 
@@ -70,6 +70,9 @@ class Square:
 
 
 type Shape = Circle | Square
+
+UserId = NewType("UserId", int)
+OrderId = NewType("OrderId", int)
 
 
 class Light(Enum):
@@ -591,5 +594,29 @@ ASYNC: list[tuple[str, str, str]] = [
 
 @pytest.mark.parametrize(("code", "rejected", "accepted"), ASYNC, ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(ASYNC)])
 def test_effects(code: str, rejected: str, accepted: str) -> None:
+    assert code in codes(rejected)
+    assert codes(accepted) == []
+
+
+NAMED: list[tuple[str, str, str]] = [
+    ("S404", 'Key = NewType("Kay", str)', 'Key = NewType("Key", str)'),
+    ("U001", 'Row = NewType("Row", tuple[int, ...])', 'Row = NewType("Row", int)'),
+    ("S410", "def f(n: int) -> UserId:\n    return n", "def f(n: int) -> UserId:\n    return UserId(n)"),
+    ("S410", "def f(a: UserId) -> UserId:\n    return a + 1", "def f(a: UserId) -> int:\n    return a + 1"),
+    ("S410", "def f(d: dict[UserId, int], n: int) -> int:\n    return d[n]", "def f(d: dict[UserId, int], n: UserId) -> int:\n    return d[n]"),
+    ("S410", "def f(xs: list[UserId]) -> list[int]:\n    return xs.copy()", "def f(xs: list[UserId]) -> list[int]:\n    return [x + 0 for x in xs]"),
+    ("S411", "def f(a: UserId, b: OrderId) -> bool:\n    return a == b", "def f(a: UserId, b: int) -> bool:\n    return a == b"),
+    ("S405", "def f(a: UserId | OrderId) -> int:\n    return 0", "def f(a: UserId | None) -> int:\n    return 0"),
+    ("S404", "def f(a: Annotated[UserId, Ge(0)]) -> int:\n    return 0", "def f(a: Annotated[int, Ge(0)]) -> int:\n    return 0"),
+    ("S417", "def f() -> int:\n    g = UserId\n    return 0", "def f() -> int:\n    g = UserId(1)\n    return g"),
+    ("S404", 'def f(x: Literal["a", 1]) -> int:\n    return 0', 'def f(x: Literal["a", "b"]) -> int:\n    return 0'),
+    ("S404", "def f(x: Literal[1, 1]) -> int:\n    return 0", "def f(x: Literal[1, -1]) -> int:\n    return x"),
+    ("S405", 'def f(x: Literal["a"] | Literal["b"]) -> int:\n    return 0', 'def f(x: Literal["a"] | None) -> int:\n    return 0'),
+    ("S405", "def f(x: int | Annotated[int, Ge(5)]) -> int:\n    return x", "def f(x: None | Annotated[int, Ge(5)]) -> int:\n    return 0"),
+]
+
+
+@pytest.mark.parametrize(("code", "rejected", "accepted"), NAMED, ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(NAMED)])
+def test_names_and_literals(code: str, rejected: str, accepted: str) -> None:
     assert code in codes(rejected)
     assert codes(accepted) == []

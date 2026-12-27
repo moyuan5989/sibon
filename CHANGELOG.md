@@ -5,7 +5,10 @@
 - Capabilities: `class Http(Capability, Protocol)` declares what the host implements. A function reaches the outside world
   only through such a parameter.
 - `async def`, `await`, and `gather` and `gather_all` from `adder.aio`, with proofs that hold for every schedule.
+- `Literal` and `NewType`.
 - `guarded` accepts async functions, and checks the answers of capabilities against their contracts.
+- Fixed: in a union such as `int | Annotated[int, Ge(5)]`, the condition was assumed for every `int`, so false contracts could
+  be proved. Such unions are now rejected with `S405`.
 
 ## 0.1.0 (not released yet)
 

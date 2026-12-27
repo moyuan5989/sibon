@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import SourceFile
@@ -15,10 +15,10 @@ from adder.tool.types import table
 from adder.tool.types.exprs import Expressions, is_none
 from adder.tool.types.flow import BELOW, Path, State, join
 from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
-from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, RecordInfo, Reporter, int_literal, loop_counter
+from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
-    Unknown, is_subtype, is_value, members, runtime_class, show, union, without,
+    Unknown, erased, is_subtype, is_value, members, plain, runtime_class, show, union, without,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -54,8 +54,29 @@ def check_types(src: SourceFile) -> TypedModule:
     for call, fn, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{fn.origin}` does not work for these types: {message}")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
-    return TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
-                       tuple(ordered))
+    typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
+                        tuple(ordered))
+    return _erase(typed) if module.newtypes else typed
+
+
+def _erase(typed: TypedModule) -> TypedModule:
+    """The module as later stages see it: a value of a `NewType` is a value of its base."""
+    def params(found: Iterable[ParamInfo]) -> tuple[ParamInfo, ...]:
+        return tuple(replace(p, ty=erased(p.ty)) for p in found)
+
+    def functions(found: Mapping[str, Function]) -> dict[str, Function]:
+        return {n: replace(f, params=params(f.params), result=erased(f.result), types=tuple(map(erased, f.types))) for n, f in found.items()}
+
+    m = typed.module
+    module = replace(
+        m, functions=functions(m.functions),
+        records={n: replace(r, fields=params(r.fields), methods=functions(r.methods)) for n, r in m.records.items()},
+        capabilities={n: replace(c, methods=functions(c.methods)) for n, c in m.capabilities.items()},
+        exceptions={n: e if e.fields is None else replace(e, fields=params(e.fields)) for n, e in m.exceptions.items()},
+        constants={n: erased(t) for n, t in m.constants.items()})
+    return replace(typed, module=module, expr_types={e: erased(t) for e, t in typed.expr_types.items()},
+                   capture_types={c: erased(t) for c, t in typed.capture_types.items()},
+                   local_types={f: {n: erased(t) for n, t in names.items()} for f, names in typed.local_types.items()})
 
 
 class Checker(Expressions):
@@ -835,9 +856,9 @@ class Checker(Expressions):
                 if isinstance(option, Member) and isinstance(ty, Choice) and ty.name == option.choice:
                     return Built(option_key(ty, option.name), ())
                 literal = int_literal(value)
-                if literal is not None and ty == INT:
+                if literal is not None and plain(ty) == INT:
                     return Built(("literal", literal), ())
-                if isinstance(value, ast.Constant) and isinstance(value.value, str) and ty == STR:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str) and plain(ty) == STR:
                     return Built(("literal", value.value), ())
             case ast.MatchSequence(patterns=parts):
                 if isinstance(ty, TupleFix) and len(ty.items) == len(parts):

@@ -43,7 +43,7 @@ KNOWN = (
     | {f"SC{i}" for i in range(1, 6)}
     | {f"AH{i}" for i in range(1, 6)}
     | {f"R{i}" for i in range(1, 14)}
-    | {f"V{i}" for i in range(1, 9)}
+    | {f"V{i}" for i in range(1, 10)}
     | {"A1b", "AA1", "AA2", "AA3", "AA4", "AA4b", "R6b", "R11b"}
 )
 

@@ -43,7 +43,7 @@ SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "implies", "forall", "exists"})
 VOCABULARY: dict[str, frozenset[str]] = {
     "adder": ADDER_EXPORTS["adder"] or frozenset(),
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
-    "typing": frozenset({"Annotated", "Protocol", "assert_never"}),
+    "typing": frozenset({"Annotated", "Literal", "NewType", "Protocol", "assert_never"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
     "annotated_types": frozenset({"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen"}),
 }

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, union,
+    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, plain, union,
 )
 
 type Kind = Literal["value", "iterable", "key"]
@@ -122,14 +122,14 @@ STR_METHODS: dict[str, Method] = {
 
 def methods(ty: Ty) -> dict[str, Method]:
     """The methods of a builtin type. Records are not handled here."""
-    match ty:
-        case ListOf():
+    match plain(ty):
+        case ListOf() as ty:
             return _list_methods(ty)
-        case DictOf():
+        case DictOf() as ty:
             return _dict_methods(ty)
-        case SetOf():
+        case SetOf() as ty:
             return _set_methods(ty)
-        case TupleOf() | TupleFix() | SeqView():
+        case TupleOf() | TupleFix() | SeqView() as ty:
             elem = element(ty)
             return {} if elem is None else _count_index(elem)
         case MapView(key, value):

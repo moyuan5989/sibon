@@ -31,6 +31,12 @@ All other libraries are imported inside the body of a `@trusted` function.
 | a class with base `Enum` | its members |
 | `A \| B` | one of several types that differ at run time |
 | `Annotated[int, Ge(0)]` | the values that also satisfy the condition (`Ge`, `Gt`, `Le`, `Lt`, `MinLen`, `MaxLen`) |
+| `Literal["r", "w"]` | one of the listed values, all `int` or all `str` |
+| `UserId = NewType("UserId", int)` | an `int` or `str` that is not mixed up with others |
+
+A value of an annotation with a condition, or of a `Literal`, is an ordinary `int` or `str`; that it satisfies the condition
+is proved. A `match` on a `Literal` therefore ends with `case _: assert False`. `UserId(n)` makes a value of a `NewType`,
+which can be used as an `int`, but no `int` as a `UserId`.
 
 Dictionary keys, set elements and the fields of frozen classes have immutable types.
 

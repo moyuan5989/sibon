@@ -16,7 +16,7 @@ from adder.tool.types.symbols import UNSUPPORTED_TYPES, Collector, Function, Mes
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, Solution, TupleFix,
     TupleOf, Ty, Union, Unknown, Var, element, fits_argument, has_equality, indistinguishable, is_ordered, is_subtype, is_value, members,
-    parameters, runtime_class, same, show, substitute, union, without,
+    parameters, plain, runtime_class, same, show, substitute, union, without,
 )
 
 _ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
@@ -340,7 +340,7 @@ class Expressions:
             return UNKNOWN
         if name in module.functions or self.is_builtin(name):
             self.report("S417", expr, f"the function `{name}` can only be called, or passed to a `Callable` parameter")
-        elif name in module.records or name in module.exceptions or name in module.enums or name in _LITERAL_CLASSES:
+        elif name in module.records or name in module.exceptions or name in module.enums or name in module.newtypes or name in _LITERAL_CLASSES:
             self.report("S417", expr, f"the class `{name}` is not a value")
         elif name in UNSUPPORTED_TYPES:
             self.reporter.later(expr, f"`{name}`")
@@ -422,7 +422,7 @@ class Expressions:
             self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}`{listed}")
 
     def _subscript(self, expr: ast.Subscript) -> Ty:
-        base = self.infer(expr.value)
+        base = plain(self.infer(expr.value))
         if isinstance(expr.slice, ast.Slice):
             for bound in (expr.slice.lower, expr.slice.upper):
                 if bound is not None:
@@ -477,7 +477,7 @@ class Expressions:
     def _fstring(self, expr: ast.JoinedStr) -> Ty:
         for part in expr.values:
             if isinstance(part, ast.FormattedValue):
-                ty = self.infer(part.value)
+                ty = plain(self.infer(part.value))
                 if not same(ty, STR) and not same(ty, INT):
                     advice = "use `str(...)`" if ty == BOOL else "build the text from its parts"
                     self.report("S410", part.value, f"an f-string field must be `str` or `int`, not `{show(ty)}`; "
@@ -487,7 +487,7 @@ class Expressions:
     # --- operators ----------------------------------------------------------------------------------
 
     def _sign(self, expr: ast.UnaryOp) -> Ty:
-        ty = self.infer(expr.operand)
+        ty = plain(self.infer(expr.operand))
         if not same(ty, INT):
             symbol = "-" if isinstance(expr.op, ast.USub) else "+" if isinstance(expr.op, ast.UAdd) else "~"
             self.report("S419", expr, f"unary `{symbol}` is not defined on `{show(ty)}`",
@@ -541,6 +541,7 @@ class Expressions:
     def operator(self, node: ast.AST, op: ast.operator, left: Ty, right: Ty, left_expr: ast.expr,
                  right_expr: ast.expr) -> Ty:
         """The result of `left op right` (spec 7.1)."""
+        left, right = plain(left), plain(right)
         if isinstance(left, Unknown) or isinstance(right, Unknown):
             return UNKNOWN
         if left == right == INT and isinstance(op, (*_ARITHMETIC, *_BITWISE)):
@@ -691,7 +692,7 @@ class Expressions:
             elem = self.iterable(container)
             hashed = isinstance(container.func, ast.Attribute) and container.func.attr == "keys"
         else:
-            ty = self.infer(container)
+            ty = plain(self.infer(container))
             hashed = isinstance(ty, (DictOf, MapView, SetOf))
             text = ty == STR
             found = element(ty)
@@ -701,7 +702,7 @@ class Expressions:
                 self.report("S419", node, f"`in` is not defined on `{show(ty)}`")
                 return
             elem = found
-        if elem == STR and text and not isinstance(left, Unknown) and left != STR:
+        if elem == STR and text and not isinstance(left, Unknown) and plain(left) != STR:
             advice = "; test `is not None` first" if NONE in members(left) else ""
             self.report("S411", node, f"`in` on a `str` looks for a `str`, not `{show(left)}`{advice}")
         elif not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
@@ -712,7 +713,7 @@ class Expressions:
     def _ordering(self, node: ast.expr, types: dict[ast.expr, Ty], left: ast.expr, right: ast.expr) -> None:
         for operand in (left, right):
             if operand not in types:
-                types[operand] = self.infer(operand)
+                types[operand] = plain(self.infer(operand))
         a, b = types[left], types[right]
         if isinstance(a, SetOf) and same(a, b):                             # subset
             return
@@ -944,7 +945,7 @@ class Expressions:
             if isinstance(source.func, ast.Name) and source.func.id != "range":
                 self.report("S410", source, f"`{source.func.id}(...)` cannot be reversed; reverse a list")
             return self.iterable(source)
-        if self.infer(source) == STR:
+        if plain(self.infer(source)) == STR:
             self.report("S410", source, "`reversed` on `str` is not in the subset; use a loop over indices")
         return self.iterable(source)
 
@@ -1008,6 +1009,10 @@ class Expressions:
             return info.ty
         elif name in self.module.enums:
             self.reporter.later(expr, f"finding a member with `{name}(...)`", "use `match` on the value")
+        elif name in self.module.newtypes:
+            if self.arguments(expr, 1, 1):
+                self.check(expr.args[0], self.module.newtypes[name].base)
+            return self.module.newtypes[name]
         elif name in self.module.capabilities:
             self.report("S406", expr, f"the host makes a `{name}` and passes it in; take it as a parameter")
         elif name in self.module.exceptions:
@@ -1432,7 +1437,7 @@ class Expressions:
 
     def _call_len(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 1):
-            ty = self.infer(expr.args[0])
+            ty = plain(self.infer(expr.args[0]))
             sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SetOf, SeqView, MapView, Unknown)) or ty == STR
             if not sized:
                 advice = "; test `is not None` first" if NONE in members(ty) else ""
@@ -1485,7 +1490,7 @@ class Expressions:
     def _call_sum(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 2, ("start",)):
             source = expr.args[0]
-            elem = self.elements(source, ordered=False)
+            elem = plain(self.elements(source, ordered=False))
             if not same(elem, INT):
                 fix = self._as_int(source.elt) if elem == BOOL and isinstance(source, ast.GeneratorExp) else None
                 advice = "; count with `int(...)`" if elem == BOOL else ""
@@ -1583,14 +1588,14 @@ class Expressions:
 
     def _call_int(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 1):
-            ty = self.infer(expr.args[0])
+            ty = plain(self.infer(expr.args[0]))
             if ty not in (INT, BOOL, STR, UNKNOWN):
                 self.report("S410", expr.args[0], f"`int` converts `str`, `bool` and `int`, not `{show(ty)}`")
         return INT
 
     def _call_str(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 0, 1) and expr.args:
-            ty = self.infer(expr.args[0])
+            ty = plain(self.infer(expr.args[0]))
             if ty not in (INT, BOOL, STR, UNKNOWN):
                 self.report("S410", expr.args[0], f"`str` converts `int`, `bool` and `str`, not `{show(ty)}`; build the "
                                                   f"text from its parts")

@@ -267,6 +267,10 @@ class SubsetChecker:
 
     # --- 4.1 module structure ---------------------------------------------------------------------
 
+    def _new_types(self) -> set[str]:
+        return {t.id for s in self.tree.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Call) and _call_name(s.value) == "NewType"
+                for t in s.targets if isinstance(t, ast.Name)}
+
     def _is_constant_expr(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant):
             return True
@@ -278,6 +282,10 @@ class SubsetChecker:
             return self._is_constant_expr(expr.left) and self._is_constant_expr(expr.right)
         if isinstance(expr, (ast.Name, ast.Attribute)):
             return True
+        if isinstance(expr, ast.Call) and _call_name(expr) == "NewType":
+            return True
+        if isinstance(expr, ast.Call) and _call_name(expr) in self._new_types():
+            return all(map(self._is_constant_expr, expr.args)) and not expr.keywords
         if isinstance(expr, ast.Call) and _call_name(expr) in ("frozenset", "frozendict", "tuple"):
             return all(
                 self._is_constant_expr(a) or (isinstance(a, (ast.List, ast.Set, ast.Dict))

@@ -15,13 +15,13 @@ from adder.tool.surface.blocks import FunctionNode, body_after_docstring, contra
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
     indistinguishable, is_value, members, runtime_class, show, union,
 )
 
 type Mode = Literal["ro", "mut", "own"]
 
-UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Literal", "NewType", "Set", "Final",
+UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Set", "Final",
                                "Self", "TypeVar", "Hashable", "Iterable", "Iterator", "Awaitable", "Coroutine"})
 # What to write instead of a part of the language that this version does not have.
 INSTEAD = {
@@ -35,8 +35,6 @@ INSTEAD = {
     "a lemma without a proof": "write the claim with `assume(...)`, which is reported",
     "`frozendict`": "use a tuple of pairs, or a dict",
     "`bytes`": "use `tuple[int, ...]`",
-    "`Literal`": "define an Enum class",
-    "`NewType`": "define a frozen dataclass with one field",
     "`Iterable`": "take a `Sequence`",
     "`Iterator`": "return a list",
     "`Final`": "a constant of the module needs no annotation",
@@ -54,6 +52,7 @@ _EXAMPLES = {"list": "list[int]", "dict": "dict[str, int]", "tuple": "tuple[int,
              "frozenset": "frozenset[int]"}
 INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
+REFINING = frozenset({"Annotated", "Literal"})     # what restricts the values of a type
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
 SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
 METHOD_DECORATORS = frozenset({"mutating", "invariant"})
@@ -205,6 +204,7 @@ class Module:
     records: dict[str, RecordInfo] = field(default_factory=dict[str, RecordInfo])
     enums: dict[str, EnumInfo] = field(default_factory=dict[str, EnumInfo])
     capabilities: dict[str, CapabilityInfo] = field(default_factory=dict[str, CapabilityInfo])
+    newtypes: dict[str, New] = field(default_factory=dict[str, New])
     exceptions: dict[str, ExceptionInfo] = field(default_factory=lambda: dict(BUILTIN_EXCEPTIONS))
     constants: dict[str, Ty] = field(default_factory=dict[str, Ty])
     constant_nodes: list[ast.Assign | ast.AnnAssign] = field(default_factory=list[ast.Assign | ast.AnnAssign])
@@ -269,6 +269,7 @@ class Collector:
         self.defined: dict[str, ast.AST] = {}
         self._alias_nodes: dict[str, ast.TypeAlias] = {}
         self._aliases: dict[str, tuple[Ty, bool]] = {}
+        self._new_types: list[tuple[str, ast.Call]] = []
         self._resolving: list[str] = []
         self.type_names: Mapping[str, Ty] = {}                  # the type parameters of the current function
 
@@ -285,6 +286,8 @@ class Collector:
                     self.report("S403", stmt, f"`{name}` is already defined at module level")
                 defined[name] = stmt
         self._check_names()
+        for name, call in self._new_types:
+            self._new_type(name, call)
         for name in self._alias_nodes:
             self._alias(name)
         for cls in classes:
@@ -322,7 +325,10 @@ class Collector:
             case ast.Assign() | ast.AnnAssign():
                 target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
                 assert isinstance(target, ast.Name)
-                module.constant_nodes.append(stmt)
+                if isinstance(stmt.value, ast.Call) and self._head(stmt.value.func) == "NewType":
+                    self._new_types.append((target.id, stmt.value))
+                else:
+                    module.constant_nodes.append(stmt)
                 return (target.id,)
             case _:
                 pass
@@ -361,6 +367,18 @@ class Collector:
                 advice = f"; add `from {home} import {node.id}`" if home is not None else ""
                 fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
                 self.reporter.report("S401", node, f"`{node.id}` is not defined{advice}", fix)
+
+    def _new_type(self, name: str, call: ast.Call) -> None:
+        self.module.unsupported.add(name)                       # until it is known to be right
+        if len(call.args) != 2 or call.keywords or not isinstance(call.args[0], ast.Constant) or call.args[0].value != name:
+            self.report("S404", call, f"write `{name} = NewType(\"{name}\", int)`")
+            return
+        target, refined = self._resolve(call.args[1])
+        if isinstance(target, Prim) and target in (INT, STR) and not refined:
+            self.module.unsupported.remove(name)
+            self.module.newtypes[name] = New(name, target)
+        elif target != UNKNOWN:
+            self.reporter.later(call.args[1], "`NewType` of other types than `int` and `str`", "define a frozen dataclass with one field")
 
     # --- classes ------------------------------------------------------------------------------------
 
@@ -597,7 +615,7 @@ class Collector:
     def _is_refined(self, arg: ast.arg) -> bool:
         """Whether a parameter annotation restricts the values of its type, directly or through an alias."""
         return arg.annotation is not None and any(
-            isinstance(n, ast.Name) and (self._head(n) == "Annotated" or self._aliases.get(n.id, (UNKNOWN, False))[1])
+            isinstance(n, ast.Name) and (self._head(n) in REFINING or self._aliases.get(n.id, (UNKNOWN, False))[1])
             for n in ast.walk(arg.annotation))
 
     def _parameter_type(self, arg: ast.arg) -> tuple[Ty, Mode]:
@@ -687,6 +705,11 @@ class Collector:
                 else f"both are `{runtime_class(first)}` objects"
             self.report("S405", ann, f"`{show(first)}` and `{show(second)}` cannot be told apart at run time: {reason}")
             return UNKNOWN, False
+        twice = next((t for t in members(left) if t in members(right) and t != NONE), None)
+        if twice is not None and (left_refined or right_refined):
+            self.report("S405", ann, f"two members are `{show(twice)}`, and a condition on one of them; write a single type, "
+                                     f"and say the rest with `requires` or `ensures`")
+            return UNKNOWN, False
         return union(parts), left_refined or right_refined
 
     def _named(self, ann: ast.Name) -> tuple[Ty, bool]:
@@ -700,6 +723,8 @@ class Collector:
             return module.records[name].ty, False
         if name in module.enums:
             return module.enums[name].ty, False
+        if name in module.newtypes:
+            return module.newtypes[name], False
         if name in module.unsupported:
             return UNKNOWN, False
         if name in module.capabilities:
@@ -751,6 +776,8 @@ class Collector:
         parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
         if head == "Annotated":
             return self._annotated(ann, parts)
+        if head == "Literal":
+            return self._literal(ann, parts)
         if head in UNSUPPORTED_TYPES:
             self.reporter.later(ann, f"`{head}`")
             return UNKNOWN, False
@@ -784,6 +811,15 @@ class Collector:
         resolved = [self._resolve(p) for p in parts]
         return TupleFix(tuple(t for t, _ in resolved)), any(refined for _, refined in resolved)
 
+    def _literal(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
+        """A type whose values are listed. That a value is one of them is a refinement."""
+        values = [literal_value(p) for p in parts]
+        kinds = {type(v) for v in values}
+        if kinds not in ({int}, {str}) or len({*values}) < len(values):
+            self.report("S404", ann, "`Literal[...]` lists different values that are all `int` or all `str`; write `| None` outside")
+            return UNKNOWN, False
+        return (STR if kinds == {str} else INT), True
+
     def _annotated(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
         base = self._resolve(parts[0])[0]
         for bound in parts[1:]:
@@ -807,6 +843,10 @@ def int_literal(expr: ast.expr) -> int | None:
         inner = int_literal(expr.operand)
         return None if inner is None else -inner
     return expr.value if isinstance(expr, ast.Constant) and type(expr.value) is int else None
+
+
+def literal_value(expr: ast.expr) -> int | str | None:
+    return expr.value if isinstance(expr, ast.Constant) and isinstance(expr.value, str) else int_literal(expr)
 
 
 def _is_int_constant(expr: ast.expr) -> bool:

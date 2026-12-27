@@ -13,7 +13,8 @@ The checker reports these with `U001` and says what to write instead.
 | implementing or wrapping a capability | implement it in ordinary Python |
 | `Mut` and `Own` arguments, `gather` and `gather_all` inside `gather_all` | an async function that returns the new values, or that contains the inner `gather` |
 | `Protocol` without `Capability`, generic classes and methods, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
-| `bytes`, `frozendict`, `Literal`, `NewType` | `tuple[int, ...]`, a tuple of pairs, an `Enum`, a data class with one field |
+| `bytes`, `frozendict` | `tuple[int, ...]`, a tuple of pairs |
+| `NewType` of other types than `int` and `str` | a frozen data class with one field |
 | `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
 | methods of enums, `Color(value)` | a function with a `match` |
 | `@trusted` methods | a `@trusted` function that takes the object |

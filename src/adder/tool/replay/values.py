@@ -58,6 +58,8 @@ def _resolved(hint: Any) -> Any:
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if isinstance(hint, typing.TypeAliasType):
             hint = hint.__value__
+        elif isinstance(hint, typing.NewType):
+            hint = hint.__supertype__
         elif isinstance(origin, typing.TypeAliasType):
             hint = args[0]
         elif origin is Sequence:
@@ -129,6 +131,8 @@ def checker(hint: Any) -> Callable[[Any], bool]:
             return _fields_conform(args[0])
         base, bounds = checker(args[0]), args[1:]
         return lambda v: base(v) and all(_holds(v, bound) for bound in bounds)
+    if origin is typing.Literal:
+        return lambda v: any(_exactly(v, type(a)) and v == a for a in args)
     if origin in (typing.Union, types.UnionType):
         members = [*map(checker, args)]
         return lambda v: any(test(v) for test in members)
@@ -238,6 +242,8 @@ class Values:
             yield from (args[0](*parts) for parts in self.together(list(field_hints(args[0]).values()), size - 1) if size > 0)
         elif origin is typing.Annotated:
             yield from (v for v in self.of_size(args[0], size) if conforms(v, hint))
+        elif origin is typing.Literal:
+            yield from args if size == 0 else ()
         elif origin in (typing.Union, types.UnionType):
             for member in args:
                 yield from self.of_size(member, size)
@@ -323,6 +329,8 @@ class Values:
         if origin is typing.Annotated:
             tries = [self.random(args[0], rng, depth) for _ in range(20)]
             return next((v for v in tries if conforms(v, hint)), tries[0])
+        if origin is typing.Literal:
+            return rng.choice(args)
         if origin in (typing.Union, types.UnionType):
             return self.random(min(args, key=_width) if depth > DEPTH else rng.choice(args), rng, depth + 1)
         if dataclasses.is_dataclass(hint):

@@ -1690,7 +1690,10 @@ class Executor:
             case ir.Return(arg):
                 self.leave("return", self.value(arg))
             case ir.Assert(condition, span):
-                self.prove("assertion", self.truth(condition), span, self.context.source(span))
+                holds = self.truth(condition)
+                self.prove("assertion", holds, span, self.context.source(span))
+                if holds == FALSE:
+                    self.state = None
             case ir.Unreachable(span):
                 self.prove("unreachable", FALSE, span, self.context.source(span))
                 self.state = None

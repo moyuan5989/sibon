@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from adder.tool.bir import ir
 from adder.tool.bir.lower import Lowerer
 from adder.tool.surface.blocks import contract_block
-from adder.tool.types.symbols import Function, Module, int_literal
+from adder.tool.types.symbols import REFINING, Function, Module, int_literal, literal_value
 from adder.tool.types.ty import DictOf, MapView, Record, SetOf, TupleFix, Ty, Union, element, runtime_class
-from adder.tool.vc.terms import INT, Term, and_, implies, num, quantify, var
+from adder.tool.vc.terms import INT, Term, and_, eq, implies, num, or_, quantify, var
 from adder.tool.vc.theory import Unsupported
 from adder.tool.vc.values import Val, Values, is_sequence
 
@@ -106,6 +106,11 @@ class Refinements:
                     member = self._member(self._class(parts[0]), value)
                     return and_((*(implies(test, self._bound(b, v)) for test, v in member for b in parts[1:]),
                                  self._annotated(parts[0], value)))
+                if head == "Literal":
+                    listed = [literal_value(p) for p in parts]
+                    options = [self.values.theory.text(o) if isinstance(o, str) else num(o) for o in listed if o is not None]
+                    member = self._member("str" if isinstance(listed[0], str) else "int", value)
+                    return and_(implies(test, or_(eq(v.term, o) for o in options)) for test, v in member)
                 if head == "tuple":
                     return and_(implies(test, self._elements(parts, v)) for test, v in self._member("tuple", value))
             case _:
@@ -214,5 +219,5 @@ class Refinements:
                 return elem is not None and self._has_refinement(elem, seen)
 
     def is_refined(self, annotation: ast.expr) -> bool:
-        return any(isinstance(n, ast.Name) and (self.module.vocabulary.get(n.id, n.id) == "Annotated" or (
+        return any(isinstance(n, ast.Name) and (self.module.vocabulary.get(n.id, n.id) in REFINING or (
             n.id in self.module.aliases and self.is_refined(self.module.aliases[n.id]))) for n in ast.walk(annotation))

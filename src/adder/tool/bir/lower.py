@@ -435,6 +435,8 @@ class Lowerer:
             return ir.Call(name, self.arguments(expr, fn.params, defaults_of(fn)), self.asserts)
         if name in self.module.records:
             return self.construct(expr, name)
+        if name in self.module.newtypes:
+            return self.compute(expr.args[0])
         return self.builtin_call(expr, self.module.vocabulary.get(name, name))
 
     def arguments(self, expr: ast.Call, params: Sequence[ParamInfo], defaults: dict[str, ast.expr]) -> tuple[ir.Arg, ...]:

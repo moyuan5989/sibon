@@ -1,7 +1,7 @@
 """Static types of the M1 subset and the judgements on them (docs/spec/m1.md, section 2)."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 
@@ -112,6 +112,13 @@ class Var:
 
 
 @dataclass(frozen=True, slots=True)
+class New:
+    """`UserId = NewType("UserId", int)`: a value of the base that is not mixed up with others. Later stages see the base."""
+    name: str
+    base: Prim
+
+
+@dataclass(frozen=True, slots=True)
 class Never:
     """No value: the subject after every case has been covered."""
 
@@ -122,7 +129,7 @@ class Unknown:
 
 
 type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Cap | Exc | Var
-           | Never | Unknown)
+           | New | Never | Unknown)
 
 INT = Prim("int")
 BOOL = Prim("bool")
@@ -152,6 +159,11 @@ def union(parts: Iterable[Ty]) -> Ty:
     return flat[0] if len(flat) == 1 else Union(tuple(flat))
 
 
+def plain(ty: Ty) -> Ty:
+    """What the operations on a value see."""
+    return ty.base if isinstance(ty, New) else ty
+
+
 def without(ty: Ty, removed: Iterable[Ty]) -> Ty:
     gone = tuple(removed)
     return union(m for m in members(ty) if m not in gone)
@@ -171,6 +183,8 @@ def runtime_class(ty: Ty) -> str:
         case SetOf():
             return ty.name
         case Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name):
+            return name
+        case New(_, Prim(name)):
             return name
         case _:
             return "?"
@@ -196,7 +210,7 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
 def is_value(ty: Ty) -> bool:
     """`val`: deeply immutable, so it can be shared."""
     match ty:
-        case Prim() | Choice() | Var() | Never() | Unknown():
+        case Prim() | Choice() | Var() | New() | Never() | Unknown():
             return True
         case Record(_, mutable):
             return not mutable
@@ -219,6 +233,8 @@ def is_ordered(ty: Ty) -> bool:
             return name in ("int", "str")
         case TupleFix(items):
             return all(is_ordered(t) for t in items)
+        case New(_, prim):
+            return is_ordered(prim)
         case Unknown() | Never():
             return True
         case _:
@@ -240,7 +256,7 @@ def is_subtype(ty: Ty, target: Ty) -> bool:
         return any(is_subtype(ty, m) for m in target.members)
     if isinstance(ty, TupleFix) and isinstance(target, TupleOf):
         return all(t == target.elem or isinstance(t, Unknown) for t in ty.items)
-    return same(ty, target)
+    return same(ty, target) or isinstance(ty, New) and ty.base == target
 
 
 def same(a: Ty, b: Ty) -> bool:
@@ -286,7 +302,7 @@ def element(ty: Ty) -> Ty | None:
             return items[0] if all(same(t, items[0]) for t in items) else None
         case DictOf(key, _) | MapView(key, _):
             return key
-        case Prim("str"):
+        case Prim("str") | New(_, Prim("str")):
             return STR
         case Unknown():
             return UNKNOWN
@@ -296,7 +312,7 @@ def element(ty: Ty) -> Ty | None:
 
 def show(ty: Ty) -> str:
     match ty:
-        case Prim(name) | Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name):
+        case Prim(name) | Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name) | New(name):
             return name
         case TupleOf(elem):
             return f"tuple[{show(elem)}, ...]"
@@ -324,12 +340,20 @@ def show(ty: Ty) -> str:
 
 def substitute(ty: Ty, bindings: Mapping[Var, Ty]) -> Ty:
     """The type with other types in the place of its parameters."""
+    return rebuilt(ty, lambda t: bindings.get(t, t) if isinstance(t, Var) else t)
+
+
+def erased(ty: Ty) -> Ty:
+    """The type without the names that `NewType` gives."""
+    return rebuilt(ty, plain)
+
+
+def rebuilt(ty: Ty, simple: Callable[[Ty], Ty]) -> Ty:
+    """The type with other types in the place of the ones that have no parts."""
     def of(part: Ty) -> Ty:
-        return substitute(part, bindings)
+        return rebuilt(part, simple)
 
     match ty:
-        case Var():
-            return bindings.get(ty, ty)
         case TupleOf(elem):
             return TupleOf(of(elem))
         case ListOf(elem):
@@ -349,7 +373,7 @@ def substitute(ty: Ty, bindings: Mapping[Var, Ty]) -> Ty:
         case Fn(params, result):
             return Fn(tuple(map(of, params)), of(result))
         case _:
-            return ty
+            return simple(ty)
 
 
 def parameters(ty: Ty) -> frozenset[Var]:
