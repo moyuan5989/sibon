@@ -11,7 +11,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib import metadata, resources
 from pathlib import Path
 
@@ -35,10 +35,18 @@ def iter_files(paths: Sequence[str]) -> Iterator[tuple[Path, bool]]:
         path = Path(raw)
         if path.is_dir():
             for file in sorted(path.rglob("*.py")):
-                if not any(part.startswith(".") for part in file.parts):
+                if not any(part.startswith(".") for part in file.relative_to(path).parts):
                     yield file, False
         else:
             yield path, True
+
+
+def nothing_found(paths: Sequence[str]) -> bool:
+    """Whether to complain that no Adder module was found. A file that was named got a message of its own."""
+    if not any(Path(p).is_dir() for p in paths):
+        return False
+    print(f"no Adder module (first line `# adder: 2027`) in {', '.join(paths)}", file=sys.stderr)
+    return True
 
 
 class Unreadable(Exception):
@@ -70,6 +78,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.level == "L3" and not diags:
             reports += [(path, r) for r in prove(src, args.fn) if r.function != MODULE or r.verdict != "proved"]
+    if not checked and nothing_found(args.paths):
+        return 2
+    reports = settled(reports)
     missing = set(args.fn or ()) - {r.function for _, r in reports}
     if args.level == "L3" and missing and not all_diags:
         print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)
@@ -97,6 +108,16 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(f"{summary} ({skipped} not checked)", file=sys.stderr)
     verdicts = {r.verdict for _, r in reports} - ACCEPTED
     return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else 0
+
+
+def settled(reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
+    """A function can rely on one of another module. Forget those that turned out to be proved in the same run."""
+    proved = {(Path(r.span.file).resolve(), r.span.line) for _, r in reports if r.verdict in ACCEPTED}
+    found: list[tuple[Path, Report]] = []
+    for path, report in reports:
+        left = [(n, s) for n, s in zip(report.relies_on, report.defined_at, strict=True) if (Path(s.file).resolve(), s.line) not in proved]
+        found.append((path, replace(report, relies_on=tuple(n for n, _ in left), defined_at=tuple(s for _, s in left))))
+    return found
 
 
 def proof_text(report: Report) -> str:
@@ -151,14 +172,18 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
 def cmd_test(args: argparse.Namespace) -> int:
     diags: list[Diagnostic] = []
     outcomes: list[tuple[Path, str, Outcome]] = []
+    checked = 0
     for path, _ in iter_files(args.paths):
         src = load(path)
         if src.edition is None:
             continue
+        checked += 1
         found = check(src)
         diags += found
         if not found:
             outcomes += [(path, name, outcome) for name, outcome in run_contracts(src, args.fn, args.run_trusted).items()]
+    if not checked and nothing_found(args.paths):
+        return 2
     missing = set(args.fn or ()) - {name for _, name, _ in outcomes}
     if missing and not diags:
         print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)

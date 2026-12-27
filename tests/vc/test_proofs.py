@@ -622,6 +622,29 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"
 
 
+def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    base, user = tmp_path / "base.py", tmp_path / "user.py"
+    good = "# adder: 2027\nfrom adder import SPEC, ensures\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n + 1\n"
+    base.write_text(good)
+    user.write_text("# adder: 2027\nfrom base import f\ndef g(n: int) -> int:\n    return f(n)\n")
+    assert run(capsys, str(user)) == (0, f"{user}:3:1: g is proved if these functions are: f\n")
+    assert run(capsys, str(tmp_path)) == (0, "")
+    base.write_text(good.replace("n + 1", "n"))
+    code, out = run(capsys, str(tmp_path))
+    assert code == 1 and out.endswith(f"{user}:3:1: g is proved if these functions are: f\n")
+
+
+def test_directories(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".hidden" / "code" / ".venv").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    for folder in (".hidden/code", ".hidden/code/.venv"):
+        (tmp_path / folder / "bad.py").write_text("# adder: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    code, out = run(capsys, "../.hidden/code")
+    assert code == 1 and out.count("refuted") == 1
+    assert main(["check", "."]) == 2 and main(["test", "."]) == 2       # nothing to check is not success
+
+
 def test_the_consequences_of_a_refuted_goal_are_not_reported() -> None:
     report = reports("""\
 # adder: 2027

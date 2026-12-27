@@ -58,6 +58,7 @@ class Report:
     goals: int = 0
     assumed: tuple[Span, ...] = ()                  # `assume(...)` statements that the proof relies on
     relies_on: tuple[str, ...] = ()                 # functions whose contracts it uses, and that are not proved here
+    defined_at: tuple[Span, ...] = ()               # where each function of `relies_on` is
     trusts: tuple[str, ...] = ()                    # the ones among them that are trusted or contain `assume(...)`
     reason: str = ""
     tried: int = 0                                  # runs of the function in the search for counterexamples
@@ -211,7 +212,8 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     accepted = {r.function for r in reports if r.verdict in ACCEPTED}
     unproved = {r.function for r in reports if r.assumed} | {n for n, fn in context.functions.items() if fn.trusted}
     others = {r.function: {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
-    return [replace(r, relies_on=tuple(sorted(others[r.function] - accepted)),
+    relied = {f: tuple(sorted(names - accepted)) for f, names in others.items()}
+    return [replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
