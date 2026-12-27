@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AH5
 # title: clone duplicates a @mutating capability
-# source: docs/research/06_async_review.md AH5
+# source: review of the async design
 # cause: representation
 # stage: types
 # expect: S406
-# fix: DESIGN 4.3, clone is unavailable on any type that contains a capability
+# fix: clone is unavailable on any type that contains a capability
 # cpython: over a file holding abcdefgh, twice gives (b'abef', b'cdgh')
 # model: (b'abcd', b'abcd')
 from typing import Protocol

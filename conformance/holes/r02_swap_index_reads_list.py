@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R2
 # title: a swap evaluates the second target index after the first store
-# source: docs/research/07_spec_review.md R2
+# source: review of the semantics
 # cause: effect-order
 # stage: borrow
 # expect: S506
-# fix: spec 4.5, swap indices do not read the list
+# fix: swap indices do not read the list
 # run: main()
 # cpython: 331
 # model: 321

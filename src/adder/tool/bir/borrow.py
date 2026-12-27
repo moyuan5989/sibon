@@ -1,4 +1,4 @@
-"""Ownership and the borrow rule on BIR (docs/spec/m1.md, sections 4.3 and 4.4).
+"""Ownership and the borrow rule on BIR.
 
 The analysis runs forward over the statements. For each name that holds a mutable value it tracks whether
 the name may own the value and which places it may be a view of. A write to a place breaks the views that
@@ -238,7 +238,7 @@ class BorrowChecker:
     # --- operands -----------------------------------------------------------------------------------------
 
     def activate(self, args: Sequence[ir.Arg], span: Span) -> None:
-        """Read all operands, then start their borrows and moves together (spec 4.3)."""
+        """Read all operands, then start their borrows and moves together."""
         borrows: list[Borrow] = []
         for arg in args:
             self.operand(arg, span, borrows)

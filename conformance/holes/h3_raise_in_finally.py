@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H3
 # title: raise in finally replaces an in-flight RecursionError
-# source: docs/research/05_design_review.md H3
+# source: design review
 # cause: abort-replaced
 # stage: L0
 # expect: S120
-# fix: DESIGN 4.5, a finally block cannot raise
+# fix: a finally block cannot raise
 # run: (probe(10), probe(5000))
 # cpython: (2, 1)
 # model: (2, 2)

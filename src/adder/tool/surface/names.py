@@ -32,7 +32,7 @@ BANNED_IMPORTS: dict[str, frozenset[str]] = {
     "dataclasses": frozenset({"fields", "asdict", "astuple", "make_dataclass", "is_dataclass", "InitVar", "KW_ONLY"}),
 }
 
-# Contract and proof vocabulary (5.1, 5.2).
+# Contract and proof vocabulary.
 CONTRACT_CLAUSES = frozenset({"requires", "ensures", "raises", "decreases", "diverges"})
 LOOP_CLAUSES = frozenset({"invariant", "decreases"})
 PROOF_STATEMENTS = frozenset({"assume", "prove", "reveal"})

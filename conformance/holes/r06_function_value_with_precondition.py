@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R6
 # title: a function value loses the precondition of its function
-# source: docs/research/07_spec_review.md R6
+# source: review of the semantics
 # cause: outside-model
 # stage: types
 # expect: S417
-# fix: spec 3.4 S417, a named function value is total
+# fix: a named function value is total
 # run: main()
 # cpython: 'app raised ZeroDivisionError'
 # model: a violated precondition

@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R1
 # title: the result of `dict.get` is a second reference to a mutable value
-# source: docs/research/07_spec_review.md R1
+# source: review of the semantics
 # cause: non-name-reference
 # stage: types
 # expect: S425
-# fix: spec 7.4, `dict.get` needs immutable values
+# fix: `dict.get` needs immutable values
 # run: main()
 # cpython: 2
 # model: 1

@@ -1,11 +1,11 @@
 # adder: 2027
 # id: SC2
 # title: __exit__ raises and replaces an in-flight RecursionError
-# source: docs/DESIGN.md 14.2, self-check item 2
+# source: design review
 # cause: abort-replaced
 # stage: L0
 # expect: S106
-# fix: DESIGN 4.5, with is only for context managers whose exit cannot raise
+# fix: with is only for context managers whose exit cannot raise
 # run: (probe(10), probe(5000))
 # cpython: (10, -1)
 # model: (10, abort)

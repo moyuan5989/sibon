@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A1b
 # title: augmented assignment stores into a row its right-side call replaced
-# source: docs/research/05_design_review.md A1
+# source: design review
 # cause: non-name-reference
 # stage: types
 # expect: S416
-# fix: DESIGN 4.4, a procedure call only as the whole right side of a plain assignment
+# fix: a procedure call only as the whole right side of a plain assignment
 # run: run()
 # cpython: [[0]]
 # model: [[6]] in Python's order, [[1]] with the call hoisted

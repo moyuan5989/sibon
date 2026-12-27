@@ -12,3 +12,7 @@ dist/
 # experiment data that is downloaded or regenerated
 experiments/.cache/
 experiments/e3/corpus/
+
+# notes that are not published
+internal/
+*.local.md

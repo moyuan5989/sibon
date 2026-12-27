@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R8
 # title: a default tuple contains a list
-# source: docs/research/07_spec_review.md R8
+# source: review of the semantics
 # cause: non-name-reference
 # stage: L0
 # expect: S113
-# fix: spec 4.6, a default is an immutable constant
+# fix: a default is an immutable constant
 # run: main()
 # cpython: (1, 2)
 # model: (1, 1)

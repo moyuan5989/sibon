@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H7
 # title: integers of 2**63 or more as a count or position raise OverflowError
-# source: docs/research/05_design_review.md H7
+# source: design review
 # cause: builtin-table
 # stage: verify
 # expect: reject
-# fix: DESIGN 4.4, count and position arguments carry the word-size obligation
+# fix: count and position arguments carry the word-size obligation
 # run: repeat((), 2**63)
 # cpython: raises OverflowError
 # model: ()

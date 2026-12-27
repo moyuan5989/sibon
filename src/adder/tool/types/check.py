@@ -1,4 +1,4 @@
-"""Statement rules and the entry point of the types stage (spec 3.1, 3.5)."""
+"""Statement rules and the entry point of the types stage."""
 from __future__ import annotations
 
 import ast

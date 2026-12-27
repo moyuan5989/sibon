@@ -1292,7 +1292,7 @@ class Executor:
                    for test, part in self.values.cases(item) if runtime_class(part.ty) in classes)
 
     def compute(self, op: ir.Op, args: list[Val], keywords: dict[str, Val], ty: Ty, span: Span) -> Val:
-        """An operation without effects (spec 7)."""
+        """An operation without effects."""
         name, theory, values = op.name, self.theory, self.values
         text = self.context.source(span)
 

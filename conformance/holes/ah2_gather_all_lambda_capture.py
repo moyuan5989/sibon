@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AH2
 # title: a lambda inside the gather_all generator captures the generator's variable
-# source: docs/research/06_async_review.md AH2
+# source: review of the async design
 # cause: non-name-reference
 # stage: L0
 # expect: S134
-# fix: DESIGN 4.3 and 4.9, advancing a comprehension variable is a rebinding; the capture is rejected
+# fix: advancing a comprehension variable is a rebinding; the capture is rejected
 # run: histogram(http, "https://abba/", ("a", "b", "t"))
 # cpython: [2, 2, 2]
 # model: [2, 3, 2]

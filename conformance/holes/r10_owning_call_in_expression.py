@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R10
 # title: a call that takes ownership changes an operand already evaluated
-# source: docs/research/07_spec_review.md R10
+# source: review of the semantics
 # cause: effect-order
 # stage: borrow
 # expect: S501
-# fix: spec 4.3, an evaluated operand is borrowed until it is used
+# fix: an evaluated operand is borrowed until it is used
 # run: main()
 # cpython: (2, 0, 2, [1, 9, 1, 9])
 # model: (22, 1, 5, [1, 1, 9])

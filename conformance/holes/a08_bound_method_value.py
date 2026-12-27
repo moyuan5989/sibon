@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A8
 # title: a bound method of a mutable value is kept as a value
-# source: docs/research/05_design_review.md A8
+# source: design review
 # cause: non-name-reference
 # stage: types
 # expect: S417
-# fix: DESIGN 4.3, a bound method of a mutable value may only be called on the spot
+# fix: a bound method of a mutable value may only be called on the spot
 # run: stale_count()
 # cpython: 2
 # model: 1

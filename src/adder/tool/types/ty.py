@@ -1,4 +1,4 @@
-"""Static types of the M1 subset and the judgements on them (docs/spec/m1.md, section 2)."""
+"""Static types of the M1 subset and the judgements on them."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping

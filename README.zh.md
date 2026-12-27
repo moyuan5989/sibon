@@ -77,4 +77,8 @@ adder skill >> AGENTS.md
 
 ## 文档
 
-`docs/DESIGN.md` 是设计，`docs/spec/m1.md` 是语义规格，`docs/RELEASE.md` 是第一版的范围，`docs/decisions/` 是决定记录。
+`docs/reference.md` 是语言参考，`docs/limits.md` 是已知的缺陷和限制，都是英文。
+
+## 许可证
+
+Apache-2.0，见 `LICENSE`。

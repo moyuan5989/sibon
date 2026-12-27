@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AH1
 # title: a generator handed to gather_all is consumed late when gather_all is a child
-# source: docs/research/06_async_review.md AH1
+# source: review of the async design
 # cause: non-name-reference
 # stage: async
 # expect: accept
-# fix: adder.aio.gather_all consumes its iterable at the call (done); DESIGN 4.3 generator row, 4.9
+# fix: adder.aio.gather_all consumes its iterable at the call (done)
 # run: grid(http, ("a", "b", "c"), ("1", "2"))
 # cpython: [['a1', 'a2'], ['b1', 'b2'], ['c1', 'c2']]
 # history: the old aio gave [['c1', 'c2']] three times, with no request for x = a

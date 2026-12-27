@@ -1,4 +1,4 @@
-"""Methods and functions of the builtin types (docs/spec/m1.md, section 7).
+"""Methods and functions of the builtin types.
 
 An operation that is not listed does not exist in the subset. A test compares the names here with the
 tables in the specification.

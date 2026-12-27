@@ -3,8 +3,8 @@
     python conformance/fuzz_types.py [--seed N] [--seconds N] [--programs N]
 
 Mutants of the seed programs that pass `adder check` are run on random arguments of the declared types. A
-TypeError, NameError or AttributeError, or a result outside the declared type, is a hole in the rules of
-docs/spec/m1.md, sections 2 and 3. Accepted programs have no access to files, the network or the interpreter.
+TypeError, NameError or AttributeError, or a result outside the declared type, is a hole in the
+typing rules. Accepted programs have no access to files, the network or the interpreter.
 Each runs in a forked process with a limit on its processor time.
 """
 from __future__ import annotations

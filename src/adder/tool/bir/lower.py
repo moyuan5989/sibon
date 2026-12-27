@@ -1,4 +1,4 @@
-"""Translation from the typed syntax tree to BIR, in CPython's evaluation order (docs/spec/m1.md, 4.1 and 4.6)."""
+"""Translation from the typed syntax tree to BIR, in CPython's evaluation order."""
 from __future__ import annotations
 
 import ast
@@ -894,7 +894,7 @@ def _shape(expr: ast.expr) -> str:
 
 
 def _is_stable_place(expr: ast.expr) -> bool:
-    """Whether evaluating the place again after a store gives the same place (spec 4.5)."""
+    """Whether evaluating the place again after a store gives the same place."""
     while isinstance(expr, (ast.Subscript, ast.Attribute)):
         if isinstance(expr, ast.Subscript) and not _is_stable_index(expr.slice):
             return False

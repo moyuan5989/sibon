@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H2
 # title: == on two Sequence parameters compares a list with a tuple
-# source: docs/research/05_design_review.md H2
+# source: design review
 # cause: representation
 # stage: types
 # expect: S411
-# fix: DESIGN 4.2, read-only parameter types have no == (write tuple(a) == tuple(b))
+# fix: read-only parameter types have no == (write tuple(a) == tuple(b))
 # run: caller()
 # cpython: False
 # model: True

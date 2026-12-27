@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R5
 # title: `in` on a dictionary hashes a mutable left operand
-# source: docs/research/07_spec_review.md R5
+# source: review of the semantics
 # cause: builtin-table
 # stage: types
 # expect: S411
-# fix: spec 3.3 S411, the left operand of a key lookup is immutable
+# fix: the left operand of a key lookup is immutable
 # run: main()
 # cpython: raises TypeError
 # model: (True, False)

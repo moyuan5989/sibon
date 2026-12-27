@@ -132,4 +132,8 @@ uv pip install --python .venv/bin/python -e . pytest pyright mypy
 ```
 
 `src/adder/` has the names that programs import, and `src/adder/tool/` the checker. `conformance/` has the corpora and the
-fuzzers. The design, the semantics and the decisions are in `docs/`, in Chinese.
+fuzzers.
+
+## License
+
+Apache-2.0, see [`LICENSE`](LICENSE).

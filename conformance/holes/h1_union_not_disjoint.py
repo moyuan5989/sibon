@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H1
 # title: union members are not disjoint at run time
-# source: docs/research/05_design_review.md H1
+# source: design review
 # cause: representation
 # stage: types
 # expect: S405
-# fix: DESIGN 4.2, union members must be distinguishable run-time classes (no int | bool)
+# fix: union members must be distinguishable run-time classes (no int | bool)
 # run: (same(1, True), tag(True))
 # cpython: (True, 'int')
 # model: (False, 'bool')

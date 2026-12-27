@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R11b
 # title: a lambda returns a row of a captured list
-# source: docs/research/07_spec_review.md R11b
+# source: review of the semantics
 # cause: non-name-reference
 # stage: borrow
 # expect: S506
-# fix: spec 4.3, the body of a lambda counts as returned
+# fix: the body of a lambda counts as returned
 # run: main()
 # cpython: 22
 # model: 21

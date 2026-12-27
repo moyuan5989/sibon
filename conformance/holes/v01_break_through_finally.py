@@ -1,11 +1,11 @@
 # adder: 2027
 # id: V1
 # title: `break` keeps what was known before the `finally` block that it runs
-# source: docs/research/08_implementation_review.md V1
+# source: implementation review
 # cause: flow-state
 # stage: borrow
 # expect: S503
-# fix: spec 3.1, a `break` leaves with the state after `finally`
+# fix: a `break` leaves with the state after `finally`
 # run: main()
 # cpython: (2, 2)
 # model: (2, 1)

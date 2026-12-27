@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R12
 # title: a returned call changes the dictionary that the loop iterates over
-# source: docs/research/07_spec_review.md R12
+# source: review of the semantics
 # cause: effect-order
 # stage: borrow
 # expect: S502
-# fix: spec 4.4, `return` evaluates its value before the loop borrows end
+# fix: `return` evaluates its value before the loop borrows end
 # run: main()
 # cpython: raises RuntimeError
 # model: 22

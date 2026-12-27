@@ -1,11 +1,11 @@
 # adder: 2027
 # id: V3
 # title: a loop variable takes the name of a `Mut` parameter
-# source: docs/research/08_implementation_review.md V3
+# source: implementation review
 # cause: name-binding
 # stage: L0
 # expect: S139
-# fix: spec 4.4, every binding form counts
+# fix: every binding form counts
 # run: main()
 # cpython: [7]
 # model: 2

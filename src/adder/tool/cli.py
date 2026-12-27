@@ -273,12 +273,12 @@ def cmd_rules(args: argparse.Namespace) -> int:
     if args.json:
         for code in codes:
             r = RULES[code]
-            print(json.dumps({"code": r.code, "category": r.category, "design": r.design, "title": r.title,
+            print(json.dumps({"code": r.code, "category": r.category, "title": r.title,
                               "rewrite": r.rewrite, "autofix": r.autofix, "stage": r.stage}))
         return 0
     for code in codes:
         r = RULES[code]
-        print(f"{r.code} [{r.category}] {r.title}\n    rewrite: {r.rewrite}\n    design: {r.design}")
+        print(f"{r.code} [{r.category}] {r.title}\n    rewrite: {r.rewrite}")
     return 0
 
 

@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R7
 # title: the exception field `args` is stored as a tuple
-# source: docs/research/07_spec_review.md R7
+# source: review of the semantics
 # cause: representation
 # stage: types
 # expect: S403
-# fix: spec 2.1, exception fields avoid the attributes of BaseException
+# fix: exception fields avoid the attributes of BaseException
 # run: main()
 # cpython: 'different'
 # model: 'equal'

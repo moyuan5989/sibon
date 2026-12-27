@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A5
 # title: a @mutating method calls a method of self while the invariant is broken
-# source: docs/research/05_design_review.md A5
+# source: design review
 # cause: invariant
 # stage: verify
 # expect: unproved
-# fix: DESIGN 4.8, the invariant must hold at every call that passes self
+# fix: the invariant must hold at every call that passes self
 # run: Bucket(10, 5).rescale(20)
 # cpython: raises ZeroDivisionError
 # model: 50 (the invariant capacity >= 1 is assumed inside percent)

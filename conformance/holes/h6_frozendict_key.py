@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H6
 # title: frozendict as a set element or dict key is unordered in hashing
-# source: docs/research/05_design_review.md H6
+# source: design review
 # cause: representation
 # stage: types
 # expect: reject
-# fix: DESIGN 4.2, keys and set elements contain no frozendict
+# fix: keys and set elements contain no frozendict
 # run: count()
 # cpython: (1, 1, 'x')
 # model: (2, 2, 'x')

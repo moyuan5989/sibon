@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A9
 # title: a name assigned in a dead spec block is still a CPython local
-# source: docs/research/05_design_review.md A9
+# source: design review
 # cause: name-binding
 # stage: L0
 # expect: S124
-# fix: DESIGN 5.5, a ghost name differs from every name executable code reads, globals included
+# fix: a ghost name differs from every name executable code reads, globals included
 # run: mean((1, 2, 3))
 # cpython: raises UnboundLocalError
 # model: 2

@@ -1,4 +1,4 @@
-"""Flow states: which names are assigned, and what is known about their types (docs/spec/m1.md, 3.1 and 3.2)."""
+"""Flow states: which names are assigned, and what is known about their types."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping

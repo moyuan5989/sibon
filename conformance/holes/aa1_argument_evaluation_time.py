@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AA1
 # title: when are the children's arguments evaluated?
-# source: docs/research/06_async_review.md AA1
+# source: review of the async design
 # cause: effect-order
 # stage: async
 # expect: accept
-# fix: DESIGN 4.9, evaluate every child's arguments (the whole generator for gather_all) before any child runs
+# fix: evaluate every child's arguments (the whole generator for gather_all) before any child runs
 # run: lookup_all(http, {"p": "https://p/", "q": "https://q/"}, ("p", "q", "zz"))
 # cpython: raises KeyError, and no request is made
 # model: the same, under the 4.9 order

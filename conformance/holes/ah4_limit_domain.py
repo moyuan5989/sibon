@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AH4
 # title: gather_all's limit has no domain
-# source: docs/research/06_async_review.md AH4
+# source: review of the async design
 # cause: builtin-table
 # stage: verify
 # expect: unproved
-# fix: DESIGN 4.9, limit >= 1 is a proof obligation; adder.aio raises ValueError at the call (done)
+# fix: limit >= 1 is a proof obligation; adder.aio raises ValueError at the call (done)
 # run: total_len(http, ("https://a/", "https://b/"), 0)
 # cpython: raises ValueError
 # history: with the old aio, width 0 never returned and width -1 raised ValueError from Semaphore

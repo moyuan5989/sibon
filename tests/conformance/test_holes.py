@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOLES = ROOT / "conformance" / "holes"
 ACCEPT = ROOT / "conformance" / "accept"
 
-# Root causes (docs/DESIGN.md, section 14.2).
+# Root causes.
 CAUSES = {
     "non-name-reference", "representation", "abort-replaced", "builtin-table", "name-binding",
     "effect-order", "outside-model", "termination", "invariant", "flow-state",

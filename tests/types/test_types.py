@@ -1,9 +1,7 @@
 """The types stage. Each rule has a program it rejects and a close variant that it accepts."""
 from __future__ import annotations
 
-import re
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -12,11 +10,6 @@ from adder.tool.rules import RULES
 from adder.tool.source import SourceFile
 from adder.tool.stages import check
 from adder.tool.surface.subset import check_source
-from adder.tool.types import table
-from adder.tool.types.ty import BOOL, INT, STR, DictOf, ListOf, MapView, SeqView, SetOf, TupleOf, Ty
-
-ROOT = Path(__file__).resolve().parents[2]
-SPEC = (ROOT / "docs" / "spec" / "m1.md").read_text(encoding="utf-8")
 
 PRELUDE = """\
 # adder: 2027
@@ -540,29 +533,6 @@ def test_no_fix_when_truthiness_also_tests_for_empty() -> None:
     """`if x:` on `int | None` is false for 0, so `is not None` would change the meaning."""
     (diagnostic,) = check(module("def f(x: int | None) -> int:\n    if x:\n        return 1\n    return 0"))
     assert (diagnostic.code, diagnostic.fix) == ("C413", None)
-
-
-# --- the specification and the code name the same things ----------------------------------------------
-
-def test_rule_codes_match_the_specification() -> None:
-    documented = set(re.findall(r"^\| ([SCU]\d{3}) \|", SPEC, re.M))
-    implemented = {c for c, r in RULES.items() if r.stage == "types"}
-    assert implemented - documented == set()
-    assert {c for c in documented - implemented if c not in RULES} == set()
-
-
-def test_operations_match_the_specification() -> None:
-    section = SPEC[SPEC.index("### 7.2"):SPEC.index("## 8.")]
-    documented = {name for row in re.findall(r"^\| (`[^|]*) \|", section, re.M) for name in re.findall(r"`([\w.]+)`", row)}
-    receivers: dict[str, Ty] = {
-        "list": ListOf(INT), "dict": DictOf(STR, INT), "str": STR, "set": SetOf(INT),
-    }
-    implemented = set(table.FUNCTIONS) | {
-        f"{name}.{method}" for name, ty in receivers.items() for method in table.methods(ty)}
-    assert documented == implemented
-    assert set(table.methods(TupleOf(BOOL))) == set(table.methods(SeqView(BOOL))) == {"count", "index"}
-    assert set(table.methods(MapView(STR, INT))) == {"get", "keys", "values", "items"}
-    assert table.methods(SetOf(INT, True)).keys() == {n for n, m in table.methods(SetOf(INT)).items() if not m.procedure}
 
 
 ASYNC: list[tuple[str, str, str]] = [

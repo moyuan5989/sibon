@@ -1,4 +1,4 @@
-"""The value semantics of BIR, as an interpreter (docs/spec/m1.md, sections 6 and 7).
+"""The value semantics of BIR, as an interpreter.
 
 Values are immutable. Changing a place replaces the value of its root by an updated copy, and a call gives the
 final values of its `Mut` parameters back to the caller. Nothing here can observe sharing, so agreement with
@@ -385,7 +385,7 @@ class Interpreter:
             return result
         return self.operation(op.name, values[:count], keywords)
 
-    # --- operations (spec 7) ------------------------------------------------------------------------------
+    # --- operations ---------------------------------------------------------------------------------------
 
     def procedure(self, name: str, target: Any, args: list[Any], keywords: dict[str, Any]) -> tuple[Value, Value]:
         """An operation that changes its first argument. Returns its result and the new value."""

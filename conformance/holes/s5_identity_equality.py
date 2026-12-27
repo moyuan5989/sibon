@@ -1,11 +1,11 @@
 # adder: 2027
 # id: SC5
 # title: a record without a generated __eq__ compares by identity
-# source: docs/decisions/0003-dataclass-options.md
+# source: design review
 # cause: representation
 # stage: L0
 # expect: S129
-# fix: DESIGN 4.8, records take no dataclass option besides frozen and slots
+# fix: records take no dataclass option besides frozen and slots
 # run: same()
 # cpython: False
 # model: True

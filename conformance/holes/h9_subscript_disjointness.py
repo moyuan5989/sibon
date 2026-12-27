@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H9
 # title: O5 written as i != j admits grid[1] and grid[-1]
-# source: docs/research/05_design_review.md H9
+# source: design review
 # cause: non-name-reference
 # stage: verify
 # expect: reject
-# fix: DESIGN 4.3 O5, compare indices after normalisation
+# fix: compare indices after normalisation
 # run: caller()
 # cpython: 1
 # model: 0

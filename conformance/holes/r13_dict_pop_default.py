@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R13
 # title: the default of `dict.pop` stays usable
-# source: docs/research/07_spec_review.md R13
+# source: review of the semantics
 # cause: non-name-reference
 # stage: borrow
 # expect: S501
-# fix: spec 7.4, the default is moved in
+# fix: the default is moved in
 # run: main()
 # cpython: 2
 # model: 1

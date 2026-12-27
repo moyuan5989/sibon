@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R6b
 # title: a builtin that can fail is passed as a function value
-# source: docs/research/07_spec_review.md R6b
+# source: review of the semantics
 # cause: outside-model
 # stage: types
 # expect: S417
-# fix: spec 3.4 S417, a named function value is total
+# fix: a named function value is total
 # run: main()
 # cpython: 'app raised ValueError'
 # model: an undeclared exception

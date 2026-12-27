@@ -1,4 +1,4 @@
-"""Sorts, functions and axioms for the values of the subset (docs/decisions/0008-smt-encoding.md).
+"""Sorts, functions and axioms for the values of the subset.
 
 A sequence is an uninterpreted sort with triggered axioms; text is a sequence of code points. Every function is
 total. Outside the Python domain (an index out of range) the axioms say nothing about the result, so a proof

@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R3
 # title: a failing operation in `finally` replaces an abort
-# source: docs/research/07_spec_review.md R3
+# source: review of the semantics
 # cause: abort-replaced
 # stage: verify
 # expect: reject
-# fix: spec 3.5 S423, a check in `finally` is an obligation
+# fix: a check in `finally` is an obligation
 # run: main()
 # cpython: (2, 1)
 # model: a violated obligation

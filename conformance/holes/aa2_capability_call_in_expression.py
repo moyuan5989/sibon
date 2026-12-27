@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AA2
 # title: plain capability methods called in expression position
-# source: docs/research/06_async_review.md AA2
+# source: review of the async design
 # cause: effect-order
 # stage: types
 # expect: S416
-# fix: DESIGN 4.4, a procedure call (Mut or capability parameter, capability method, async) only in statement position
+# fix: a procedure call (Mut or capability parameter, capability method, async) only in statement position
 # cpython: the call order over a frozenset differs between processes; under python -O checked makes no call
 # model: the call sequence is an observable, so it must be fixed
 from typing import Protocol

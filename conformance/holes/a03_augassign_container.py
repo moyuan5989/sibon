@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A3
 # title: += on a borrowed list writes through to the caller
-# source: docs/research/05_design_review.md A3
+# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S505
-# fix: DESIGN 4.3 O7a, x += y on list/set/dict is a mutation and needs Mut or ownership
+# fix: x += y on list/set/dict is a mutation and needs Mut or ownership
 # run: caller()
 # cpython: (2, [5, 1])
 # model: (2, [5])

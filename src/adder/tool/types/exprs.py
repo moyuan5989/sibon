@@ -1,4 +1,4 @@
-"""Expression rules: inference, checking against an expected type, narrowing and calls (spec 3.2 to 3.4)."""
+"""Expression rules: inference, checking against an expected type, narrowing and calls."""
 from __future__ import annotations
 
 import ast
@@ -180,7 +180,7 @@ class Expressions:
         return name in self.local_names or any(name in scope for scope in self.scopes)
 
     def is_builtin(self, name: str) -> bool:
-        """Whether a name in call position is an operation of section 7."""
+        """Whether a name in call position is a builtin operation."""
         if self.is_variable(name) or name in self.module.functions or name in self.module.records:
             return False
         return self.module.vocabulary.get(name, name if name in BUILTIN_NAMES else "") in table.FUNCTIONS
@@ -540,7 +540,7 @@ class Expressions:
 
     def operator(self, node: ast.AST, op: ast.operator, left: Ty, right: Ty, left_expr: ast.expr,
                  right_expr: ast.expr) -> Ty:
-        """The result of `left op right` (spec 7.1)."""
+        """The result of `left op right`."""
         left, right = plain(left), plain(right)
         if isinstance(left, Unknown) or isinstance(right, Unknown):
             return UNKNOWN
@@ -894,7 +894,7 @@ class Expressions:
         return self.declared.get(expr.id, UNKNOWN)
 
     def iterable(self, expr: ast.expr, ordered: bool = True) -> Ty:
-        """The element type of an iterable form (spec 3.5). `ordered`: the order of the elements matters."""
+        """The element type of an iterable form. `ordered`: the order of the elements matters."""
         if isinstance(expr, ast.Call) and self._is_iterator_call(expr):
             return self._iterator(expr)
         ty = self.infer(expr)
@@ -1452,7 +1452,7 @@ class Expressions:
         self.report("S410", expr, f"`{self.text(expr)}` is an iterator; use it in a `for`, a comprehension, or a call "
                                   f"that consumes it, such as `list(...)`")
 
-    # --- builtin functions (spec 7.2) -----------------------------------------------------------------
+    # --- builtin functions ----------------------------------------------------------------------------
 
     def _call_len(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 1):

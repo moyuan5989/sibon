@@ -1,4 +1,4 @@
-"""BIR: programs with explicit places, evaluation order and argument modes (docs/spec/m1.md, section 4.1).
+"""BIR: programs with explicit places, evaluation order and argument modes.
 
 Every intermediate result has a name. Names that start with `%` are temporaries. An operand that denotes a
 mutable value is a place with a mode; it is read when the statement that contains it runs. Statements appear

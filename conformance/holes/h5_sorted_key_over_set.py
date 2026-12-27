@@ -1,11 +1,11 @@
 # adder: 2027
 # id: H5
 # title: sorted with a key over a set leaks iteration order through ties
-# source: docs/research/05_design_review.md H5
+# source: design review
 # cause: representation
 # stage: types
 # expect: S429
-# fix: DESIGN 4.4, sets only go to order-independent consumers
+# fix: sets only go to order-independent consumers
 # run: (first_by_parity(frozenset((1, 9))), first_by_parity(frozenset((9, 1))))
 # cpython: (1, 9)
 # model: equal arguments give equal results

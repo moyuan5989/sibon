@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R9
 # title: `t[1]` and `t[-1]` count as different positions
-# source: docs/research/07_spec_review.md R9
+# source: review of the semantics
 # cause: representation
 # stage: borrow
 # expect: S503
-# fix: spec 4.1, static indices are normalised
+# fix: static indices are normalised
 # run: main()
 # cpython: 33
 # model: 22

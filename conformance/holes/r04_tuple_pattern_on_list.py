@@ -1,11 +1,11 @@
 # adder: 2027
 # id: R4
 # title: a tuple pattern matches a list
-# source: docs/research/07_spec_review.md R4
+# source: review of the semantics
 # cause: representation
 # stage: types
 # expect: S410
-# fix: spec 3.5, no tuple pattern on a subject that may be a list
+# fix: no tuple pattern on a subject that may be a list
 # run: main()
 # cpython: (1, 1)
 # model: (1, 2)

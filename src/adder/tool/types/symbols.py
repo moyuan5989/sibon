@@ -1,4 +1,4 @@
-"""Module-level names: annotations, records, exceptions, functions and imports (docs/spec/m1.md, section 2)."""
+"""Module-level names: annotations, records, exceptions, functions and imports."""
 from __future__ import annotations
 
 import ast

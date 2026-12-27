@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A7
 # title: a view is passed together with its root as Mut
-# source: docs/research/05_design_review.md A7
+# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S503
-# fix: DESIGN 4.3 O5, a view argument stands for its origin path
+# fix: a view argument stands for its origin path
 # run: caller(Matrix([[1, 2]]))
 # cpython: 102
 # model: 3

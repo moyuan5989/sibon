@@ -1,11 +1,11 @@
 # adder: 2027
 # id: SC1
 # title: an argument lambda captures a variable passed as Mut in the same call
-# source: docs/DESIGN.md 14.2, self-check item 1
+# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S503
-# fix: DESIGN 4.3 O5, a lambda argument borrows the mutable variables it captures
+# fix: a lambda argument borrows the mutable variables it captures
 # run: caller()
 # cpython: 7
 # model: 5

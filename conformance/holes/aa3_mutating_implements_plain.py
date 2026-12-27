@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AA3
 # title: a @mutating method implements a plain Protocol method
-# source: docs/research/06_async_review.md AA3
+# source: review of the async design
 # cause: non-name-reference
 # stage: types
 # expect: S410
-# fix: DESIGN 4.8, an implementation must have the Protocol method's receiver mode
+# fix: an implementation must have the Protocol method's receiver mode
 # run: crawl(http, ("https://a/", "https://b/", "https://c/", "https://d/", "https://e/"))
 # cpython: 1
 # model: 5

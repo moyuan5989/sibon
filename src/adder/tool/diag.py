@@ -44,7 +44,6 @@ class Diagnostic:
             "code": self.code,
             "category": rule.category,
             "rule": rule.title,
-            "design": rule.design,
             "span": {
                 "file": self.span.file,
                 "line": self.span.line,

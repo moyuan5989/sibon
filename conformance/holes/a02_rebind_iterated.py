@@ -1,11 +1,11 @@
 # adder: 2027
 # id: A2
 # title: the iterated variable is moved and rebound inside its own loop
-# source: docs/research/05_design_review.md A2
+# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S502
-# fix: DESIGN 4.3 O11, the loop forbids modifying, moving and rebinding the iterated root
+# fix: the loop forbids modifying, moving and rebinding the iterated root
 # run: count([1, 2, 3])
 # cpython: 8
 # model: 3

@@ -1,11 +1,11 @@
 # adder: 2027
 # id: AH3
 # title: StopIteration cannot cross a coroutine frame
-# source: docs/research/06_async_review.md AH3
+# source: review of the async design
 # cause: builtin-table
 # stage: L0
 # expect: S118
-# fix: DESIGN 4.5, user code raises only from a closed list of builtin exceptions
+# fix: user code raises only from a closed list of builtin exceptions
 # run: head_or((), 7)
 # cpython: raises RuntimeError
 # model: 7
