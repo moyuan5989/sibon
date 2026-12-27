@@ -329,3 +329,23 @@ class Buffers:
         if SPEC:
             ensures(self.front == old(self.back) and self.back == old(self.front))
         self.front, self.back = self.back, self.front
+
+
+def weight(n: int, name: str) -> int:
+    return n if name == "a" else 0
+
+
+@dataclass(slots=True)
+class Shelf:
+    """The method changes a field that the invariant does not mention."""
+    limit: int
+    held: dict[str, int]
+    orders: dict[str, int]
+
+    @invariant
+    def adds_up(self) -> bool:
+        return all(n == sum(weight(o, name) for o in self.orders.values()) for name, n in self.held.items())
+
+    @mutating
+    def extend(self, n: int) -> None:
+        self.limit += n

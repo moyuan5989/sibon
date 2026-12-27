@@ -8,6 +8,7 @@ from typing import Literal
 type Kind = Literal["app", "var", "forall", "exists"]
 
 BOOL, INT = "Bool", "Int"
+_BUILTIN = frozenset({"+", "-", "*", "div", "mod", "ite"})          # what the solver computes and does not match
 _SIMPLE = re.compile(r"[A-Za-z~!@$%^&*_+=<>.?/-][0-9A-Za-z~!@$%^&*_+=<>.?/-]*")
 
 
@@ -230,12 +231,44 @@ def unknowns(terms: Iterable[Term]) -> tuple[Term, ...]:
     return tuple(found)
 
 
+def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
+    """What terms use besides their parameters: the largest subterms without a parameter, in the order of their first use.
+
+    `f(g(a), x)` uses `g(a)` and not `a`: then it stays the same function of `x` if `a` changes and `g(a)` does not.
+    Arithmetic and conditions are looked into, because the solver does not find them by matching.
+    """
+    inside = {*params, *(b for t in subterms(terms) for b in t.bound)}
+    known: dict[Term, tuple[bool, bool]] = {}                   # whether it can be captured, and whether it has to be
+
+    def judge(t: Term) -> tuple[bool, bool]:
+        if t not in known:
+            parts = [judge(a) for a in t.args]
+            computed = bool(t.args) and (t.sort == BOOL or t.op in _BUILTIN)
+            free = t not in inside and not t.bound and not computed and all(p[0] for p in parts)
+            known[t] = free, t.kind == "var" or not t.args and "!" in t.op or any(p[1] for p in parts)
+        return known[t]
+
+    found: dict[Term, None] = {}
+
+    def visit(t: Term) -> None:
+        free, needed = judge(t)
+        if free and needed:
+            found.setdefault(t)
+        elif needed:
+            for arg in t.args:
+                visit(arg)
+
+    for term in terms:
+        visit(term)
+    return tuple(found)
+
+
 def substitute(term: Term, mapping: dict[Term, Term]) -> Term:
-    """Replace variables and constants. Bound names are unique in this package, so nothing can be captured."""
+    """Replace subterms. Bound names are unique in this package, so nothing can be captured."""
     done: dict[Term, Term] = {}
 
     def visit(t: Term) -> Term:
-        if not t.args:
+        if t in mapping or not t.args:
             return mapping.get(t, t)
         if t not in done:
             patterns = tuple(tuple(visit(p) for p in pattern) for pattern in t.patterns)

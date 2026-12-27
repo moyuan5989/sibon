@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 
 from adder.tool.types.ty import Fn, Ty
-from adder.tool.vc.terms import INT, Term, and_, eq, implies, not_, num, or_, quantify, substitute, unknowns, var
+from adder.tool.vc.terms import INT, Term, and_, captures, eq, implies, not_, num, or_, quantify, substitute, var
 from adder.tool.vc.theory import TEXT, Theory
 from adder.tool.vc.values import Val, Values
 
@@ -39,7 +39,7 @@ class Functions:
         """The function that maps `params` to `result`. Functions with the same body are the same function."""
         theory = self.theory
         sort = theory.sort(ty)
-        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(t for t in unknowns((result,)) if t not in params)}
+        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(captures((result,), params))}
         own = {t: var(f"a.{i}", t.sort) for i, t in enumerate(params)}
         body = substitute(result, captured | own)
         key = sort, tuple(captured.values()), body

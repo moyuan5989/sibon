@@ -1,6 +1,6 @@
 # adder: 2027
 """Quantified facts that the solver finds only with suitable patterns: every function is proved."""
-from adder import SPEC, decreases, ensures, ghost, invariant, lemma, requires
+from adder import SPEC, Mut, decreases, ensures, ghost, invariant, lemma, old, requires
 
 
 @ghost
@@ -88,3 +88,33 @@ def one_more(s: tuple[int, ...], n: int, most: int) -> None:
         requires(0 <= n < len(s) and most >= 0)
         requires(all(sum_between(s, a, n) <= most for a in range(n + 1)))
         ensures(all(sum_between(s, a, n + 1) <= max(most + s[n], 0) for a in range(n + 2)))
+
+
+def put(stock: Mut[dict[str, int]], name: str, n: int) -> None:
+    if SPEC:
+        ensures(sum(stock.values()) == sum(old(stock).values()) + n - old(stock).get(name, 0))
+    stock[name] = n
+
+
+def change(xs: Mut[list[int]], i: int, x: int, low: int) -> None:
+    """Sums over a list with one other element."""
+    if SPEC:
+        requires(0 <= i < len(xs))
+        ensures(sum(y + 1 for y in xs) == sum(y + 1 for y in old(xs)) + x - old(xs)[i])
+        ensures(sum(y for y in xs if y > low) == sum(y for y in old(xs) if y > low)
+                + (x if x > low else 0) - (old(xs)[i] if old(xs)[i] > low else 0))
+    xs[i] = x
+
+
+def chosen(names: tuple[str, ...], counts: tuple[int, ...], name: str) -> int:
+    if SPEC:
+        requires(len(names) == len(counts))
+        ensures(lambda r: name in names or r == 0)
+    return sum(n for m, n in zip(names, counts, strict=True) if m == name)
+
+
+@lemma
+def one_more_name(names: tuple[str, ...], counts: tuple[int, ...], name: str, m: str, n: int) -> None:
+    if SPEC:
+        requires(len(names) == len(counts))
+        ensures(chosen(names + (m,), counts + (n,), name) == chosen(names, counts, name) + (n if m == name else 0))

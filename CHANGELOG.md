@@ -7,6 +7,8 @@
 - `async def`, `await`, and `gather` and `gather_all` from `adder.aio`, with proofs that hold for every schedule.
 - `Literal` and `NewType`.
 - `guarded` accepts async functions, and checks the answers of capabilities against their contracts.
+- The checker proves more about sums and comprehensions: after a change of one element, if nothing was selected, over `zip`,
+  and in an invariant that a change of another field leaves alone.
 - The license is Apache-2.0. `adder rules` and the JSON diagnostics no longer have a `design` field.
 - Fixed: in a union such as `int | Annotated[int, Ge(5)]`, the condition was assumed for every `int`, so false contracts could
   be proved. Such unions are now rejected with `S405`.

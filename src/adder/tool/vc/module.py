@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from adder.tool.bir.lower import Lowerer
@@ -17,9 +17,9 @@ from adder.tool.vc.orders import Functions
 from adder.tool.vc.sizes import size, varies
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, and_, app, eq, implies, ite, not_, num, quantify, substitute, unknowns, value_of, var,
+    BOOL, INT, TRUE, Term, and_, app, captures, eq, implies, ite, not_, num, or_, quantify, substitute, value_of, var,
 )
-from adder.tool.vc.theory import UNFOLDINGS, Axiom, Theory, Unsupported, fits, lexicographic
+from adder.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, Unsupported, fits, lexicographic
 from adder.tool.vc.values import Val, Values
 
 MODULE = "<module>"
@@ -296,7 +296,7 @@ class Context:
         `parts`: the element, or the key and the value.
         """
         theory = self.theory
-        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(unknowns((condition, *parts))) if t != x}
+        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(captures((condition, *parts), (x,)))}
         element = var("x", x.sort)
         condition, *parts = (substitute(t, captured | {x: element}) for t in (condition, *parts))
         key = (source.sort, condition, tuple(parts))
@@ -332,6 +332,8 @@ class Context:
         rule("append", [s, x], implies(fits(source, x), eq(image(theory.append(s, x)), ite(condition, longer, whole))),
              image(theory.append(s, x)))
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
+        if source != TEXT:
+            self._update_axiom(name, source, function, image)
         if condition == TRUE:
             rule("len", [s], eq(size(whole), size(s)), whole)
             rule("at", [s, i], implies(within(i, s), eq(at(whole, i), of(item, at(s, i)))), at(whole, i))
@@ -342,10 +344,26 @@ class Context:
                  (theory.contains(whole, y), at(s, i)))
             return
         rule("len", [s], size(whole) <= size(s), whole)
+        chosen = quantify("exists", [j], and_((within(j, s), of(condition, at(s, j)))), [(at(s, j),)])
+        rule("none", [s], or_((eq(whole, theory.nil(sort)), chosen)), whole)
         origin = and_((within(j, s), of(condition, at(s, j)), eq(at(whole, i), of(item, at(s, j)))))
         rule("origin", [s, i], implies(within(i, whole), quantify("exists", [j], origin, [(at(s, j),)])), at(whole, i))
         rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
              (whole, at(s, j)))
+
+    def _update_axiom(self, name: str, source: str, function: Image, image: Callable[[Term], Term]) -> None:
+        """What becomes of the list if one element of the source changes. With a condition, only the sum is described."""
+        theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured
+        s, i = var("s", source), var("i", INT)
+        changed, inside = image(theory.update(s, i, x)), and_((num(0) <= i, i < theory.length(s)))
+        bound = [s, i, x, *captured]
+        if condition == TRUE:
+            theory.axiom(f"update {name}", bound, implies(inside, eq(changed, theory.update(image(s), i, item))), changed)
+        elif item.sort == INT:
+            share = ite(condition, item, num(0))
+            before = substitute(share, {x: theory.at(s, i)})
+            total = theory.on("sum", changed)
+            theory.axiom(f"sum_update {name}", bound, implies(inside, eq(total, theory.on("sum", image(s)) - before + share)), total)
 
     def _dict_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
         theory, x, condition, (key, value), captured = \

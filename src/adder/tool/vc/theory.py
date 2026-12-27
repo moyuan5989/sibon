@@ -509,6 +509,7 @@ class Theory:
         if name not in self.functions:
             self.declare(name, (first.sort, second.sort), sort)
             s, t, i, n = var("s", first.sort), var("t", second.sort), var("i", INT), var("n", INT)
+            x, y = var("x", left), var("y", right)
             whole = self.call(name, s, t)
             level = eq(self.length(s), self.length(t))
             self.axiom(f"len_{name}", [s, t], implies(level, eq(self.length(whole), self.length(s))), whole)
@@ -518,6 +519,9 @@ class Theory:
             self.axiom(f"take_{name}", [s, t, n],
                        implies(and_((level, num(0) <= n, n <= self.length(s))),
                                eq(self.take(whole, n), self.call(name, self.take(s, n), self.take(t, n)))), self.take(whole, n))
+            longer = self.call(name, self.append(s, x), self.append(t, y))
+            self.axiom(f"append_{name}", [s, t, x, y], implies(and_((level, fits(first.sort, x), fits(second.sort, y))),
+                                                               eq(longer, self.append(whole, self.new(pair, (x, y))))), longer)
         return self.call(name, first, second)
 
     def flat(self, s: Term) -> Term:

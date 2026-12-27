@@ -125,7 +125,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
             "size_made", "size_parts", "sum_first", "append_flat", "origin_flat", "item_flat", "bits_either_order", "bits_natural", "bits_negative",
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
-            "join_append", "isdigit_empty"} <= labels
+            "join_append", "isdigit_empty", "none", "update", "sum_update", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)
