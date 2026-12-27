@@ -12,14 +12,16 @@
 - Fixed: more programs for which a false contract could be proved.
   - A view of an element (`row = grid[i]`) passed together with an element that the call changes (`grid[j]`). Now `S503`.
   - A method of an element as an argument (`grid[i].count`) beside an element that the call changes.
+  - A method that changes its object, or a function with keyword-only parameters, as a function value. Now `S417`.
   - An index that the call itself changes, as in `f(p, rows[p.i])`.
   - A handler that reads a value which the failed call had taken over. Now `S501`.
   - A tuple of fixed length where `tuple[T, ...]` with a condition in `T` is expected, and conditions around `Literal`.
-  - Fields of exceptions that do not conform to their annotations.
+  - Fields of exceptions that do not conform to their annotations, and defaults that mean another field. Now `S403`.
   - `gather` and `gather_all`: a child that raises instead of returning, a target with the name of the iterable, and function
     arguments that differ between the calls.
 - Fixed: a definition that uses a name defined below it is rejected with `S402`; before, importing the module failed. An
   annotation on `self`, and a method without a positional `self`, are rejected with `S404`.
+- Fixed: bounds such as `Ge(-LOW)` with a constant, and a union with a type alias that refers to itself.
 - `guarded` checks the arguments of an async function when it starts to run, the fields of exceptions that a host raises, and
   that a type parameter does not stand for both `bool` and `int`. `gather` no longer hides a `BrokenContract`.
 

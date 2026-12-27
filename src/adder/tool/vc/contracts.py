@@ -155,8 +155,14 @@ class Refinements:
 
     def _bound(self, bound: ast.expr, value: Val) -> Term:
         assert isinstance(bound, ast.Call)
-        literal = int_literal(bound.args[0])
-        limit = num(literal) if literal is not None else self.constant(ast.unparse(bound.args[0]))
+        written = bound.args[0]
+        literal = int_literal(written)
+        if literal is not None:
+            limit = num(literal)
+        elif isinstance(written, ast.UnaryOp):
+            limit = num(0) - self.constant(ast.unparse(written.operand))
+        else:
+            limit = self.constant(ast.unparse(written))
         name = self._head(bound.func)
         measured = value.term
         if name in ("MinLen", "MaxLen"):

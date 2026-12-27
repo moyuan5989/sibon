@@ -55,6 +55,14 @@ def ask_two(grid: Mut[list[list[int]]], i: int, j: int) -> int:
     return m if m == n else n
 
 
+def ask_pair(i: int) -> int:
+    if SPEC:
+        requires(0 < i < 3)
+        ensures(lambda r: r == 0)
+    rows = ([1], [2], [3])
+    return ask(rows[0], rows[i].count)
+
+
 def advance(cursor: Mut[Cursor], xs: Mut[list[int]]) -> None:
     if SPEC:
         ensures(cursor.at == old(cursor.at) + 1 and len(xs) == 0)

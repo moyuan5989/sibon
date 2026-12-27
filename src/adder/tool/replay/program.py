@@ -262,7 +262,7 @@ class Monitor:
             self.fail(kind, program.inside(program.span_of(caller), children), text, f"calls {contract.brief(args)}{why}")
             raise Stop
 
-        if any(a is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
+        if any(_object(a) is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
             wrong("disjoint")
         if not all(map(conforms, args, contract.hints)):
             kind, text = broken(args) or ("", "")
@@ -314,7 +314,7 @@ class Monitor:
                 yield from self._borrowed(inner)
             return
         contract = self.program.contract(child.cr_code.co_qualname)
-        yield from ((values[p], i in contract.changed) for i, p in enumerate(contract.params))
+        yield from ((_object(values[p]), i in contract.changed) for i, p in enumerate(contract.params))
 
     def gather_all(self, children: Iterable[Awaitable[Any]], /, *, limit: int | None = None) -> Awaitable[Any]:
         found = [*children]
@@ -583,3 +583,8 @@ class Program:
         if not holds:
             changed = [f"{n} = {shown(b)}" for n, a, b in zip(self.watching.params, before, now, strict=True) if a != b]
             self.monitor.fail(kind, clause.span, clause.text, f"{what} and leaves {', '.join(changed)}" if changed else what)
+
+
+def _object(argument: Any) -> Any:
+    """What an argument shares with others: a method of an object shares the object."""
+    return getattr(argument, "__self__", argument) if callable(argument) else argument

@@ -5,7 +5,7 @@ import ast
 import dataclasses
 import typing
 from collections.abc import Callable, Iterator, Sequence
-from types import CodeType
+from types import BuiltinMethodType, CodeType, MethodType, ModuleType
 from typing import Any
 
 from adder import Mut
@@ -33,6 +33,8 @@ def literal(value: Any) -> str:
         return inner if type(value) is set else f"frozenset({inner})"
     if isinstance(value, Table):
         return value.shown(literal)
+    if isinstance(value, BuiltinMethodType | MethodType) and not isinstance(value.__self__, ModuleType):
+        return f"{literal(value.__self__)}.{value.__name__}"
     try:
         return repr(value)
     except ValueError:

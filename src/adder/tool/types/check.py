@@ -92,10 +92,13 @@ class Checker(Expressions):
     def check_module(self) -> None:
         for node in self.module.constant_nodes:
             self._constant_definition(node)
-        for info in self.module.records.values():
-            self._check_defaults(info.node, [(s.value, info.field_type(s.target.id)) for s in info.node.body
-                                             if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                                             and s.value is not None and not self.annotations.is_field_call(s.value)], info)
+        classes: list[RecordInfo | ExceptionInfo] = [*self.module.records.values(), *self.module.exceptions.values()]
+        for info in classes:
+            if info.node is not None:
+                types = {f.name: f.ty for f in info.fields or ()}
+                self._check_defaults([(s.value, types.get(s.target.id)) for s in info.node.body
+                                      if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                                      and s.value is not None and not self.annotations.is_field_call(s.value)], info)
         for fn in self.module.written.values():
             if fn.supported:
                 self.check_function(fn)
@@ -114,7 +117,7 @@ class Checker(Expressions):
     def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
         target = node.targets[0] if isinstance(node, ast.Assign) else node.target
         assert isinstance(target, ast.Name) and node.value is not None
-        if not self.annotations.check_order(node.value, node):
+        if target.id in self.annotations.early:
             self.module.constants[target.id] = UNKNOWN
             return
         if isinstance(node, ast.AnnAssign):
@@ -127,16 +130,15 @@ class Checker(Expressions):
             ty = self.storable(node.value, self.infer(node.value))
         self.module.constants[target.id] = ty
 
-    def _check_defaults(self, definition: ast.stmt, defaults: Iterable[tuple[ast.expr, Ty | None]],
-                        owner: RecordInfo | None) -> None:
-        """Defaults are evaluated by the definition, so they see earlier constants and, in a class, its members."""
+    def _check_defaults(self, defaults: Iterable[tuple[ast.expr, Ty | None]], owner: RecordInfo | ExceptionInfo | None) -> None:
+        """Defaults are evaluated by the definition, so in a class they see its members."""
         self.enter_function("<module>", ())
+        members = {*(f.name for f in owner.fields or ()), *(owner.methods if isinstance(owner, RecordInfo) else ())} if owner is not None else set[str]()
         for value, ty in defaults:
             for name in (n for n in ast.walk(value) if isinstance(n, ast.Name)):
-                if owner is not None and (owner.field_type(name.id) is not None or name.id in owner.methods):
+                if owner is not None and name.id in members:
                     self.report("S403", name, f"in the body of `{owner.name}`, `{name.id}` can mean the member of the "
                                               f"class or the module-level name; use a different name")
-            self.annotations.check_order(value, owner.node if owner is not None else definition)
             if ty is not None:
                 self.check(value, ty)
 
@@ -151,7 +153,7 @@ class Checker(Expressions):
         positional = args.posonlyargs + args.args
         pairs = list(zip(positional[len(positional) - len(args.defaults):], args.defaults, strict=True))
         pairs += [(a, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None]
-        self._check_defaults(fn.node, ((d, by_name.get(a.arg)) for a, d in pairs),
+        self._check_defaults(((d, by_name.get(a.arg)) for a, d in pairs),
                              self.module.records.get(fn.name.partition(".")[0]) if "." in fn.name else None)
 
         body = body_after_docstring(fn.node.body)

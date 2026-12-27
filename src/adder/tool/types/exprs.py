@@ -1268,6 +1268,9 @@ class Expressions:
                 else "has a precondition" if fn.partial else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
             return fn.result
+        if any(p.keyword_only for p in own):
+            self.report("S417", expr, f"`{fn.name}` has keyword-only parameters, and a function value is called by position; use a lambda")
+            return fn.result
         return self._function_types(expr, [p.ty for p in own], fn.result, params, want)
 
     def _function_types(self, expr: ast.expr, own: Sequence[Ty], result: Ty, params: Sequence[Ty],
@@ -1298,6 +1301,9 @@ class Expressions:
             fn = self.module.records[base.name].methods[expr.attr]
             self.calls.setdefault(self.function_name, set()).add(fn.name)
             self.mentions.append((self.function_name, fn.name, expr))
+            if fn.params and fn.params[0].mode != "ro":
+                self.report("S417", expr, f"`{expr.attr}` changes its object, so it cannot be passed as a function value")
+                return fn.result
             return self._named_function_value(expr, fn, fn.params[1:], params, want)
         if isinstance(base, Cap):
             self.report("S417", expr, "a method of a capability has an effect, so it cannot be passed as a function value")
@@ -1404,7 +1410,8 @@ class Expressions:
         params = fn.params[isinstance(call.func, ast.Attribute):]
         given = [*zip(params, call.args)] + [(p, kw.value) for kw in call.keywords for p in params if p.name == kw.arg]
         for param, arg in given:
-            if isinstance(param.ty, Fn) and any(isinstance(n, ast.Name) and n.id in targets for n in ast.walk(arg)):
+            if isinstance(param.ty, Fn) and not isinstance(arg, ast.Lambda) \
+                    and any(isinstance(n, ast.Name) and n.id in targets for n in ast.walk(arg)):        # S134 is for lambdas
                 self.reporter.later(arg, "a function argument that differs between the calls of `gather_all`",
                                     "pass the values that it needs, and call the function there")
 

@@ -258,6 +258,24 @@ def checked_nodes(tree: ast.Module) -> Iterator[ast.AST]:
             waiting += ast.iter_child_nodes(node)
 
 
+def _evaluated(stmt: ast.stmt) -> Iterator[ast.expr]:
+    """What Python evaluates when it runs a definition: neither annotations nor the bodies of functions."""
+    match stmt:
+        case ast.Assign(value=value) | ast.AnnAssign(value=ast.expr() as value):
+            yield value
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
+            yield from stmt.decorator_list
+            yield from stmt.args.defaults
+            yield from (d for d in stmt.args.kw_defaults if d is not None)
+        case ast.ClassDef():
+            yield from stmt.decorator_list
+            yield from stmt.bases
+            for part in stmt.body:
+                yield from _evaluated(part)
+        case _:
+            pass
+
+
 class Collector:
     """Builds the symbol table. Bodies are checked later, once every signature is known."""
 
@@ -266,7 +284,8 @@ class Collector:
         self.tree = tree
         self.reporter = reporter
         self.module = Module()
-        self.defined: dict[str, ast.AST] = {}
+        self.defined: dict[str, ast.stmt] = {}
+        self.early: set[str] = set()                            # definitions that use a name before it has a value
         self._alias_nodes: dict[str, ast.TypeAlias] = {}
         self._aliases: dict[str, tuple[Ty, bool]] = {}
         self._new_types: list[tuple[str, ast.Call]] = []
@@ -286,6 +305,7 @@ class Collector:
                     self.report("S403", stmt, f"`{name}` is already defined at module level")
                 defined[name] = stmt
         self._check_names()
+        self._check_order()
         for name, call in self._new_types:
             self._new_type(name, call)
         for name in self._alias_nodes:
@@ -368,22 +388,21 @@ class Collector:
                 fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
                 self.reporter.report("S401", node, f"`{node.id}` is not defined{advice}", fix)
 
-    def check_order(self, value: ast.expr, stmt: ast.stmt) -> bool:
-        """S402 for names that have no value yet when a top-level statement evaluates an expression."""
-        here = self.src.order(stmt)
-        early = [n for n in ast.walk(value) if isinstance(n, ast.Name) and n.id in self.defined and self.src.order(self.defined[n.id]) >= here]
-        for name in early:
-            self.report("S402", name, f"`{name.id}` has no value yet when this is evaluated; define it above")
-        return not early
+    def _check_order(self) -> None:
+        """S402 for names that have no value yet when a top-level statement uses them."""
+        for stmt in self.tree.body:
+            here = self.src.order(stmt)
+            names = (n for expr in _evaluated(stmt) for n in ast.walk(expr) if isinstance(n, ast.Name) and n.id in self.defined)
+            for name in names:
+                if self.src.order(self.defined[name.id]) >= here:
+                    self.report("S402", name, f"`{name.id}` has no value yet when this is evaluated; define it above")
+                    self.early |= {n for n, s in self.defined.items() if s is stmt}
 
     def _new_type(self, name: str, call: ast.Call) -> None:
         self.module.unsupported.add(name)                       # until it is known to be right
         if len(call.args) != 2 or call.keywords or not isinstance(call.args[0], ast.Constant) or call.args[0].value != name:
             self.report("S404", call, f"write `{name} = NewType(\"{name}\", int)`")
             return
-        definition = self.defined[name]
-        assert isinstance(definition, ast.stmt)
-        self.check_order(call.args[1], definition)
         target, refined = self._resolve(call.args[1])
         if isinstance(target, Prim) and target in (INT, STR) and not refined:
             self.module.unsupported.remove(name)
@@ -728,7 +747,7 @@ class Collector:
 
     def _alternatives(self, ann: ast.expr) -> list[ast.expr]:
         """The members of a union as they are written, also behind aliases."""
-        while isinstance(ann, ast.Name) and ann.id in self._alias_nodes:
+        while isinstance(ann, ast.Name) and self._aliases.get(ann.id, (UNKNOWN, False))[0] != UNKNOWN:
             ann = self._alias_nodes[ann.id].value
         return [*self._alternatives(ann.left), *self._alternatives(ann.right)] if isinstance(ann, ast.BinOp) else [ann]
 

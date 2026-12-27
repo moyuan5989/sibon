@@ -595,6 +595,10 @@ ASYNC: list[tuple[str, str, str]] = [
              "    await gather_all(ask(x.count) for x in xs)",
      "async def ask(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n\nasync def f(xs: list[int]) -> None:\n"
      "    await gather_all(ask(lambda i: i + 1, x) for x in xs)"),
+    ("U001", "async def ask(g: Callable[[int], int]) -> int:\n    return g(1)\n\nasync def f(xs: list[list[int]]) -> None:\n"
+             "    await gather_all(ask(x.count) for x in xs)",
+     "async def ask(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n\nasync def f(xs: list[int]) -> None:\n"
+     "    await gather_all(ask(lambda x: x + 1, x) for x in xs)"),
     ("U001", "async def f(xs: Mut[list[int]]) -> None:\n    await gather_all(grow(xs, i) for i in range(2))",
      "async def f() -> None:\n    await gather_all(one(i) for i in range(2))"),
 ]
@@ -621,6 +625,7 @@ NAMED: list[tuple[str, str, str]] = [
     ("S404", "def f(x: Literal[1, 1]) -> int:\n    return 0", "def f(x: Literal[1, -1]) -> int:\n    return x"),
     ("S405", 'def f(x: Literal["a"] | Literal["b"]) -> int:\n    return 0', 'def f(x: Literal["a"] | None) -> int:\n    return 0'),
     ("S405", "type A = Literal[1] | str\n\ndef f(x: A | int) -> int:\n    return 0", "type A = Literal[1] | str\n\ndef f(x: A | str) -> int:\n    return 0"),
+    ("S404", "type A = A\ntype B = A | int\n\ndef f(x: B) -> int:\n    return 0", "type A = int\ntype B = A | None\n\ndef f(x: B) -> int:\n    return 0"),
     ("S402", 'def f(n: Key) -> int:\n    return n + 0\n\nKey = NewType("Key", Base)\ntype Base = int',
      'def f(n: Key) -> int:\n    return n + 0\n\ntype Base = int\nKey = NewType("Key", Base)'),
     ("S402", "LOW = Kind.LOW\n\nclass Kind(Enum):\n    LOW = 1", "class Kind(Enum):\n    LOW = 1\n\nLOW = Kind.LOW"),
@@ -635,3 +640,8 @@ NAMED: list[tuple[str, str, str]] = [
 def test_names_and_literals(code: str, rejected: str, accepted: str) -> None:
     assert code in codes(rejected)
     assert codes(accepted) == []
+
+
+def test_an_import_comes_before_its_use() -> None:
+    src = SourceFile("t.py", '# adder: 2027\nKey = NewType("Key", int)\nfrom typing import NewType\n')
+    assert [d.code for d in check(src)] == ["S402"]

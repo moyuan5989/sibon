@@ -8,7 +8,9 @@ HEADER = '''\
 # adder: 2027
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from annotated_types import Ge
 
 from adder import SPEC, Capability, Mut, decreases, ensures, mutating, old, raises, requires
 from adder.aio import gather, gather_all
@@ -228,6 +230,48 @@ async def apart(rows: Mut[list[list[int]]], i: int) -> None:
     both, apart = prove(src, {"both", "apart"})
     assert [o.goal.kind for o in both.open] == ["disjoint"]
     assert apart.verdict == "proved"
+
+
+def test_an_element_of_a_fixed_tuple_has_two_kinds_of_index() -> None:
+    src = SourceFile("program.py", HEADER + '''\
+def ask(xs: Mut[list[int]], g: Callable[[int], int]) -> int:
+    xs.append(9)
+    return g(9)
+
+
+def same(i: int) -> int:
+    if SPEC:
+        requires(0 <= i < 2)
+    rows = ([1], [2])
+    return ask(rows[0], rows[i].count)
+
+
+def other(i: int) -> int:
+    if SPEC:
+        requires(i == 1 or i == -1)
+    rows = ([1], [2])
+    return ask(rows[0], rows[i].count)
+''')
+    same, other = prove(src, {"same", "other"})
+    assert same.verdict == "refuted" and [o.goal.kind for o in same.open] == ["disjoint"]
+    assert other.verdict == "proved"
+
+
+def test_bounds_can_be_negated_constants() -> None:
+    src = SourceFile("program.py", HEADER + '''\
+LOW = 2
+
+
+def least(x: Annotated[int, Ge(-LOW)]) -> int:
+    if SPEC:
+        ensures(lambda r: r >= -2)
+    return x
+
+
+def below() -> Annotated[int, Ge(-LOW)]:
+    return -3
+''')
+    assert [r.verdict for r in prove(src, {"least", "below"})] == ["proved", "refuted"]
 
 
 def test_a_capability_that_always_raises() -> None:

@@ -517,13 +517,21 @@ class Executor:
         value = self.root(first.root)
         differences: list[Term] = []
         for a, b in zip(first.path, second.path, strict=False):
-            if isinstance(a, ir.At) and isinstance(b, ir.At) and a.index is not None and b.index is not None:
-                left, right = (self.location(value, self.value(i)) for i in (a.index, b.index))
+            if isinstance(a, ir.At) or isinstance(b, ir.At):            # a fixed tuple can have an index of either kind
+                left, right = (self.selected(value, p) for p in (a, b))
                 differences.append(not_(eq(left, right)))
+                a = b if isinstance(b, ir.Item) else a
             elif a != b:
                 return TRUE
             value = self.project(value, a)
         return or_(differences)
+
+    def selected(self, value: Val, projection: ir.Projection) -> Term:
+        """The location of the element that a projection selects."""
+        if isinstance(projection, ir.Item):
+            return num(projection.index)
+        assert isinstance(projection, ir.At) and projection.index is not None
+        return self.location(value, self.value(projection.index))
 
     # --- iterators ----------------------------------------------------------------------------------------------
 
