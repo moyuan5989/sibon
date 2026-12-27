@@ -1145,7 +1145,7 @@ class Executor:
                 left, right = (values.coerce(a, want).term for a in args)
                 return Val(theory.concat(left, right), want)
             case "mul":
-                return self.repeated(args, span, text)
+                return self.repeated(args)
             case "floordiv" | "mod" | "divmod":
                 a, b = integers()
                 self.succeeds(not_(eq(b, num(0))), "ZeroDivisionError", op.asserts, span, text)
@@ -1297,17 +1297,11 @@ class Executor:
         return Val(ite(self.theory.on("has", table.term, key), self.values.coerce(value, want).term,
                        self.values.coerce(default, want).term), want)
 
-    def repeated(self, args: Sequence[Val], span: Span, text: str) -> Val:
-        """`xs * n` for a sequence that is one element long by syntax."""
+    def repeated(self, args: Sequence[Val]) -> Val:
+        """`xs * n`. A result that is too long for the machine is an abort, like every other one."""
         sequence, times = (args[1], args[0]) if args[0].ty == INT else (args[0], args[1])
-        n = times.term
-        self.prove("repetition fits", and_((num(-INDEX_LIMIT) <= n, n < num(INDEX_LIMIT))), span, text)
-        base = self.indexable(sequence)
-        nil = self.theory.nil(base.term.sort)
-        definition = base.term
-        if definition.op != f"append.{base.term.sort}" or definition.args[0] != nil:
-            raise Unsupported("repeating a sequence of more than one element")
-        return Val(self.theory.filled(base.term.sort, definition.args[1], n), base.ty)
+        base = self.indexable(sequence) if sequence.ty != STR else sequence
+        return Val(self.theory.repeated(base.term, times.term), base.ty)
 
     def sliced(self, args: Sequence[Val]) -> Val:
         base = self.indexable(args[0])

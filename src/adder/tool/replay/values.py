@@ -15,7 +15,7 @@ from typing import Any
 import annotated_types
 
 LETTERS = "ab0"
-MORE_LETTERS = "ab0 éß"                         # `ß` becomes two letters in upper case
+MORE_LETTERS = "ab0 éß²İ"                       # `ß` and `İ` become longer in the other case; `²` is a digit to `isdigit` only
 DEPTH = 6                                       # of random values
 TRIES = 50                                      # to make a random object that satisfies its invariants
 

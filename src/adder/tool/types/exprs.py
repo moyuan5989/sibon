@@ -1603,7 +1603,8 @@ class Expressions:
         arg = expr.args[0]
         if name == "old":
             if not self.old_allowed:
-                self.report("S424", expr, "`old(...)` belongs in `ensures`, in `then=`, and in invariants and proofs")
+                self.report("S424", expr, "`old(...)` belongs in `ensures`, in `then=`, and in invariants and proofs; "
+                                          "`requires`, `decreases` and the condition of `raises` already speak about the call")
             saved, self.in_old = self.in_old, True
             with self.under(State(self.entry_state.assigned, self.entry_state.narrowed)):
                 ty = self.infer(arg)

@@ -79,6 +79,8 @@ truth values of non-booleans, floating-point numbers.
 | [`search.py`](examples/search.py) | loops: invariants and measures |
 | [`pricing.py`](examples/pricing.py), [`orders.py`](examples/orders.py) | records, refined types, exceptions |
 | [`limiter.py`](examples/limiter.py), [`ledger.py`](examples/ledger.py) | objects that change, and class invariants |
+| [`inventory.py`](examples/inventory.py) | an object with a dictionary, and declared exceptions |
+| [`graph.py`](examples/graph.py) | a worklist, sets, and a measure with two parts |
 | [`tree.py`](examples/tree.py) | recursive data |
 | [`lists.py`](examples/lists.py) | generic functions |
 | [`traffic.py`](examples/traffic.py) | enums and exhaustive `match` |

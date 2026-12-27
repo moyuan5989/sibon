@@ -23,6 +23,7 @@ TEXT = "Str"
 NONE_SORT = "None"
 CODE_POINTS = 0x110000
 # `str(n)` fails from 10**4300 on. The solver only needs to know that the limit is large.
+DIGITS = 4300
 DIGIT_LIMIT = "digit.limit"
 DIGIT_LIMIT_AT_LEAST = 10**100
 
@@ -556,6 +557,24 @@ class Theory:
             self.axiom(f"at_{name}", [y, m, i], implies(and_((num(0) <= i, i < m)), eq(self.at(whole, i), y)), self.at(whole, i))
         return self.call(name, x, n)
 
+    def repeated(self, s: Term, n: Term) -> Term:
+        """`s * n`"""
+        literal = next((v for v, term in self.texts.items() if term == s), "")
+        x = num(ord(literal)) if len(literal) == 1 else self.only_element(s)
+        if x is not None:
+            return self.filled(s.sort, x, n)
+        name = f"repeated.{s.sort}"
+        if name not in self.functions:
+            self.declare(name, (s.sort, INT), s.sort)
+            t, m, i = var("s", s.sort), var("n", INT), var("i", INT)
+            whole, size = self.call(name, t, m), self.length(t)
+            self.axiom(f"len_{name}", [t, m], eq(self.length(whole), ite(num(0) <= m, mul(size, m), num(0))), whole)
+            inside = and_((num(0) <= i, i < self.length(whole)))
+            self.axiom(f"at_{name}", [t, m, i], implies(inside, eq(self.at(whole, i), self.at(t, self.division(i, size)[1]))),
+                       self.at(whole, i))
+            self.axiom(f"once_{name}", [t, m], implies(eq(m, num(1)), eq(whole, t)), whole)
+        return self.call(name, s, n)
+
     def sorted(self, s: Term) -> Term:
         """`sorted(s)` for integers and text."""
         name = f"sorted.{s.sort}"
@@ -627,6 +646,14 @@ class Theory:
             limit = self.digit_limit()
             self.axiom("number_digits", [n], implies(and_((num(0) - limit < n, n < limit)), and_((
                 self.call("numeric", shown), eq(self.call("number", shown), n)))), shown)
+            s, i = var("s", TEXT), var("i", INT)
+            size, code, value, valid = self.length(s), self.at(s, i), self.call("number", s), self.call("numeric", s)
+            other = quantify("exists", [i], and_((num(0) <= i, i < size, or_((code < ord("0"), num(ord("9")) < code)))), [(code,)])
+            plain = and_((num(1) <= size, size <= num(DIGITS), not_(other)))
+            self.axiom("number_plain", [s], implies(plain, and_((valid, num(0) <= value))), value, valid)
+            first = self.at(s, num(0))
+            character = and_((eq(size, num(1)), num(ord("0")) <= first, first <= num(ord("9"))))
+            self.axiom("number_character", [s], implies(character, and_((valid, eq(value, first - ord("0"))))), value, valid)
         return self.call("numeric", text), self.call("number", text)
 
     def opaque(self, name: str, args: Sequence[Term], sort: str) -> Term:

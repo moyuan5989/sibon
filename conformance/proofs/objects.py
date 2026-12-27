@@ -317,3 +317,15 @@ def swap(p: Mut[Pair]) -> None:
     if SPEC:
         ensures(p.left.tokens == old(p.right.tokens) and p.right.tokens == old(p.left.tokens))
     p.left.tokens, p.right.tokens = p.right.tokens, p.left.tokens
+
+
+@dataclass(slots=True)
+class Buffers:
+    front: list[int]
+    back: list[int]
+
+    @mutating
+    def flip(self) -> None:
+        if SPEC:
+            ensures(self.front == old(self.back) and self.back == old(self.front))
+        self.front, self.back = self.back, self.front

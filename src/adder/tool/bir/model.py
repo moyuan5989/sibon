@@ -546,8 +546,7 @@ class Interpreter:
                     return a * b
                 if isinstance(a, int):
                     a, b = b, a
-                self.require(-INDEX_LIMIT <= b < INDEX_LIMIT)
-                if b * len(self.sequence(a)) > 1_000_000:
+                if not -INDEX_LIMIT <= b < INDEX_LIMIT or b * len(self.sequence(a)) > 1_000_000:
                     raise OutOfFuel
                 return ListValue(a.items * b) if isinstance(a, ListValue) else a * b
             case "floordiv" | "mod" | "divmod":

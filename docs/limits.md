@@ -25,6 +25,8 @@ There are no floating-point numbers, generators, nested functions, inheritance o
 - **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.
 - **Texts.** Little is known about the results of `upper`, `lower`, `isdigit` and the like, and of `strip()` and `split()`
   without an argument.
+- **`int(text)`** succeeds if every character is one of `0` to `9` and there are at most 4300 of them. Other texts that
+  Python accepts, such as `" -5 "`, need a handler for `ValueError`.
 - **`str(n)` and `f"{n}"`** need a proof that `n` has at most 4300 digits, because CPython raises `ValueError` beyond that.
   Add a bound to the contract, such as `requires(abs(n) < 10**9)`.
 - **Sorting with a key** keeps the order of equal elements, but the checker does not know that.

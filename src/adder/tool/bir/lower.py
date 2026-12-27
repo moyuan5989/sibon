@@ -716,10 +716,14 @@ class Lowerer:
         return is_mutable(base.value if isinstance(base, DictOf) else element(base) or UNKNOWN)
 
     def swap(self, targets: Sequence[ast.expr], values: Sequence[ast.expr]) -> tuple[ir.Place, ir.Place] | None:
-        """`xs[i], xs[j] = xs[j], xs[i]` for mutable elements."""
+        """`xs[i], xs[j] = xs[j], xs[i]` for mutable elements, and `x.a, x.b = x.b, x.a` for mutable fields."""
         if len(targets) != 2:
             return None
         first, second = targets
+        if isinstance(first, ast.Attribute) and isinstance(second, ast.Attribute) and self.mutable(first) and self.mutable(second) \
+                and ast.dump(first.value) == ast.dump(second.value) and [_shape(v) for v in values] == [_shape(second), _shape(first)] \
+                and _is_stable_place(first):
+            return self.place(first), self.place(second)
         if not isinstance(first, ast.Subscript) or not isinstance(second, ast.Subscript) \
                 or not self.mutable_element(first) or ast.dump(first.value) != ast.dump(second.value) \
                 or [_shape(v) for v in values] != [_shape(second), _shape(first)] \
