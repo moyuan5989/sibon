@@ -4,12 +4,12 @@ from __future__ import annotations
 import copy
 import dataclasses
 import enum
+import itertools
 import random
 import types
 import typing
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from functools import cache
-from itertools import product
 from typing import Any, TypeIs
 
 import annotated_types
@@ -159,6 +159,39 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     return lambda v: _exactly(v, hint)
 
 
+def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]]:
+    """The parts of a value that stand for type parameters, with their parameters."""
+    hint = _resolved(hint)
+    origin: Any = typing.get_origin(hint)
+    args: tuple[Any, ...] = typing.get_args(hint)
+    if isinstance(hint, typing.TypeVar):
+        yield hint, value
+    elif origin is typing.Annotated:
+        yield from type_arguments(args[0], value)
+    elif origin in (typing.Union, types.UnionType):
+        for member in args:
+            if conforms(value, member):
+                yield from type_arguments(member, value)
+    elif origin is dict:
+        for key, item in value.items():
+            yield from type_arguments(args[0], key)
+            yield from type_arguments(args[1], item)
+    elif origin in (list, set, frozenset, tuple):
+        fixed = origin is tuple and args[1:] != (...,)
+        for part, item in zip(args if fixed else itertools.repeat(args[0]), value):
+            yield from type_arguments(part, item)
+
+
+def confusable(values: Collection[Any]) -> bool:
+    """Whether a bool and an int occur at the same place of some values: they are equal, but have no common type."""
+    if {bool, int} <= {*map(type, values)}:
+        return True
+    tuples: list[tuple[Any, ...]] = [v for v in values if type(v) is tuple]
+    columns = ([t[i] for t in tuples if i < len(t)] for i in range(max(map(len, tuples), default=0)))
+    sets: list[frozenset[Any]] = [v for v in values if type(v) is frozenset]
+    return any(map(confusable, columns)) or any(sets) and confusable([x for s in sets for x in s])
+
+
 def _is_value(value: Any) -> bool:
     """Whether a value has one of the types that a type parameter stands for."""
     cls = typing.cast(Any, type(value))
@@ -205,7 +238,7 @@ def capability_of(hint: Any) -> type | None:
 
 def methods_of(capability: type) -> list[str]:
     members: Mapping[str, object] = vars(capability)
-    return [n for n, v in members.items() if isinstance(v, types.FunctionType) and not n.startswith("_")]
+    return [n for n, v in members.items() if isinstance(v, types.FunctionType) and not n.startswith("__")]
 
 
 @cache
@@ -280,7 +313,7 @@ class Values:
             if size == 2:
                 yield from (n for n in self.numbers if abs(n) > 6)
         elif hint is str:
-            yield from map("".join, product(LETTERS, repeat=size))
+            yield from map("".join, itertools.product(LETTERS, repeat=size))
             if size == 2:
                 yield from self.texts
         else:

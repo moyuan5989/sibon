@@ -260,10 +260,18 @@ def test_clone_shares_nothing() -> None:
     assert copied[3] is not value[3]
 
 
+def test_a_type_parameter_stands_for_one_type(module: Any) -> None:
+    assert guarded(module.among)(1, [2, 1]) and not guarded(module.among)((1, True), [(1, False)])
+    for x, xs in ((True, [1]), ((1, 2), [(True, 2)])):
+        with pytest.raises(BrokenContract, match="both bool and int"):
+            guarded(module.among)(x, xs)
+
+
 # --- capabilities -------------------------------------------------------------------------------------------------------
 
 HOST = """\
 # adder: 2027
+from dataclasses import dataclass
 from typing import Protocol
 
 from adder import SPEC, Capability, Mut, ensures, mutating, raises, requires
@@ -296,6 +304,57 @@ async def both(meter: Meter, a: str, b: str) -> int:
         ensures(lambda n: n >= 0)
     x, y = await gather(meter.read(a), meter.read(b))
     return x + y
+
+
+async def first(xs: list[int]) -> int:
+    if SPEC:
+        requires(len(xs) > 0)
+    return xs[0]
+
+
+async def fail() -> None:
+    if SPEC:
+        raises(ValueError, True)
+    raise ValueError
+
+
+async def beside(meter: Meter) -> int:
+    if SPEC:
+        raises(Down)
+    try:
+        await gather(fail(), meter.read("a"))
+    except ValueError:
+        return 0
+    return 1
+
+
+@dataclass(eq=False)
+class Coded(Exception):
+    code: int
+
+
+class Button(Capability, Protocol):
+    def step(self) -> int:
+        if SPEC:
+            raises(Coded)
+        raise NotImplementedError
+
+
+class Hidden(Capability, Protocol):
+    @mutating
+    def _step(self) -> int:
+        raise NotImplementedError
+
+
+def code(button: Button) -> int:
+    try:
+        return button.step()
+    except Coded as error:
+        return error.code + 1
+
+
+def once(hidden: Mut[Hidden]) -> int:
+    return hidden._step()
 
 
 def steps(one: Mut[Meter], two: Mut[Meter]) -> int:
@@ -338,12 +397,40 @@ def host(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
     return module
 
 
-def test_async_functions_are_checked_by_the_call(host: ModuleType) -> None:
+def test_async_functions_are_checked_when_they_start(host: ModuleType) -> None:
     assert asyncio.run(guarded(host.both)(Device(2), "a", "b")) == 4
     with pytest.raises(BrokenContract, match="requires"):
-        guarded(host.both)(Device(2), "", "b")
+        asyncio.run(guarded(host.both)(Device(2), "", "b"))
     with pytest.raises(BrokenContract):
-        guarded(host.both)(object(), "a", "b")
+        asyncio.run(guarded(host.both)(object(), "a", "b"))
+
+
+def test_arguments_can_change_before_a_coroutine_starts(host: ModuleType) -> None:
+    xs = [3]
+    started = guarded(host.first)(xs)
+    xs.clear()
+    with pytest.raises(BrokenContract, match="requires"):
+        asyncio.run(started)
+
+
+def test_a_broken_answer_wins_over_exceptions_of_other_children(host: ModuleType) -> None:
+    with pytest.raises(BrokenContract, match="returned -1"):
+        asyncio.run(guarded(host.beside)(Device(-1)))
+
+
+def test_fields_of_a_host_exception_are_checked(host: ModuleType) -> None:
+    assert guarded(host.code)(Device(host.Coded(3))) == 4
+    with pytest.raises(BrokenContract, match="raised"):
+        guarded(host.code)(Device(host.Coded("3")))
+
+
+def test_a_host_can_be_a_dataclass(host: ModuleType) -> None:
+    @dataclass
+    class Fixed:
+        def _step(self) -> int:
+            return 1
+
+    assert guarded(host.once)(Fixed()) == 1
 
 
 def test_answers_of_a_host_are_checked(host: ModuleType) -> None:

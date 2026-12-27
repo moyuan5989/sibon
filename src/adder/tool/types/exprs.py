@@ -1394,7 +1394,19 @@ class Expressions:
             self.reporter.later(source.elt, "`gather` or `gather_all` inside `gather_all`", "write an async function for one element")
         elif fn is not None and any(p.mode != "ro" for p in fn.params):
             self.reporter.later(source.elt, "`Mut` and `Own` arguments inside `gather_all`", "return the new values")
+        elif fn is not None:
+            self._same_functions(source, source.elt, fn)
         return ListOf(result)
+
+    def _same_functions(self, source: ast.GeneratorExp, call: ast.Call, fn: Function) -> None:
+        """All calls of a `gather_all` get the same function values."""
+        targets = {n.id for g in source.generators for n in ast.walk(g.target) if isinstance(n, ast.Name)}
+        params = fn.params[isinstance(call.func, ast.Attribute):]
+        given = [*zip(params, call.args)] + [(p, kw.value) for kw in call.keywords for p in params if p.name == kw.arg]
+        for param, arg in given:
+            if isinstance(param.ty, Fn) and any(isinstance(n, ast.Name) and n.id in targets for n in ast.walk(arg)):
+                self.reporter.later(arg, "a function argument that differs between the calls of `gather_all`",
+                                    "pass the values that it needs, and call the function there")
 
     def _callee(self, expr: ast.Call) -> Function | None:
         """The function or the method of the module that a call names."""

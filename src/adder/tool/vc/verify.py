@@ -18,7 +18,7 @@ from adder.tool.vc.execute import Executor, Goal
 from adder.tool.vc.module import MODULE, Context
 from adder.tool.vc.solver import Answer, query, solve_all
 from adder.tool.vc.state import Exit, State
-from adder.tool.vc.terms import FALSE, Term, conjuncts, not_, or_
+from adder.tool.vc.terms import FALSE, TRUE, Term, conjuncts, not_, or_
 from adder.tool.vc.theory import Axiom, Unsupported
 from adder.tool.vc.values import Binding, Val
 
@@ -152,6 +152,8 @@ def _trust(context: Context, executor: Executor, fn: Function) -> None:
             executor.state = before.knowing(holds)
             executor.defined(clause.then, given | {RESULT: executor.unknown("error", Exc(clause.exception))})
     executor.state = before
+    if any(holds == TRUE for _, holds in conditions):
+        return                                                  # it never returns
     executor.assume(*(not_(holds) for _, holds in conditions))
     result = executor.unknown("result", fn.result)
     executor.assume(context.result_condition(fn, result))

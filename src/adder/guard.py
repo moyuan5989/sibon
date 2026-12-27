@@ -19,41 +19,48 @@ from dataclasses import fields, is_dataclass
 from typing import Any
 
 from adder import Mut, Own, clone
+from adder.errors import BrokenContract
 from adder.tool.replay.contract import Contract, shown
 from adder.tool.replay.instrument import define_ghosts, functions
-from adder.tool.replay.values import broken, capability_of, conforms, methods_of
+from adder.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
 from adder.tool.source import SourceFile
 from adder.tool.surface.blocks import parse
 
 
-class BrokenContract(Exception):
-    """The function does not accept these arguments, and has not been called. Or a capability broke its own contract."""
+__all__ = ["BrokenContract", "guarded"]
 
 
 def guarded[**P, R](function: Callable[P, R], /) -> Callable[P, R]:
     """The function with a check of its arguments: exact types, refinements, `requires`, and no hidden sharing.
 
-    What the function takes over as `Own` is copied, because the caller can still have it. For an async function, the
-    arguments are checked by the call, before it is awaited.
+    What the function takes over as `Own` is copied, because the caller can still have it. For an async function, all of
+    this happens when it starts to run, because the caller can change the arguments between the call and `await`.
     """
     contract = _contract(function)
     signature = inspect.signature(function)
     modes = [typing.get_origin(h) for h in contract.hints]
     capabilities = {i: _checked(c) for i, h in enumerate(contract.hints) if (c := capability_of(h)) is not None}
 
-    @functools.wraps(function)
-    def call(*args: P.args, **kwargs: P.kwargs) -> R:
+    def checked(args: tuple[Any, ...], kwargs: dict[str, Any]) -> list[Any]:
         bound = signature.bind(*args, **kwargs)
         bound.apply_defaults()
         values = [clone(bound.arguments[p]) if m is Own else bound.arguments[p] for p, m in zip(contract.params, modes, strict=True)]
         problem, cause = _problem(contract, values)
         if problem is not None:
             raise BrokenContract(f"{contract.brief(values)}: {problem}") from cause
-        for i, checked in capabilities.items():
-            values[i] = checked(values[i])
-        return typing.cast(R, contract.call(values))
+        for i, wrapper in capabilities.items():
+            values[i] = wrapper(values[i])
+        return values
 
-    return call
+    @functools.wraps(function)
+    def call(*args: P.args, **kwargs: P.kwargs) -> R:
+        return typing.cast(R, contract.call(checked(args, kwargs)))
+
+    @functools.wraps(function)
+    async def call_async(*args: P.args, **kwargs: P.kwargs) -> Any:
+        return await contract.call(checked(args, kwargs))
+
+    return typing.cast(Callable[P, R], call_async) if inspect.iscoroutinefunction(function) else call
 
 
 def _checked(capability: type) -> Callable[[Any], Any]:
@@ -77,14 +84,14 @@ def _checked(capability: type) -> Callable[[Any], Any]:
             return result
 
         def raised(values: Sequence[Any], error: Exception) -> None:
-            if not any(type(error) is r.exception and (r.condition is None or r.condition.holds(values, *values, None))
+            if broken(error) is not None or not any(type(error) is r.exception and (r.condition is None or r.condition.holds(values, *values, None))
                        and (r.then is None or r.then.holds(values, *values, error)) for r in contract.raises):
                 raise wrong(values, f"raised {shown(error)}") from error
 
         def call(this: Any, *args: Any, **keywords: Any) -> Any:
             values = given(this, args, keywords)
             try:
-                result = getattr(this._implementation, name)(*args, **keywords)
+                result = getattr(this.__wrapped__, name)(*args, **keywords)
             except Exception as error:
                 raised(values, error)
                 raise
@@ -93,7 +100,7 @@ def _checked(capability: type) -> Callable[[Any], Any]:
         async def call_async(this: Any, *args: Any, **keywords: Any) -> Any:
             values = given(this, args, keywords)
             try:
-                result = await getattr(this._implementation, name)(*args, **keywords)
+                result = await getattr(this.__wrapped__, name)(*args, **keywords)
             except Exception as error:
                 raised(values, error)
                 raise
@@ -102,10 +109,10 @@ def _checked(capability: type) -> Callable[[Any], Any]:
         return call_async if inspect.iscoroutinefunction(declared) else call
 
     def start(this: Any, implementation: Any) -> None:
-        this._implementation = implementation
+        this.__wrapped__ = implementation           # no method of a capability has such a name
 
     def text(this: Any) -> str:
-        return repr(this._implementation)
+        return repr(this.__wrapped__)
 
     members = {"__init__": start, "__repr__": text} | {n: method(n) for n in methods_of(capability)}
     return typing.cast(Callable[[Any], Any], type(capability.__name__, (), members))
@@ -132,6 +139,13 @@ def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exc
         if not conforms(value, hint):
             kind, text = broken(value) or ("", "")
             return f"`{name}` breaks {text}" if kind == "class invariant" else f"`{name}` does not have the type that is declared for it", None
+    of_types: dict[typing.TypeVar, list[Any]] = {}
+    for hint, value in zip(contract.hints, values, strict=True):
+        for parameter, part in type_arguments(hint, value):
+            of_types.setdefault(parameter, []).append(part)
+    for parameter, parts in of_types.items():
+        if confusable(parts):
+            return f"`{parameter.__name__}` would stand for both bool and int", None
     if any(typing.get_origin(h) is Mut for h in contract.hints) and _shares(contract, values):
         return "something that the function changes is reachable in two ways", None
     for clause in contract.requires:
@@ -152,7 +166,9 @@ def _shares(contract: Contract, values: Sequence[Any]) -> bool:
     found = [[id(part) for part in _mutable_parts(v)] for v in values]
     changed = {part for i in contract.changed for part in found[i]}
     changed |= {id(values[i]) for i in contract.changed if capability_of(contract.hints[i]) is not None}
-    found += [[id(v)] for v, h in zip(values, contract.hints, strict=True) if capability_of(h) is not None]
+    for parts, value, hint in zip(found, values, contract.hints, strict=True):
+        if capability_of(hint) is not None and id(value) not in parts:
+            parts.append(id(value))
     everything = [part for parts in found for part in parts if part in changed]
     return len(everything) > len(changed)
 

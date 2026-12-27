@@ -231,6 +231,8 @@ class Lowerer:
     def element_place(self, expr: ast.Subscript) -> ir.Place:
         base = self.place(expr.value)
         index = self.value(expr.slice)
+        if isinstance(index, ir.Use) and index.place.path:      # the object can change before the place is used
+            index = ir.Use(ir.Place(self.bind(ir.Load(index), expr.slice)), "copy", index.span, index.ty)
         assert isinstance(index, (ir.Const, ir.Use, ir.Global))
         return base.then(ir.At(index))
 
@@ -432,7 +434,7 @@ class Lowerer:
             return ir.CallValue(self.names[name], tuple(self.value(a) for a in expr.args))
         if name in self.module.functions:
             fn = self.module.functions[name]
-            return ir.Call(name, self.arguments(expr, fn.params, defaults_of(fn)), self.asserts)
+            return ir.Call(name, self.arguments(expr, fn.params, defaults_of(fn)), self.asserts or not fn.raises)
         if name in self.module.records:
             return self.construct(expr, name)
         if name in self.module.newtypes:
@@ -495,7 +497,7 @@ class Lowerer:
             return self.each(expr, asserts)
         made = self.compute(expr)
         assert isinstance(made, ir.Call)
-        return replace(made, asserts=asserts)
+        return replace(made, asserts=asserts or not self.module.everything[made.function].raises)
 
     def each(self, expr: ast.Call, asserts: bool) -> ir.Each:
         source = expr.args[0]
@@ -525,12 +527,15 @@ class Lowerer:
                     args[param.name] = len(varying)
                     varying.append((param, arg))
         elements = self.generated("list", source.generators, lambda: (self.element([a for _, a in varying], call),))
-        used = {n.id for n in ast.walk(source) if isinstance(n, ast.Name) and n.id in self.names and self.mutable(n)} - targets
+        first = source.generators[0].iter                       # evaluated outside, where a target still means another variable
+        outside = {*ast.walk(first)}
+        used = {n.id for n in ast.walk(source) if isinstance(n, ast.Name) and n.id in self.names and self.mutable(n)
+                and (n in outside or n.id not in targets)}
         shared = used if any(is_mutable(p.ty) for p, _ in varying) else set[str]()
         reads = tuple(ir.Use(ir.Place(self.names[n]), "ro", self.span(source)) for n in sorted(shared))
         defaults = defaults_of(fn)
         return ir.Each(name, elements, tuple(args[p.name] if p.name in args else self.default(defaults[p.name]) for p in fn.params),
-                       reads, asserts)
+                       reads, asserts or not fn.raises)
 
     def element(self, varying: Sequence[ast.expr], call: ast.Call) -> ir.Arg:
         if len(varying) == 1:
@@ -560,7 +565,7 @@ class Lowerer:
         if isinstance(base, (Record, Cap)):
             fn = self.module.everything[name]
             receiver = self.argument(func.value, fn.params[0])
-            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts)
+            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts or not fn.raises)
         method = table.methods(base)[func.attr]
         receiver = ir.Use(self.place(func.value), "mut", self.span(func.value)) if method.procedure \
             else self.value(func.value)

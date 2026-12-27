@@ -6,7 +6,9 @@ from adder.tool.stages import check, prove
 
 HEADER = '''\
 # adder: 2027
-from typing import Protocol
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal, Protocol
 
 from adder import SPEC, Capability, Mut, decreases, ensures, mutating, old, raises, requires
 from adder.aio import gather, gather_all
@@ -200,6 +202,59 @@ async def first(http: Http, xs: list[int]) -> tuple[int, int]:
     return await gather(size(http, "h"), plus(xs[0], 1))
 ''')
     assert [o.goal.kind for o in prove(src, {"first"})[0].open] == ["no IndexError"]
+
+
+def test_a_method_can_share_its_object_with_another_child() -> None:
+    src = SourceFile("program.py", HEADER + '''\
+async def ask(g: Callable[[int], int]) -> int:
+    return g(9)
+
+
+async def add(xs: Mut[list[int]]) -> None:
+    xs.append(9)
+
+
+async def both(rows: Mut[list[list[int]]], i: int) -> None:
+    if SPEC:
+        requires(0 <= i < len(rows))
+    await gather(add(rows[0]), ask(rows[i].count))
+
+
+async def apart(rows: Mut[list[list[int]]], i: int) -> None:
+    if SPEC:
+        requires(0 < i < len(rows))
+    await gather(add(rows[0]), ask(rows[i].count))
+''')
+    both, apart = prove(src, {"both", "apart"})
+    assert [o.goal.kind for o in both.open] == ["disjoint"]
+    assert apart.verdict == "proved"
+
+
+def test_a_capability_that_always_raises() -> None:
+    src = SourceFile("program.py", HEADER + '''\
+class Closed(Capability, Protocol):
+    def get(self) -> int:
+        if SPEC:
+            raises(Down, True)
+        raise NotImplementedError
+''')
+    assert prove(src, {"Closed.get"})[0].verdict == "trusted"
+
+
+def test_fields_of_an_exception_are_refined() -> None:
+    src = SourceFile("program.py", HEADER + '''\
+@dataclass(eq=False)
+class Bad(Exception):
+    code: Literal[1, 2]
+
+
+def fail(n: int) -> None:
+    if SPEC:
+        raises(Bad, True)
+    raise Bad(n)
+''')
+    [report] = prove(src, {"fail"})
+    assert report.verdict == "refuted" and [o.goal.kind for o in report.open] == ["refinement"]
 
 
 def test_a_capability_that_cannot_exist() -> None:

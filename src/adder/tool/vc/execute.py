@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from adder.tool.bir import ir
 from adder.tool.source import Span
-from adder.tool.types.symbols import Function
+from adder.tool.types.symbols import Function, ParamInfo
 from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
@@ -507,7 +507,7 @@ class Executor:
 
     def separate(self, args: Sequence[ir.Arg], span: Span) -> None:
         """The obligation that rule S503 leaves: borrowed places with unknown indices do not overlap."""
-        uses = [a for a in args if isinstance(a, ir.Use) and a.mode != "copy"]
+        uses = [*ir.borrowed(args)]
         for i, first in enumerate(uses):
             for second in uses[i + 1:]:
                 if "mut" in (first.mode, second.mode) and first.place.root == second.place.root:
@@ -924,14 +924,18 @@ class Executor:
             return self.values.set(args, wanted_set)
         fields = self.context.module.records[kind].fields
         parts = [self.values.coerce(a, f.ty) for f, a in zip(fields, args, strict=True)]
-        annotations = self.context.refinements.field_annotations(kind)
-        for field, part in zip(fields, parts, strict=True):
-            self.prove("refinement", self.context.refinements.stated(annotations[field.name], part), span,
-                       f"{field.name}: {self.context.shown(annotations[field.name])}")
+        self.refined_fields(kind, fields, parts, span)
         record = self.context.module.records[kind].ty
         made = Val(self.theory.new(self.theory.sort(record), [p.term for p in parts]), record)
         self.conform(made, span)
         return made
+
+    def refined_fields(self, cls: str, fields: Sequence[ParamInfo], parts: Sequence[Val], span: Span) -> None:
+        """The obligation that a new object conforms to the annotations of its fields."""
+        annotations = self.context.refinements.field_annotations(cls)
+        for field, part in zip(fields, parts, strict=False):
+            self.prove("refinement", self.context.refinements.stated(annotations[field.name], part), span,
+                       f"{field.name}: {self.context.shown(annotations[field.name])}")
 
     # --- calls --------------------------------------------------------------------------------------------------------------
 
@@ -1090,12 +1094,12 @@ class Executor:
         if not child.changed:
             return
         fn, given, contract = child.fn, child.given, self.context.contract(child.fn.name)
-        after, result = self.changes(fn, given), self.unknown(fn.name, fn.result)
+        after, result = self.changes(fn, given), self.fresh(fn.name, fn.result)
         conditions = [self.context.raise_condition(self, fn.name, c, given) for c in contract.raises]
         ways = [and_((*map(not_, conditions), self.context.result_condition(fn, result),
                       *(self.formula(c, {**after, RESULT: result}, given) for c in contract.ensures)))]
         for clause, condition in zip(contract.raises, conditions, strict=True):
-            error = self.unknown("error", Exc(clause.exception))
+            error = self.fresh("error", Exc(clause.exception))
             ways.append(and_((condition, self.formula(clause.then, {**after, RESULT: error}, given) if clause.then is not None else TRUE)))
         self.assume(or_(ways))
         for place, name in child.changed:
@@ -1713,8 +1717,9 @@ class Executor:
             self.leave("raise", again.value, again.exception)
         else:
             fields = self.context.module.exceptions[exception].fields or ()
-            parts = [self.values.coerce(self.value(a), f.ty).term for f, a in zip(fields, args, strict=False)]
-            self.leave("raise", Val(self.exception(exception, parts), Exc(exception)), exception)
+            parts = [self.values.coerce(self.value(a), f.ty) for f, a in zip(fields, args, strict=False)]
+            self.refined_fields(exception, fields, parts, self.where)
+            self.leave("raise", Val(self.exception(exception, [p.term for p in parts]), Exc(exception)), exception)
 
     # --- loops ----------------------------------------------------------------------------------------------------------------------
 

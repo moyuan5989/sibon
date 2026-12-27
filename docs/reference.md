@@ -438,4 +438,5 @@ gives equal results for equal arguments, and raises nothing but the declared exc
 immutable values. `adder test --run-trusted` tests the contract against the real body.
 
 Ordinary Python imports an Adder module like any other. `guarded(f)` from `adder.guard` checks the types and the
-`requires` clauses of every call, and raises `BrokenContract` instead of making a call that no proof covers.
+`requires` clauses of every call, and raises `BrokenContract` instead of making a call that no proof covers. For an async
+function it does so when the coroutine starts to run. Functions that are passed as arguments are not checked.

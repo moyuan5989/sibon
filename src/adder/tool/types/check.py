@@ -114,6 +114,9 @@ class Checker(Expressions):
     def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
         target = node.targets[0] if isinstance(node, ast.Assign) else node.target
         assert isinstance(target, ast.Name) and node.value is not None
+        if not self.annotations.check_order(node.value, node):
+            self.module.constants[target.id] = UNKNOWN
+            return
         if isinstance(node, ast.AnnAssign):
             ty = self.annotations.value_type(node.annotation)
             if not is_value(ty):
@@ -128,17 +131,12 @@ class Checker(Expressions):
                         owner: RecordInfo | None) -> None:
         """Defaults are evaluated by the definition, so they see earlier constants and, in a class, its members."""
         self.enter_function("<module>", ())
-        targets = ((n.targets[0] if isinstance(n, ast.Assign) else n.target) for n in self.module.constant_nodes
-                   if self.src.order(n) > self.src.order(definition))
-        later = {t.id for t in targets if isinstance(t, ast.Name)}
         for value, ty in defaults:
             for name in (n for n in ast.walk(value) if isinstance(n, ast.Name)):
                 if owner is not None and (owner.field_type(name.id) is not None or name.id in owner.methods):
                     self.report("S403", name, f"in the body of `{owner.name}`, `{name.id}` can mean the member of the "
                                               f"class or the module-level name; use a different name")
-                elif name.id in later:
-                    self.report("S402", name, f"`{name.id}` has no value yet when this default is evaluated; define it "
-                                              f"above")
+            self.annotations.check_order(value, owner.node if owner is not None else definition)
             if ty is not None:
                 self.check(value, ty)
 

@@ -115,7 +115,7 @@ class Instrument(ast.NodeTransformer):
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
         declared = any(isinstance(b, ast.Name) and b.id == "Protocol" for b in node.bases)
         node.body = [self._function(n, f"{node.name}.{n.name}", declared) if isinstance(n, FUNCTIONS) else n for n in node.body]
-        if not node.bases:                                      # not an exception
+        if node.decorator_list or not node.bases:               # it has fields
             hook = ast.arguments([], [ast.arg("self")], None, [], [], None, [])
             node.body.append(ast.FunctionDef("__post_init__", hook, [_report("built", ast.Name("self", ast.Load()))], []))
         return node

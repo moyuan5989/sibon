@@ -7,6 +7,7 @@ in the order in which CPython evaluates the program.
 from __future__ import annotations
 
 import ast
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -133,6 +134,36 @@ class Reversed:
 type Iterator = Elements | Range | Enumerate | Zip | Reversed
 
 
+def operands(source: Iterator) -> Generator[Arg]:
+    match source:
+        case Elements(arg):
+            yield arg
+        case Range(args):
+            yield from args
+        case Enumerate(inner, start):
+            yield from operands(inner)
+            yield start
+        case Zip(sources):
+            for inner in sources:
+                yield from operands(inner)
+        case Reversed(inner):
+            yield from operands(inner)
+
+
+def borrowed(args: Iterable[Arg]) -> Generator[Use]:
+    """The places that operands borrow or take over. A lambda borrows whole variables, which are not among them."""
+    for arg in args:
+        match arg:
+            case Use(mode=mode) if mode != "copy":
+                yield arg
+            case BoundMethod(receiver):
+                yield from borrowed((receiver,))
+            case Iterate(source):
+                yield from borrowed(operands(source))
+            case _:
+                pass
+
+
 @dataclass(frozen=True, slots=True)
 class Bind:
     name: str
@@ -164,7 +195,10 @@ class Op:
 
 @dataclass(frozen=True, slots=True)
 class Call:
-    """A call of a module function, with one argument per parameter."""
+    """A call of a module function, with one argument per parameter.
+
+    `asserts`: it raises nothing, either by its contract or because that is an obligation here.
+    """
     function: str
     args: tuple[Arg, ...]
     asserts: bool = False

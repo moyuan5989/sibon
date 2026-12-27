@@ -587,6 +587,14 @@ ASYNC: list[tuple[str, str, str]] = [
     ("S424", "@ghost\nasync def f() -> int:\n    return 1", "@ghost\ndef f() -> int:\n    return 1"),
     ("S427", "class D(Capability, Protocol):\n    def put(self, xs: list[int]) -> None:\n        raise NotImplementedError",
      "class D(Capability, Protocol):\n    def put(self, xs: tuple[int, ...]) -> None:\n        raise NotImplementedError"),
+    ("S404", "class D(Capability, Protocol):\n    @mutating\n    def put(self: D) -> int:\n        raise NotImplementedError",
+     "class D(Capability, Protocol):\n    @mutating\n    def put(self) -> int:\n        raise NotImplementedError"),
+    ("S404", "class D(Capability, Protocol):\n    async def put(*, self: D) -> int:\n        raise NotImplementedError",
+     "class D(Capability, Protocol):\n    async def put(self, *, n: int) -> int:\n        raise NotImplementedError"),
+    ("U001", "async def ask(g: Callable[[int], int]) -> int:\n    return g(1)\n\nasync def f(xs: list[list[int]]) -> None:\n"
+             "    await gather_all(ask(x.count) for x in xs)",
+     "async def ask(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n\nasync def f(xs: list[int]) -> None:\n"
+     "    await gather_all(ask(lambda i: i + 1, x) for x in xs)"),
     ("U001", "async def f(xs: Mut[list[int]]) -> None:\n    await gather_all(grow(xs, i) for i in range(2))",
      "async def f() -> None:\n    await gather_all(one(i) for i in range(2))"),
 ]
@@ -612,6 +620,13 @@ NAMED: list[tuple[str, str, str]] = [
     ("S404", 'def f(x: Literal["a", 1]) -> int:\n    return 0', 'def f(x: Literal["a", "b"]) -> int:\n    return 0'),
     ("S404", "def f(x: Literal[1, 1]) -> int:\n    return 0", "def f(x: Literal[1, -1]) -> int:\n    return x"),
     ("S405", 'def f(x: Literal["a"] | Literal["b"]) -> int:\n    return 0', 'def f(x: Literal["a"] | None) -> int:\n    return 0'),
+    ("S405", "type A = Literal[1] | str\n\ndef f(x: A | int) -> int:\n    return 0", "type A = Literal[1] | str\n\ndef f(x: A | str) -> int:\n    return 0"),
+    ("S402", 'def f(n: Key) -> int:\n    return n + 0\n\nKey = NewType("Key", Base)\ntype Base = int',
+     'def f(n: Key) -> int:\n    return n + 0\n\ntype Base = int\nKey = NewType("Key", Base)'),
+    ("S402", "LOW = Kind.LOW\n\nclass Kind(Enum):\n    LOW = 1", "class Kind(Enum):\n    LOW = 1\n\nLOW = Kind.LOW"),
+    ("S402", "def f(n: int = LEAST) -> int:\n    return n\n\nLEAST = 1", "def f() -> int:\n    return LEAST\n\nLEAST = 1"),
+    ("S402", "@dataclass(slots=True)\nclass A:\n    k: Kind = Kind.LOW\n\nclass Kind(Enum):\n    LOW = 1",
+     "class Kind(Enum):\n    LOW = 1\n\n@dataclass(slots=True)\nclass A:\n    k: Kind = Kind.LOW"),
     ("S405", "def f(x: int | Annotated[int, Ge(5)]) -> int:\n    return x", "def f(x: None | Annotated[int, Ge(5)]) -> int:\n    return 0"),
 ]
 

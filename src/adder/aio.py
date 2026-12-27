@@ -22,8 +22,8 @@ Run-time behaviour, chosen to match the model:
   evaluated, not when the awaitable it returns first runs;
 * every child runs to completion; a failing child does not cancel its siblings;
 * the caller resumes only when all children are done, so no child outlives the call;
-* an abort (cancellation from outside, MemoryError, RecursionError, KeyboardInterrupt, SystemExit,
-  also inside an exception group) wins over ordinary failures.
+* an abort (cancellation from outside, MemoryError, RecursionError, KeyboardInterrupt, SystemExit, and
+  `BrokenContract` from a guarded capability, also inside an exception group) wins over ordinary failures.
 
 The answers a capability gives may depend on the schedule; nothing here can prevent that.
 """
@@ -33,6 +33,8 @@ import asyncio
 from collections.abc import Awaitable, Callable, Generator, Iterable
 from typing import Any, cast, overload
 
+from adder.errors import BrokenContract
+
 __all__ = ["gather", "gather_all"]
 
 
@@ -40,7 +42,7 @@ def _is_abort(failure: BaseException) -> bool:
     if isinstance(failure, BaseExceptionGroup):
         group = cast("BaseExceptionGroup[BaseException]", failure)
         return any(_is_abort(inner) for inner in group.exceptions)
-    return not isinstance(failure, Exception) or isinstance(failure, (MemoryError, RecursionError))
+    return not isinstance(failure, Exception) or isinstance(failure, (MemoryError, RecursionError, BrokenContract))
 
 
 def _discard(kid: Awaitable[Any]) -> None:

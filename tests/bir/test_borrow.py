@@ -44,9 +44,31 @@ def drain(xs: Own[list[int]]) -> int:
     return n
 
 
+def renew(xs: Own[list[int]]) -> list[int]:
+    if SPEC:
+        raises(ValueError, len(xs) == 0)
+    if len(xs) == 0:
+        raise ValueError
+    return xs
+
+
+def tidy(xs: Own[list[int]]) -> list[int]:
+    return xs
+
+
 def both(a: Mut[list[int]], b: Mut[list[int]]) -> None:
     a.append(1)
     b.append(2)
+
+
+def mix(xs: Mut[list[int]], ys: list[int]) -> int:
+    xs.append(1)
+    return len(ys)
+
+
+def use(xs: Mut[list[int]], g: Callable[[int], int]) -> int:
+    xs.append(1)
+    return g(1)
 
 
 def read(xs: list[int], n: int) -> int:
@@ -119,6 +141,8 @@ PAIRS: list[tuple[str, str, str]] = [
                "        return len(ys)", "    _ = drain(xs)", "return 0"),
      f(OWN, "for x in (1, 2):", "    if SPEC:", "        invariant(len(xs) >= 0)", "    if x > 1:", "        ys = xs",
        "        return len(ys)", "return 0")),
+    ("S501", f(OWN, "try:", "    xs = renew(xs)", "except ValueError:", "    return len(xs)", "return 0"),
+     f(OWN, "try:", "    xs = tidy(xs)", "    return 1 // len(xs)", "except ZeroDivisionError:", "    return len(xs)")),
     ("S502", f("p: Mut[Pair]", "for x in p.left:", "    p.add(x)", "return 0"),
      f("p: Mut[Pair]", "for x in p.right:", "    p.left.append(x)", "return 0")),
     ("S502", f("p: Mut[Pair]", "xs = p.left", "p.left = []", "return len(xs)"),
@@ -144,6 +168,12 @@ PAIRS: list[tuple[str, str, str]] = [
      f("xs: Mut[list[int]]", "for x in xs:", "    return x", "return push(xs, 0)")),
     ("S503", f("xs: Mut[list[int]]", "both(xs, xs)", "return 0"), f("xs: Mut[list[int]], ys: Mut[list[int]]", "both(xs, ys)", "return 0")),
     ("S503", f("", "t = ([1], [2])", "both(t[1], t[-1])", "return 0"), f("", "t = ([1], [2])", "both(t[1], t[-2])", "return 0")),
+    ("S503", f(f"{GRID}, i: int", "row = grid[i]", "return mix(grid[0], row)"),
+     f(f"{GRID}, i: int", "return mix(grid[0], grid[i])")),
+    ("S503", f(GRID, "row = grid[0]", "return use(grid[len(grid) - 1], row.count)"),
+     f(GRID, "return use(grid[len(grid) - 1], grid[0].count)")),
+    ("S503", "async " + f(GRID, "await gather(add(grid[0], 1), gather_all(size(grid) for grid in grid))", "return 0"),
+     "async " + f(GRID, "await gather(add(grid[0], 1), gather_all(size(grid) for grid in ([1], [2])))", "return 0")),
     ("S503", f(GRID, "both(grid[0], grid[0])", "return 0"), f(GRID, "both(grid[0], grid[1])", "return 0")),
     ("S503", f("xs: Mut[list[int]]", "xs.sort(key=lambda x: xs[0] - x)", "return 0"),
      f("xs: Mut[list[int]], ys: list[int]", "xs.sort(key=lambda x: ys[0] - x)", "return 0")),

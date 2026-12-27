@@ -51,6 +51,7 @@ class Borrow:
     places: tuple[ir.Place, ...]
     kind: Literal["ro", "mut", "move"]
     span: Span
+    direct: bool = True             # named by the operand itself, not through a view
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,19 +266,23 @@ class BorrowChecker:
                     if self.consumable(arg, at):
                         borrows.append(Borrow((place,), "move", at))
                 else:
-                    borrows.append(Borrow(self.resolve(place), "ro", at))
+                    borrows.append(self.shared(place, at))
             case ir.BoundMethod(receiver):
                 self.operand(receiver, span, borrows)
             case ir.Closure():
                 for name in arg.captures:
                     if self.tracked(name) and self.read(ir.Place(name), span):
-                        borrows.append(Borrow(self.resolve(ir.Place(name)), "ro", span))
+                        borrows.append(self.shared(ir.Place(name), span))
                 self.closure(arg, span)
             case ir.Iterate(source):
-                for inner in _operands(source):
+                for inner in ir.operands(source):
                     self.operand(inner, span, borrows)
             case _:
                 pass
+
+    def shared(self, place: ir.Place, span: Span) -> Borrow:
+        places = self.resolve(place)
+        return Borrow(places, "ro", span, places == (place,))
 
     def tracked(self, name: str) -> bool:
         return self.state is not None and name in self.state
@@ -296,6 +301,10 @@ class BorrowChecker:
                 if found == "yes" or (found == "maybe" and "move" in (first.kind, second.kind)):
                     self.report("S503", second.span, "this argument overlaps another one that the call changes or takes "
                                                      "over; pass a copy")
+                    return
+                if found == "maybe" and not (first.direct and second.direct):
+                    self.report("S503", second.span, "this argument can overlap another one that the call changes: one of them is "
+                                                     "a view of an element; name both by their full paths, or pass a copy")
                     return
                 if found == "maybe" and not self.silent:
                     self.obligations.append(Disjoint(a, b, second.span))
@@ -454,6 +463,8 @@ class BorrowChecker:
                 self.comprehension(value, 0, span)
             case ir.Old():
                 raise AssertionError("specifications are not lowered with the program")
+        if _can_raise(value):
+            self.may_raise()                    # after the call has changed its arguments, and before its result is bound
         return OWNED
 
     def gathered(self, value: ir.Call | ir.Each | ir.Gather, span: Span) -> tuple[ir.Arg, ...]:
@@ -487,7 +498,7 @@ class BorrowChecker:
 
     def iterate(self, target: ir.Target, source: ir.Iterator, body: Callable[[], None], span: Span) -> None:
         borrows: list[Borrow] = []
-        for arg in _operands(source):
+        for arg in ir.operands(source):
             self.operand(arg, span, borrows)
         elements = self.elements(source)
         self.loop_borrows = [*self.loop_borrows, LoopBorrow(tuple(p for b in borrows for p in b.places), span)]
@@ -659,17 +670,11 @@ def _forget_indices(place: ir.Place) -> ir.Place:
                                       for p in place.path))
 
 
-def _operands(source: ir.Iterator) -> Generator[ir.Arg]:
-    match source:
-        case ir.Elements(arg):
-            yield arg
-        case ir.Range(args):
-            yield from args
-        case ir.Enumerate(inner, start):
-            yield from _operands(inner)
-            yield start
-        case ir.Zip(sources):
-            for inner in sources:
-                yield from _operands(inner)
-        case ir.Reversed(inner):
-            yield from _operands(inner)
+def _can_raise(value: ir.Value) -> bool:
+    match value:
+        case ir.Call(asserts=asserts) | ir.Each(asserts=asserts):
+            return not asserts
+        case ir.Gather(children):
+            return any(_can_raise(child.call) for child in children)
+        case _:
+            return False

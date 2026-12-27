@@ -368,11 +368,22 @@ class Collector:
                 fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
                 self.reporter.report("S401", node, f"`{node.id}` is not defined{advice}", fix)
 
+    def check_order(self, value: ast.expr, stmt: ast.stmt) -> bool:
+        """S402 for names that have no value yet when a top-level statement evaluates an expression."""
+        here = self.src.order(stmt)
+        early = [n for n in ast.walk(value) if isinstance(n, ast.Name) and n.id in self.defined and self.src.order(self.defined[n.id]) >= here]
+        for name in early:
+            self.report("S402", name, f"`{name.id}` has no value yet when this is evaluated; define it above")
+        return not early
+
     def _new_type(self, name: str, call: ast.Call) -> None:
         self.module.unsupported.add(name)                       # until it is known to be right
         if len(call.args) != 2 or call.keywords or not isinstance(call.args[0], ast.Constant) or call.args[0].value != name:
             self.report("S404", call, f"write `{name} = NewType(\"{name}\", int)`")
             return
+        definition = self.defined[name]
+        assert isinstance(definition, ast.stmt)
+        self.check_order(call.args[1], definition)
         target, refined = self._resolve(call.args[1])
         if isinstance(target, Prim) and target in (INT, STR) and not refined:
             self.module.unsupported.remove(name)
@@ -561,7 +572,9 @@ class Collector:
         first_default = len(args.posonlyargs) + len(args.args) - len(args.defaults)
         params: list[ParamInfo] = []
         for index, arg in enumerate(args.posonlyargs + args.args):
-            if index == 0 and owner is not None and arg.annotation is None:
+            if index == 0 and owner is not None:
+                if arg.annotation is not None:
+                    self.report("S404", arg, f"write `{arg.arg}` without an annotation; `@mutating` says that the method changes its object")
                 params.append(ParamInfo(arg.arg, owner, "mut" if mutating else "ro"))
                 continue
             ty, mode = self._parameter_type(arg)
@@ -570,7 +583,7 @@ class Collector:
         for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
             ty, mode = self._parameter_type(arg)
             params.append(ParamInfo(arg.arg, ty, mode, default is not None, keyword_only=True))
-        if owner is not None and not params:
+        if owner is not None and not args.posonlyargs + args.args:
             self.report("S404", node, "a method needs a `self` parameter")
         if node.returns is None:
             self.report("S404", node, f"`{node.name}` needs a return annotation")
@@ -705,12 +718,19 @@ class Collector:
                 else f"both are `{runtime_class(first)}` objects"
             self.report("S405", ann, f"`{show(first)}` and `{show(second)}` cannot be told apart at run time: {reason}")
             return UNKNOWN, False
-        twice = next((t for t in members(left) if t in members(right) and t != NONE), None)
-        if twice is not None and (left_refined or right_refined):
+        refined = {t for part in self._alternatives(ann) for ty, bound in (self._resolve(part),) if bound for t in members(ty)}
+        twice = next((t for t in members(left) if t in members(right) and t in refined), None)
+        if twice is not None:
             self.report("S405", ann, f"two members are `{show(twice)}`, and a condition on one of them; write a single type, "
                                      f"and say the rest with `requires` or `ensures`")
             return UNKNOWN, False
         return union(parts), left_refined or right_refined
+
+    def _alternatives(self, ann: ast.expr) -> list[ast.expr]:
+        """The members of a union as they are written, also behind aliases."""
+        while isinstance(ann, ast.Name) and ann.id in self._alias_nodes:
+            ann = self._alias_nodes[ann.id].value
+        return [*self._alternatives(ann.left), *self._alternatives(ann.right)] if isinstance(ann, ast.BinOp) else [ann]
 
     def _named(self, ann: ast.Name) -> tuple[Ty, bool]:
         name = ann.id

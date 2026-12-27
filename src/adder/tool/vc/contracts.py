@@ -123,14 +123,22 @@ class Refinements:
         while isinstance(annotation, ast.Name) and annotation.id in self.module.aliases:
             annotation = self.module.aliases[annotation.id]
         head = self._head(annotation)
-        return self._class(annotation.slice.elts[0]) if head == "Annotated" and isinstance(annotation, ast.Subscript) \
-            and isinstance(annotation.slice, ast.Tuple) else head
+        if isinstance(annotation, ast.Subscript) and head in ("Annotated", "Literal"):
+            first = annotation.slice.elts[0] if isinstance(annotation.slice, ast.Tuple) else annotation.slice
+            return self._class(first) if head == "Annotated" else "str" if isinstance(literal_value(first), str) else "int"
+        named = self.module.newtypes.get(head)
+        cls = runtime_class(named) if named is not None else head
+        if cls not in ("int", "str", "tuple", "list", "dict", "set", "frozenset"):
+            raise Unsupported(f"a refinement of `{ast.unparse(annotation)}`")
+        return cls
 
     def _member(self, cls: str, value: Val) -> list[tuple[Term, Val]]:
         return [(test, part) for test, part in self.values.cases(value) if runtime_class(part.ty) == cls]
 
     def _elements(self, parts: list[ast.expr], value: Val) -> Term:
         if isinstance(value.ty, TupleFix):
+            if len(parts) == 2 and isinstance(parts[1], ast.Constant):      # `tuple[T, ...]`
+                parts = [parts[0]] * len(value.ty.items)
             return and_(self._annotated(p, self.values.component(value, i)) for i, p in enumerate(parts))
         return self._each(value, lambda item: self._annotated(parts[0], item))
 
@@ -198,8 +206,10 @@ class Refinements:
             case _:
                 return self._each(value, lambda item: self.of_type(item, inside))
 
-    def field_annotations(self, record: str) -> Mapping[str, ast.expr]:
-        return {s.target.id: s.annotation for s in self.module.records[record].node.body
+    def field_annotations(self, cls: str) -> Mapping[str, ast.expr]:
+        """Those of a record or of an exception class."""
+        node = self.module.records[cls].node if cls in self.module.records else self.module.exceptions[cls].node
+        return {s.target.id: s.annotation for s in (node.body if node is not None else ())
                 if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)}
 
     def _has_refinement(self, ty: Ty, seen: tuple[str, ...]) -> bool:
