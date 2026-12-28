@@ -1,28 +1,17 @@
 # Adder
 
-Adder is a verifier for a subset of Python. You write typed functions with preconditions and postconditions, and
-`adder check` tries to prove them for all inputs. Adder modules are ordinary Python files: CPython runs them as they are,
-and other Python code can import them.
+Adder checks functions written in a subset of Python. You say which inputs a function accepts and what must be true of
+its result. `adder check` then tries to prove that this holds for every allowed input, and if it doesn't, Adder can
+usually show you a call that fails.
 
-[Reference](docs/reference.md) | [Examples](examples/README.md) | [Limits](docs/limits.md) |
-[Soundness](docs/soundness.md) | [Changelog](CHANGELOG.md) | [中文](README.zh.md)
+The files are ordinary Python. CPython runs them without a build step, and the rest of your code can import them.
 
-**Status: experimental.** The language will change between versions. The verifier has accepted false contracts before (see
-[Soundness](docs/soundness.md)), so do not rely on it for critical code.
-
-## Installation
-
-Adder needs Python 3.15 and is not on PyPI yet. In a checkout of this repository:
-
-```sh
-uv venv --python 3.15
-source .venv/bin/activate
-uv pip install .
-```
+[Installation](#installation) | [Reference](docs/reference.md) | [Examples](examples/README.md) |
+[Limits](docs/limits.md) | [Soundness](docs/soundness.md) | [中文](README.zh.md)
 
 ## Example
 
-Save this as `seats.py`. The first line marks an Adder module.
+How many rows of seats do you need for a group of people? This is `seats.py`:
 
 ```python
 # adder: 2027
@@ -38,8 +27,8 @@ def rows_needed(people: int, per_row: int) -> int:
     return people // per_row + 1
 ```
 
-The two `ensures` clauses say that everybody has a seat, and that one row less would not be enough. The second one is
-wrong:
+The first line tells Adder to check the file. The two `ensures` clauses say that everyone gets a seat and that one fewer
+row wouldn't be enough. The function breaks the second promise:
 
 ```console
 $ adder check --level L3 seats.py
@@ -48,20 +37,35 @@ seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
     rows_needed(0, 1): returns 1
 ```
 
-`people // per_row + 1` is one too many whenever `people` is a multiple of `per_row`. With
-`return (people + per_row - 1) // per_row`, both are proved:
+It always adds a row, even if the last one is exactly full. Change the return statement to
+`return (people + per_row - 1) // per_row` and Adder proves both:
 
 ```console
 $ adder check --level L3 seats.py
 0 diagnostics in 1 file; functions: 1 proved
 ```
 
-This holds for all integers that `requires` allows. Not every check ends this clearly. If Adder finds neither a proof nor
-a counterexample, it reports the clause as `unproved`, and you add a loop invariant, an assertion or a lemma.
+The proof covers every pair of integers that `requires` allows.
 
-## Calling Adder code from Python
+If Adder can neither prove a clause nor find a counterexample, it reports `unproved`. You may need to add a loop
+invariant, an assertion or a lemma.
 
-CPython skips the `if SPEC:` blocks, so a direct call does not check `requires`. `guarded` does:
+## Installation
+
+You need Python 3.15. Adder isn't on PyPI yet, so install it from a checkout of this repository:
+
+```sh
+uv venv --python 3.15
+source .venv/bin/activate
+uv pip install .
+```
+
+Adder is experimental. The language will change between versions, and the verifier has accepted false contracts in the
+past. [Soundness](docs/soundness.md) lists what a proof depends on. Don't rely on Adder for critical code yet.
+
+## Calling it from Python
+
+CPython skips the `if SPEC:` blocks, so a direct call doesn't check `requires`. Use `guarded` if you want that:
 
 ```python
 from adder.guard import guarded
@@ -71,35 +75,36 @@ guarded(rows_needed)(10, 4)     # 3
 guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_row > 0
 ```
 
-Adder code cannot open files or sockets itself. Services come in as parameters whose interface has a contract, and library
-functions are wrapped with `@trusted`. [`examples/interop`](examples/interop) and
-[`examples/reservations`](examples/reservations) show both.
+Adder code can't open files or sockets itself. Pass services as arguments and write their contracts on the interface, as
+in [`examples/reservations`](examples/reservations). To call a library, wrap it in a function marked `@trusted`, as in
+[`examples/interop`](examples/interop).
 
 ## The language
 
-Supported are integers, strings, the built-in containers, data classes with invariants, enums, `match`, exceptions,
-generics, functions as arguments, `async` functions with `gather`, and packages of several modules.
+Adder supports integers, strings, the built-in containers, data classes with invariants, enums, `match`, exceptions and
+generics. You can pass functions as arguments, use `gather` with `async` functions, and split a package into modules.
 
-There are no floats, generators, `*args` or inheritance. Every mutable value has one owner: after `ys = xs`, the list
-belongs to `ys`, and `xs` can no longer be used. Proofs depend on this rule. `adder check` reports violations with a
-suggested rewrite, and `adder fix` applies the mechanical ones.
+There are no floats, generators, `*args` or inheritance.
 
-Loops usually need an invariant. `adder check --level L3 --suggest` proposes invariants for common loops and prints only
-those that it could prove.
+The rule that will surprise you is ownership. After `ys = xs`, the list belongs to `ys` and you can't use `xs` any more.
+Without this rule, a change through one name could break what was proved about another. When you break it, `adder check`
+suggests a rewrite, and `adder fix` can apply some of them for you.
 
-`adder skill` prints a guide to the language for coding agents.
+Loops usually need an invariant. For common loops, `adder check --level L3 --suggest` can find one.
+
+If you work with a coding agent, `adder skill` prints a guide to the language for it.
 
 ## Related tools
 
-- [CrossHair](https://github.com/pschanely/CrossHair) runs ordinary Python functions on symbolic inputs to find
-  counterexamples. For existing code it is the better fit, because the code does not have to change.
-- [Nagini](https://github.com/marcoeilers/nagini) verifies statically typed Python with Viper. Contracts state
-  permissions for the heap; Adder has ownership rules instead.
-- [Dafny](https://github.com/dafny-lang/dafny) is a language designed for verification that compiles to Python, among
-  others. Adder's contracts, ghost functions and lemmas follow it.
+- [CrossHair](https://github.com/pschanely/CrossHair) runs ordinary Python functions on symbolic inputs and looks for
+  counterexamples. It's a better fit for existing code, because you can leave the code as it is.
+- [Nagini](https://github.com/marcoeilers/nagini) verifies statically typed Python with Viper. Its contracts say who may
+  access which part of the heap, where Adder relies on ownership.
+- [Dafny](https://github.com/dafny-lang/dafny) is a language designed for verification. It compiles to Python and
+  several other languages.
 
-Adder's ownership rules come from the mutable value semantics of Swift and Hylo. Proofs are done with
-[Z3](https://github.com/Z3Prover/z3).
+Adder borrows contracts, ghost functions and lemmas from Dafny, and ownership from Swift and Hylo. It uses
+[Z3](https://github.com/Z3Prover/z3) to prove contracts.
 
 ## Development
 
@@ -108,10 +113,10 @@ uv pip install -e . pytest pyright mypy
 python -m pytest
 ```
 
-The checker is in `src/adder/tool`. `conformance` contains programs with known verdicts and the fuzzers.
+The checker is in `src/adder/tool`. The fuzzers, and the programs they start from, are in `conformance`.
 
-Bug reports are welcome. The most important ones are functions that are reported as `proved` and break their contract in
-CPython. Please include the module and the call.
+Bug reports are welcome. We especially want to hear about functions that Adder marks `proved` but that break their
+contracts in CPython. Please include the module and the call.
 
 ## License
 
