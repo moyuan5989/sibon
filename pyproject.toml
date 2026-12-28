@@ -1,7 +1,7 @@
 [project]
 name = "adder-lang"
 version = "0.2.0a1"
-description = "A subset of Python whose programs are proved correct automatically, and run unchanged on CPython"
+description = "A verifier for contracts in a subset of Python"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

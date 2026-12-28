@@ -1,8 +1,26 @@
 # Adder
 
-Adder 是 Python 的一个子集，带一个验证器。你照常写函数，再写明它保证什么。`adder check` 会证明它对所有输入都成立，或者给出一个让它出错的调用。代码仍然是 Python：不用编译就能在 CPython 上运行，其他代码可以直接 import。
+Adder 是一个面向 Python 子集的验证器。你给带类型的函数写上前置条件和后置条件，`adder check` 尝试证明它们对所有输入都成立。Adder 模块就是普通的 Python 文件，CPython 可以直接运行，其他 Python 代码也可以直接 import。
 
-下面这个函数有一处错误。文件的第一行表示它是 Adder 模块：
+[语言参考](docs/reference.md) | [示例](examples/README.md) | [限制](docs/limits.md) | [可靠性](docs/soundness.md) | [变更记录](CHANGELOG.md) | [English](README.md)
+
+**状态：实验性。** 各版本之间语言会有变化。验证器曾把不成立的契约判为成立（见[可靠性](docs/soundness.md)），暂时不要用于关键代码。
+
+除本页外，文档目前只有英文。
+
+## 安装
+
+需要 Python 3.15，尚未发布到 PyPI。在仓库目录里执行：
+
+```sh
+uv venv --python 3.15
+source .venv/bin/activate
+uv pip install .
+```
+
+## 示例
+
+把下面的代码存为 `seats.py`。第一行标明这是 Adder 模块。
 
 ```python
 # adder: 2027
@@ -18,6 +36,8 @@ def rows_needed(people: int, per_row: int) -> int:
     return people // per_row + 1
 ```
 
+两条 `ensures` 的意思是：每个人都有座位；少一排就不够坐。第二条不成立：
+
 ```console
 $ adder check --level L3 seats.py
 0 diagnostics in 1 file; functions: 1 refuted
@@ -25,34 +45,18 @@ seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
     rows_needed(0, 1): returns 1
 ```
 
-没有人的时候它也返回一排；最后一排刚好坐满时，它会多算一排。改成 `return (people + per_row - 1) // per_row` 就通过了：
+只要 `people` 是 `per_row` 的整数倍，`people // per_row + 1` 就会多算一排。改成 `return (people + per_row - 1) // per_row` 后，两条都能证明：
 
 ```console
 $ adder check --level L3 seats.py
 0 diagnostics in 1 file; functions: 1 proved
 ```
 
-[语言参考](docs/reference.md) | [示例](examples/README.md) | [已知限制](docs/limits.md) | [可靠性](docs/soundness.md) | [English](README.md)（除本页外，文档都是英文）
+这个结论对 `requires` 允许的所有整数成立。结果不总是这么明确：如果既找不到证明，也找不到反例，Adder 会报告 `unproved`，这时需要补充循环不变式、断言或引理。
 
-> [!WARNING]
-> 这是 alpha 版。语言还会变，没有人在生产环境用过，验证器也出过放过错误契约的 bug。重要的东西先不要依赖它。
+## 从 Python 调用
 
-## 安装
-
-需要 Python 3.15。还没有发布到 PyPI，请从源码安装：
-
-```sh
-git clone <本仓库> adder
-uv venv --python 3.15 .venv
-uv pip install --python .venv/bin/python ./adder
-source .venv/bin/activate
-```
-
-Z3 求解器会一起装上。
-
-## 从 Python 里调用
-
-运行时 `SPEC` 为假，所以契约几乎没有开销。这也意味着普通 Python 调用时没有人检查 `requires`。在边界上用 `guarded` 来检查：
+CPython 会跳过 `if SPEC:` 块，所以直接调用时不检查 `requires`。需要检查时用 `guarded`：
 
 ```python
 from adder.guard import guarded
@@ -62,27 +66,29 @@ guarded(rows_needed)(10, 4)     # 3
 guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_row > 0
 ```
 
-反过来，Adder 代码要访问网络、时钟或第三方库时，通过一个带契约的接口参数。见 [`tools.py`](examples/tools.py) 和 [`reservations/`](examples/reservations)。
+Adder 代码自己不能打开文件或网络连接。外部服务以参数形式传入，接口上写有契约；第三方库函数用 `@trusted` 包装。用法见 [`examples/interop`](examples/interop) 和 [`examples/reservations`](examples/reservations)。
 
-## 能写什么
+## 语言
 
-整数、字符串、元组、列表、字典、集合、带不变式的数据类、枚举、`match`、异常、泛型、函数作为参数、`async` 和 `gather`，以及多个模块组成的包。
+支持整数、字符串、内置容器、带不变式的数据类、枚举、`match`、异常、泛型、以函数为参数、`async` 函数和 `gather`，以及多模块的包。
 
-没有浮点数、生成器、`*args` 和继承。每个列表或对象只有一个所有者，两个名字不能指向同一个列表。证明依赖这条规则，它也最需要适应。报错会说明怎么改，简单的改写可以交给 `adder fix`。
+不支持浮点数、生成器、`*args` 和继承。每个可变值只有一个所有者：执行 `ys = xs` 之后，列表归 `ys`，`xs` 不能再用。证明依赖这条规则。违反规则时 `adder check` 会给出改写建议，其中机械的改写可以由 `adder fix` 完成。
 
-主要的工作量在循环：和契约有关的循环需要写不变量。常见的循环可以让 `adder check --level L3 --suggest` 来找。
+循环通常需要写不变式。`adder check --level L3 --suggest` 会为常见的循环提出建议，只输出它已经证明的那些。
 
-如果代码由编程 agent 来写，把 `adder skill` 输出的说明给它。`check` 和 `test` 可以输出 JSON。
+`adder skill` 输出一份给编程 agent 看的语言说明。
 
-## 其他工具
+## 相关工具
 
-- [CrossHair](https://github.com/pschanely/CrossHair) 在普通 Python 里找反例。要检查已有的代码，先用它。它支持的 Python 多得多，但没找到反例通常不等于证明。
-- [Nagini](https://github.com/marcoeilers/nagini) 用 Viper 验证带类型标注的 Python，用权限描述谁能访问哪个对象。
-- [Dafny](https://github.com/dafny-lang/dafny) 是一门独立的语言，可以编译到 Python 等语言。它成熟得多，能表达和证明的也更多。
+- [CrossHair](https://github.com/pschanely/CrossHair) 用符号输入执行普通的 Python 函数来寻找反例。检查已有代码时它更合适，因为不需要改代码。
+- [Nagini](https://github.com/marcoeilers/nagini) 基于 Viper 验证带静态类型的 Python，契约里要写明堆访问权限；Adder 用所有权规则代替。
+- [Dafny](https://github.com/dafny-lang/dafny) 是专门为验证设计的语言，可以编译到 Python 等语言。Adder 的契约、ghost 函数和引理沿用了它的做法。
 
-Adder 放弃了 Python 的一部分，换来契约里不用谈权限和别名。
+所有权规则来自 Swift 和 Hylo 的可变值语义，证明由 [Z3](https://github.com/Z3Prover/z3) 完成。
 
-如果有函数显示 `proved`，在 CPython 里却不成立，请提 issue，附上模块和那个调用。这类 bug 最优先处理。
+## 反馈
+
+欢迎报告问题，尤其是显示 `proved`、在 CPython 里却违反契约的函数。请附上模块和调用方式。
 
 ## 许可证
 
