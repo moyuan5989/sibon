@@ -27,14 +27,14 @@ def test_quick_start(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     source = Path("seats.py")
 
     source.write_text(module)
-    assert main(["check", "--level", "L3", "seats.py"]) == 1
+    assert main(["check", "seats.py"]) == 1
     shown = capsys.readouterr()
-    assert first == "$ sibon check --level L3 seats.py\n" + shown.err + shown.out
+    assert first == "$ sibon check seats.py\n" + shown.err + shown.out
 
     source.write_text(module.replace("return people // per_row + 1", change))
-    assert main(["check", "--level", "L3", "seats.py"]) == 0
+    assert main(["check", "seats.py"]) == 0
     shown = capsys.readouterr()
-    assert second == "$ sibon check --level L3 seats.py\n" + shown.err + shown.out
+    assert second == "$ sibon check seats.py\n" + shown.err + shown.out
 
     monkeypatch.syspath_prepend(str(tmp_path))  # pyright: ignore[reportUnknownMemberType]
     from seats import rows_needed  # type: ignore[import-not-found]  # pyright: ignore
@@ -52,11 +52,11 @@ REFERENCE = blocks(ROOT / "docs" / "reference.md", "python")
 def test_reference_examples_are_proved(text: str, tmp_path: Path) -> None:
     path = tmp_path / "block.py"
     path.write_text(text)
-    assert main(["check", "--level", "L3", str(path)]) == 0
+    assert main(["check", str(path)]) == 0
 
 
 def test_every_example_is_proved(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["check", "--level", "L3", str(ROOT / "examples")]) == 0
+    assert main(["check", str(ROOT / "examples")]) == 0
     assert "unproved" not in capsys.readouterr().err
 
 

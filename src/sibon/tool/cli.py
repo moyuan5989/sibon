@@ -73,13 +73,11 @@ def modules(paths: Sequence[str]) -> Iterator[tuple[Path, SourceFile]]:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    if args.level == "L3" and args.syntax_only:
-        print("--syntax-only and --level L3 exclude each other", file=sys.stderr)
+    args.proofs = not args.fast and not args.syntax_only
+    if not args.proofs and (args.suggest or args.fn):
+        print(f"{'--suggest' if args.suggest else '--fn'} needs the proofs, which --fast and --syntax-only leave out", file=sys.stderr)
         return 2
-    if args.suggest and args.level != "L3":
-        print("--suggest needs --level L3", file=sys.stderr)
-        return 2
-    with remembering() if args.level == "L3" and not args.no_cache else nullcontext():
+    with remembering() if args.proofs and not args.no_cache else nullcontext():
         return _check(args)
 
 
@@ -92,17 +90,17 @@ def _check(args: argparse.Namespace) -> int:
         sources.append(src)
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
-        if args.level == "L3" and not diags:
+        if args.proofs and not diags:
             found = [r for r in prove(src, args.fn and [*args.fn, MODULE]) if r.function != MODULE or r.verdict != "proved"]
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}
     named = len(reports)
-    if args.level == "L3" and not all_diags:            # `--fn` asks for one function, and what happens on import concerns it too
+    if args.proofs and not all_diags:            # `--fn` asks for one function, and what happens on import concerns it too
         reports += dependencies(sources, [] if args.fn else reports)
     reports = settled(reports)
     missing = set(args.fn or ()) - {r.function for _, r in reports}
-    if args.level == "L3" and missing and not all_diags:
+    if args.proofs and missing and not all_diags:
         print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)
         return 2
     if args.json:
@@ -115,6 +113,7 @@ def _check(args: argparse.Namespace) -> int:
                 for clause in each.clauses:
                     print(json.dumps({"schema": "sibon.suggestion/1", "for": f"{path.stem}.{report.function}", "file": str(path),
                                       **asdict(clause), "open_after": each.left}, ensure_ascii=False))
+        print(json.dumps(end_record(args, sources, all_diags, reports), ensure_ascii=False))
     else:
         for diag in all_diags:
             print(diag.render())
@@ -126,7 +125,7 @@ def _check(args: argparse.Namespace) -> int:
                 print(trust_text(report, [r for p, r in reports if p == path]))
         files = "file" if len(sources) == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
-        if args.level == "L3":
+        if args.proofs:
             print(f"{summary}; functions: {counted(reports[:named])}"
                   + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
         else:
@@ -135,6 +134,20 @@ def _check(args: argparse.Namespace) -> int:
     verdicts = {r.verdict for _, r in reports} - ACCEPTED
     conditional = not args.fn and any(r.relies_on for _, r in reports)      # `--fn` asks for one function, whatever the others are
     return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else int(conditional)
+
+
+def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], diags: Sequence[Diagnostic],
+               reports: Sequence[tuple[Path, Report]]) -> dict[str, object]:
+    """The last record says whether there is anything left to do."""
+    left = [r for _, r in reports if r.verdict not in ACCEPTED]
+    trusted = {name for _, r in reports for name in r.trusts} | {r.function for _, r in reports if r.verdict == "trusted"}
+    assumed = [r.function for _, r in reports if r.assumed]
+    status = "rejected" if diags else "not proved" if left else "proofs not run" if not args.proofs else \
+        "only some functions checked" if args.fn or any(r.relies_on for _, r in reports) else \
+        "proved under assumptions" if trusted or assumed else "proved"
+    return {"schema": "sibon.end/1", "status": status, "files": [s.path for s in sources], "diagnostics": len(diags),
+            "verdicts": dict(Counter(r.verdict for _, r in reports)), "left": [r.function for r in left],
+            "trusted": sorted(trusted), "assume": sorted(assumed)}
 
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
@@ -171,7 +184,8 @@ def dependencies(sources: Sequence[SourceFile], reports: Sequence[tuple[Path, Re
 
 def settled(reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
     """A function can rely on one of another module. Forget those that turned out to be proved in the same run."""
-    proved = {(Path(r.span.file).resolve(), r.span.line) for _, r in reports if r.verdict in ACCEPTED}
+    lines = [((Path(r.span.file).resolve(), r.span.line), r.verdict in ACCEPTED) for _, r in reports]
+    proved = {line for line, _ in lines} - {line for line, accepted in lines if not accepted}      # subclasses share the lines of a method
     found: list[tuple[Path, Report]] = []
     for path, report in reports:
         left = [(n, s) for n, s in zip(report.relies_on, report.defined_at, strict=True) if (Path(s.file).resolve(), s.line) not in proved]
@@ -353,14 +367,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"sibon {metadata.version('sibon')}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    checking = sub.add_parser("check", help="report diagnostics")
+    checking = sub.add_parser("check", help="check the language rules, and prove the contracts")
     checking.add_argument("paths", nargs="+")
-    checking.add_argument("--json", action="store_true", help="one JSON object per diagnostic (schema sibon.diag/1)")
+    checking.add_argument("--json", action="store_true", help="one JSON object per finding, and a last one with the result")
+    checking.add_argument("--fast", action="store_true", help="only syntax, types and ownership, without proofs")
     checking.add_argument("--syntax-only", action="store_true", help="run only the syntax stage")
-    checking.add_argument("--level", choices=("L0", "L3"), default="L0", help="L3 also proves the contracts")
-    checking.add_argument("--fn", action="append", metavar="NAME", help="with L3: verify only this function")
-    checking.add_argument("--suggest", action="store_true", help="with L3: look for clauses that are missing in functions without a proof")
-    checking.add_argument("--no-cache", action="store_true", help="with L3: ask the solver again, also what it answered in earlier runs")
+    checking.add_argument("--fn", action="append", metavar="NAME", help="prove only this function")
+    checking.add_argument("--suggest", action="store_true", help="look for clauses that are missing in functions without a proof")
+    checking.add_argument("--no-cache", action="store_true", help="ask the solver again, also what it answered in earlier runs")
     checking.set_defaults(run=cmd_check)
 
     testing = sub.add_parser("test", help="run functions on small arguments and check their contracts")

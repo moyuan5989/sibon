@@ -574,6 +574,9 @@ the proof; calling itself is the induction step.
 
 ## Verdicts
 
+`sibon check FILE` exits with 0 if everything in the file, and everything that it relies on, is proved. With `--fast` it checks
+only syntax, types and ownership.
+
 | verdict | meaning |
 |---|---|
 | `proved` | every obligation holds for all arguments, given the functions it calls |
@@ -584,7 +587,7 @@ the proof; calling itself is the induction step.
 | `trusted` | the contract is an assumption |
 | `unsupported` | the verifier does not cover a construct |
 
-For `unproved` and `unknown`, `sibon check --level L3 --suggest` looks for clauses that are missing: invariants and measures of
+For `unproved` and `unknown`, `sibon check --suggest` looks for clauses that are missing: invariants and measures of
 the loops, and postconditions of the functions that are called.
 
 ```
@@ -603,7 +606,7 @@ The solver's answers are kept in `~/.cache/sibon` (or `SIBON_CACHE_DIR`), and a 
 again. The key is the whole question with the version of Z3, so a change of the code, of the checker or of Z3 asks again.
 Whoever can write to that file can make a function look proved. Use `--no-cache` where that matters, such as in CI.
 
-A proof of `f` uses the contracts of the functions that `f` calls. `sibon check --level L3 FILE` therefore also proves what the file
+A proof of `f` uses the contracts of the functions that `f` calls. `sibon check FILE` therefore also proves what the file
 needs from the modules that it imports. With `--fn f` it proves only `f`, and `f is proved if these functions are: g` names the rest.
 
 ## Ordinary Python on either side

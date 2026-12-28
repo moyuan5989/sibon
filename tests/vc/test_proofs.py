@@ -638,7 +638,7 @@ def test_what_has_no_model_yet_is_reported(program: str) -> None:
 
 
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
-    code = main(["check", "--level", "L3", *args])
+    code = main(["check", *args])
     return code, capsys.readouterr().out
 
 
@@ -653,9 +653,51 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert run(capsys, str(bad)) == (1, f"{bad}:3:12: refuted f/no-ZeroDivisionError#1: 2 // n\n"
                                          f"    f(0): raises ZeroDivisionError('{message}')\n")
     code, out = run(capsys, "--json", str(bad))
-    verdict, goal = map(json.loads, out.splitlines())
+    verdict, goal, end = map(json.loads, out.splitlines())
     assert code == 1 and verdict["verdict"] == "refuted"
     assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"
+    assert end == {"schema": "sibon.end/1", "status": "not proved", "files": [str(bad)], "diagnostics": 0, "verdicts": {"refuted": 1},
+                   "left": ["f"], "trusted": [], "assume": []}
+    assert run(capsys, "--fast", str(bad)) == (0, "")
+
+
+@pytest.mark.parametrize(("options", "text", "code", "status"), [
+    ([], "def f() -> int:\n    return 1\n", 0, "proved"),
+    ([], "def f() -> int:\n    return 1 + ''\n", 1, "rejected"),
+    (["--fast"], "def f() -> int:\n    return 1 // 0\n", 0, "proofs not run"),
+    (["--fn", "f"], "def f() -> int:\n    return g()\ndef g() -> int:\n    return 1 // 0\n", 0, "only some functions checked"),
+    ([], "from sibon import trusted\n@trusted\ndef f() -> int:\n    return 1\n", 0, "proved under assumptions"),
+])
+def test_the_last_record(capsys: pytest.CaptureFixture[str], tmp_path: Path, options: list[str], text: str, code: int, status: str) -> None:
+    file = tmp_path / "file.py"
+    file.write_text("# sibon: 2027\n" + text)
+    assert main(["check", "--json", *options, str(file)]) == code
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["status"] == status
+
+
+def test_a_function_relies_on_the_copy_of_one_subclass(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    file = tmp_path / "file.py"
+    file.write_text("""\
+# sibon: 2027
+from dataclasses import dataclass
+from sibon import SPEC, ensures
+@dataclass(slots=True)
+class A:
+    n: int
+    def one(self) -> int:
+        return 1
+    def two(self) -> int:
+        if SPEC:
+            ensures(lambda r: r == 1)
+        return self.one()
+class B(A):
+    def one(self) -> int:
+        return self.n
+def f(b: B) -> int:
+    return b.two()
+""")
+    code, out = run(capsys, str(file))
+    assert code == 1 and "f is proved if these functions are: B.two" in out
 
 
 def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -694,7 +736,7 @@ def test_files_that_are_not_checked(capsys: pytest.CaptureFixture[str], tmp_path
     plain, good = tmp_path / "plain.py", tmp_path / "good.py"
     plain.write_text("def f(n): return n\n")
     good.write_text("# sibon: 2027\ndef f(n: int) -> int:\n    return n\n")
-    for command in (["check"], ["check", "--level", "L3", "--json"], ["test", "--json"], ["fix"]):
+    for command in (["check"], ["check", "--json"], ["test", "--json"], ["fix"]):
         assert main([*command, str(plain)]) == 2                            # success would say that it is checked
         assert "plain.py: not a Sibon module" in capsys.readouterr().err
         assert main([*command, str(plain), str(good)]) == 0

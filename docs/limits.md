@@ -44,7 +44,7 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
 
 ## Not supported by the verifier
 
-These pass `sibon check`, and `--level L3` reports them as `unsupported`.
+These follow the language rules, but `sibon check` reports them as `unsupported`.
 
 - A refined type inside `Callable[...]`.
 - `==` between values that contain dictionaries inside other containers.

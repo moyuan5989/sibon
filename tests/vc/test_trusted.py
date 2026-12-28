@@ -113,10 +113,12 @@ def test_nothing_is_known_about_the_body() -> None:
 def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     path = tmp_path / "module.py"
     path.write_text(HEADER + READ + "def f(text: str) -> int:\n    if SPEC:\n        raises(ValueError)\n    return read(text)\n")
-    assert main(["check", "--level", "L3", str(path)]) == 0
+    assert main(["check", str(path)]) == 0
     assert capsys.readouterr().out == f"{path}:12:1: read is trusted, not proved; f relies on it\n"
-    assert main(["check", "--level", "L3", "--json", str(path)]) == 0
-    records = {r["function"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert main(["check", "--json", str(path)]) == 0
+    *lines, end = map(json.loads, capsys.readouterr().out.splitlines())
+    records = {r["function"]: r for r in lines}
+    assert end["status"] == "proved under assumptions" and end["trusted"] == ["read"]
     assert records["module.read"]["verdict"] == "trusted" and records["module.f"]["trusts"] == ["read"]
 
 

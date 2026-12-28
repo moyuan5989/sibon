@@ -31,7 +31,7 @@ def rows_needed(people: int, per_row: int) -> int:
 第一行告诉 Sibon 要检查这个文件。两条 `ensures` 要求算出的排数够所有人坐，而且少一排就坐不下。这个写法没满足第二条：
 
 ```console
-$ sibon check --level L3 seats.py
+$ sibon check seats.py
 0 diagnostics in 1 file; functions: 1 refuted
 seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
     rows_needed(0, 1): returns 1
@@ -40,7 +40,7 @@ seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
 它总会多加一排，哪怕最后一排刚好坐满。把返回语句改成 `return (people + per_row - 1) // per_row`，两条就都能证明：
 
 ```console
-$ sibon check --level L3 seats.py
+$ sibon check seats.py
 0 diagnostics in 1 file; functions: 1 proved
 ```
 
@@ -86,7 +86,7 @@ Sibon 代码自己不能打开文件或网络连接。要用外部服务，先�
 
 最需要适应的是所有权：写了 `ys = xs` 之后，列表归 `ys`，`xs` 就不能再用了。没有这条规则，通过一个名字做的修改，就可能让关于另一个名字的证明失效。违反时 `sibon check` 会提示怎么改，有些地方可以用 `sibon fix` 自动改好。
 
-简单的循环什么都不用写，Sibon 自己会证明计数器不越界、循环会结束。如果合同对结果有更多要求，循环就需要不变式。对常见的循环，`sibon check --level L3 --suggest` 能帮你找出来。
+简单的循环什么都不用写，Sibon 自己会证明计数器不越界、循环会结束。如果合同对结果有更多要求，循环就需要不变式。对常见的循环，`sibon check --suggest` 能帮你找出来。
 
 如果用编程 agent 写代码，可以把 `sibon skill` 输出的语言说明交给它。
 

@@ -4,9 +4,11 @@
 
 - Sibon runs on Python 3.12, 3.13 and 3.14 as well as 3.15. Before 3.14 an annotation that uses a later name needs
   `from __future__ import annotations`; `sibon check` reports it (`S408`) and `sibon fix` adds the import.
-- `sibon check --level L3` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
+- `sibon check` proves the contracts; before, that needed `--level L3`. `--fast` leaves the proofs out. With `--json`, the last
+  record says whether anything is left to prove.
+- `sibon check` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
   files is a Sibon module.
-- `sibon check --level L3` finds measures and bounds of simple loops, so many loops need no clauses.
+- `sibon check` finds measures and bounds of simple loops, so many loops need no clauses.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.

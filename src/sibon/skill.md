@@ -7,20 +7,20 @@ unchanged on CPython 3.12 or newer. Use the same version to check and run it.
 On Python 3.12 and 3.13, put `from __future__ import annotations` after the module docstring and before other imports
 if an annotation names the class being defined or a name defined later. This postpones evaluation without changing what Sibon checks.
 
-`sibon check` covers syntax, types and ownership: passing means "well-formed", not "verified".
-`sibon check --level L3` also proves the contracts. `U001` marks a part of the language that this version
+`sibon check` checks syntax, types and ownership, and then proves the contracts. It exits with 0 only if everything in the
+file and everything that it relies on is proved. `--fast` leaves out the proofs. `U001` marks a part of the language that this version
 does not have; the message says what to write instead.
 
 ## The loop
 
 1. Write the signature and the contract first, in an `if SPEC:` block at the top of the function.
-2. Run `sibon check FILE`. Fix one diagnostic at a time, the first one first.
+2. Run `sibon check --fast FILE`. Fix one diagnostic at a time, the first one first.
 3. Run `sibon fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
 4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
-5. Repeat until `sibon check` exits 0.
+5. Repeat until `sibon check --fast` exits 0.
 6. Run `sibon test FILE`: it calls every function with small and random arguments, and checks contracts,
    invariants and measures. Fix what it finds before you try to prove anything.
-7. Run `sibon check --level L3 --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
+7. Run `sibon check --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
 
 | verdict | meaning | what to do |
 |---|---|---|
@@ -33,9 +33,10 @@ does not have; the message says what to write instead.
 | `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, comparing lists of records that contain dictionaries | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `sibon.diag/1` (rule code, span, message, rewrite, autofix edits),
-`sibon.verdict/1`, `sibon.goal/1` (with the counterexample), `sibon.suggestion/1` and, from `sibon test`, `sibon.test/1`.
+`sibon.verdict/1`, `sibon.goal/1` (with the counterexample), `sibon.suggestion/1`, at the end `sibon.end/1` (its `status` is
+`proved` when nothing is left, or `proved under assumptions` with the names of trusted functions) and, from `sibon test`, `sibon.test/1`.
 
-`sibon check --level L3 --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
+`sibon check --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
 prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
 minute, and "goals are still open" means that you have to find the rest.
 

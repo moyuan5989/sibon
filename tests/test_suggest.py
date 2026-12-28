@@ -254,12 +254,12 @@ def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys:
     file = tmp_path / "counts.py"
     file.write_text(HEADER + COUNTERS["a counter"][0] + "\n\ndef g(xs: list[int]) -> int:\n    return f(xs) + 1\n")
     assert [(r.function, r.relies_on) for r in prove(SourceFile(str(file), file.read_text()), ["f", "g"])] == [("f", ()), ("g", ())]
-    assert main(["check", "--level", "L3", str(file)]) == 0
+    assert main(["check", str(file)]) == 0
     assert "2 proved (1 with clauses that the checker found; `--suggest` shows them)" in capsys.readouterr().err
-    assert main(["check", "--level", "L3", "--json", str(file)]) == 0
-    records = {r["function"]: r["inferred"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert main(["check", "--json", str(file)]) == 0
+    records = {r["function"]: r["inferred"] for r in map(json.loads, capsys.readouterr().out.splitlines()[:-1])}
     assert records == {"counts.f": [{"line": 8, "clause": "decreases(len(xs) - i)"}, {"line": 8, "clause": "invariant(i >= 0)"}], "counts.g": []}
-    assert main(["check", "--level", "L3", "--suggest", str(file)]) == 0
+    assert main(["check", "--suggest", str(file)]) == 0
     assert capsys.readouterr().out == f"""{file}:8:1: add to this loop: decreases(len(xs) - i)
 {file}:8:1: add to this loop: invariant(i >= 0)
     the checker proves these, and with them f
@@ -269,12 +269,12 @@ def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys:
 def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "total.py"
     file.write_text(HEADER + LOOPS["a sum"][0])
-    assert main(["check", "--level", "L3", "--suggest", str(file)]) == 1
+    assert main(["check", "--suggest", str(file)]) == 1
     assert f"{file}:9:1: add to this loop: invariant(t == sum(done(xs)))\n    the checker proves this, and with it f\n" in capsys.readouterr().out
-    assert main(["check", "--level", "L3", "--suggest", "--json", str(file)]) == 1
+    assert main(["check", "--suggest", "--json", str(file)]) == 1
     (record,) = [r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["schema"] == "sibon.suggestion/1"]
     assert (record["for"], record["line"], record["clause"], record["open_after"]) == ("total.f", 9, "invariant(t == sum(done(xs)))", 0)
-    assert main(["check", "--suggest", str(file)]) == 2
+    assert main(["check", "--fast", "--suggest", str(file)]) == 2
 
 
 def test_tidy() -> None:

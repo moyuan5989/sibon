@@ -33,7 +33,7 @@ The first line tells Sibon to check the file. The two `ensures` clauses say that
 row wouldn't be enough. The function breaks the second promise:
 
 ```console
-$ sibon check --level L3 seats.py
+$ sibon check seats.py
 0 diagnostics in 1 file; functions: 1 refuted
 seats.py:10:27: refuted rows_needed/postcondition#2: (r - 1) * per_row < people
     rows_needed(0, 1): returns 1
@@ -43,7 +43,7 @@ It always adds a row, even if the last one is exactly full. Change the return st
 `return (people + per_row - 1) // per_row` and Sibon proves both:
 
 ```console
-$ sibon check --level L3 seats.py
+$ sibon check seats.py
 0 diagnostics in 1 file; functions: 1 proved
 ```
 
@@ -98,7 +98,7 @@ suggests a rewrite, and `sibon fix` can apply some of them for you.
 
 You don't have to write clauses for simple loops: Sibon finds out by itself that a counter stays in range and that the
 loop ends. If a contract says more about the result, the loop needs an invariant. For common loops,
-`sibon check --level L3 --suggest` can find one.
+`sibon check --suggest` can find one.
 
 If you work with a coding agent, `sibon skill` prints a guide to the language for it.
 

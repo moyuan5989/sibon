@@ -340,5 +340,5 @@ def test_assumptions_of_an_imported_function(project: Path) -> None:
 def test_a_constant_of_an_imported_module_that_cannot_be_evaluated(project: Path, options: list[str], capsys: pytest.CaptureFixture[str]) -> None:
     write(project, "b.py", "X = 1 // 0\n")
     src = write(project, "a.py", "from b import X\n" + COUNT_DOWN.replace("return n", "return X"))
-    assert main(["check", "--level", "L3", "--no-cache", *options, src.path]) == 1
+    assert main(["check", "--no-cache", *options, src.path]) == 1
     assert capsys.readouterr().out.count("1 // 0") == 1

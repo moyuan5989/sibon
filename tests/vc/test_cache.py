@@ -43,7 +43,7 @@ def program(tmp_path: Path) -> Path:
 
 
 def checked(path: Path, *options: str) -> int:
-    return main(["check", "--level", "L3", *options, str(path)])
+    return main(["check", *options, str(path)])
 
 
 def stored() -> Path:
