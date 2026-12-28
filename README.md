@@ -52,9 +52,11 @@ invariant, an assertion or a lemma.
 
 ## Installation
 
-You need Python 3.15. Sibon isn't on PyPI yet, so install it from a checkout of this repository:
+You need Python 3.15. Sibon isn't on PyPI yet, so install it from the source:
 
 ```sh
+git clone https://github.com/moyuan5989/sibon
+cd sibon
 uv venv --python 3.15
 source .venv/bin/activate
 uv pip install .
