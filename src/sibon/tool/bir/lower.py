@@ -426,7 +426,10 @@ class Lowerer:
             what: Literal["keys", "values", "items"] = "keys" if name == "keys" else "values" if name == "values" else "items"
             return ir.Elements(self.value(expr.func.value), what)
         if name == "range":
-            return ir.Range(tuple(self.value(a) for a in expr.args))
+            made = ir.Range(tuple(self.value(a) for a in expr.args))
+            if len(made.args) == 3:                             # an error comes before the next argument is evaluated
+                self.out.append(ir.Let(None, self.operation("range step", made.args[2]), self.span(expr)))
+            return made
         if name == "zip":
             return ir.Zip(tuple(self.iterator(a) for a in expr.args))
         source = self.iterator(expr.args[0])

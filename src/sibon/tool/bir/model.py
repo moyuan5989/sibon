@@ -266,8 +266,6 @@ class Interpreter:
                 return self.sequence(value)
             case ir.Range(args):
                 bounds: list[Any] = [self.arg(a, env) for a in args]
-                if len(bounds) == 3 and bounds[2] == 0:
-                    raise Violated
                 found = range(*bounds)
                 if (found.stop - found.start) // found.step > self.fuel:
                     raise OutOfFuel
@@ -671,6 +669,10 @@ class Interpreter:
             case "replace":
                 return RecordValue(a.name, tuple((n, keywords.get(n, v)) for n, v in a.fields))
             case "trace":
+                return None
+            case "range step":
+                if a == 0:
+                    raise fail("ValueError")
                 return None
             case "list.count" | "tuple.count":
                 return sum(1 for x in self.sequence(a) if x == b)

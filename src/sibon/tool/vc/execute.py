@@ -627,8 +627,6 @@ class Executor:
         if isinstance(source, ir.Zip):
             counts = [self.view(s).count for s in source.sources]
             self.prove("equal lengths", and_(eq(counts[0], c) for c in counts[1:]), span, self.context.source(span))
-        if isinstance(source, ir.Range) and len(source.args) == 3:
-            self.succeeds(not_(eq(self.integer(source.args[2]), num(0))), "ValueError", False, span, self.context.source(span))
         inner = source.sources if isinstance(source, ir.Zip) else \
             (source.source,) if isinstance(source, (ir.Enumerate, ir.Reversed)) else ()
         for part in inner:
@@ -1255,6 +1253,9 @@ class Executor:
         if op.name in ("all", "any"):
             return Val(self.quantifier(op), BOOL)
         if op.name == "trace":
+            return self.values.constant(None)
+        if op.name == "range step":
+            self.succeeds(not_(eq(self.integer(op.args[0]), num(0))), "ValueError", op.asserts, span, self.context.source(span))
             return self.values.constant(None)
         if op.name == "limit":
             holds = and_(implies(test, num(1) <= part.term) for test, part in self.values.cases(self.value(op.args[0])) if part.ty == INT)
