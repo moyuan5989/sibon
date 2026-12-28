@@ -158,6 +158,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 ```
 
 - Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
+- Say what stays the same: `ensures(self == replace(old(self), stock=self.stock))` if only `stock` changes,
+  `ensures(d == old(d) | {k: v})` for a dictionary, `raises(E, P, then=self == old(self))` for an exception.
 - Loop block: `invariant`, `decreases`. A `for` loop needs no `decreases`. The checker finds the clauses of common
   loops by itself (sums, filters, searches, counters); write them only if a proof stays open.
 - A recursive function needs `decreases` only if its arguments do not get smaller: subtrees, `xs[1:]` and `n - 1` are recognized. `decreases(x)` also takes a tree, a list or a text, and then counts its parts.

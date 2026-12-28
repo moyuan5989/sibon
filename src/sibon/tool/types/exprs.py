@@ -550,9 +550,14 @@ class Expressions:
                 self.report("S419", expr, f"`{show(base)}` cannot be indexed{advice}")
                 return UNKNOWN
 
+    def _shares(self, node: ast.AST, message: str) -> None:
+        """Two references to something mutable. Specifications change nothing, so there it makes no difference."""
+        if not self.ghost:
+            self.report("S425", node, message)
+
     def require_copyable(self, node: ast.AST, ty: Ty) -> None:
         if not table.copy_is_safe(ty):
-            self.report("S425", node, f"this copies references to the mutable elements of `{show(ty)}`, so two "
+            self._shares(node, f"this copies references to the mutable elements of `{show(ty)}`, so two "
                                       f"containers would share them; use `clone(...)`, or build new elements")
 
     def _dict(self, expr: ast.Dict) -> Ty:
@@ -1633,7 +1638,7 @@ class Expressions:
                 self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable or "
                                           f"an element of one")
         if method.copies and func.attr == "get" and not table.copy_is_safe(base):
-            self.report("S425", expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
+            self._shares(expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
                                       f"test `in` first and use the index form")
         elif method.copies:
             self.require_copyable(expr, base)
@@ -1801,7 +1806,7 @@ class Expressions:
             self._require_ordered(expr, elem)
             return
         if not is_value(elem):
-            self.report("S425", expr, f"the result would be a second reference to a mutable `{show(elem)}`")
+            self._shares(expr, f"the result would be a second reference to a mutable `{show(elem)}`")
         self._require_ordered(key, self.function_value(key, (elem,), None))
 
     def _call_sum(self, expr: ast.Call) -> Ty:
@@ -1956,7 +1961,7 @@ class Expressions:
         given = {kw.arg for kw in expr.keywords}
         shared = next((f.name for f in info.fields if f.name not in given and not is_value(f.ty)), None)
         if shared is not None:
-            self.report("S425", expr, f"the copy would share the mutable field `{shared}` with the original; use `clone(...)` "
+            self._shares(expr, f"the copy would share the mutable field `{shared}` with the original; use `clone(...)` "
                                       f"and assign to the fields")
         return ty
 

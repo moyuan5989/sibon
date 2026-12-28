@@ -22,6 +22,8 @@
 - Data classes no longer need `slots=True`. `Optional[X]` and `Union[X, Y]` mean `X | None` and `X | Y`.
 - Conditions can be numbers, texts, containers and optional objects, and `a or b` gives an operand: `if xs:`, `name or "nobody"`.
   `if n:` for an `int | None` is rejected, because it mixes up `None` and 0. Contracts still take only `bool`.
+- Contracts can copy parts of mutable objects, as in `self == replace(old(self), stock=self.stock)` or
+  `rows == old(rows) | {key: old(rows)[key] + [x]}`.
 - `sibon contracts` prints a module without the bodies that are proved, which is what a person has to read. With
   `--against REVISION` it prints what is different from a git revision, and exits with 1 if anything is.
 - `sibon test` shows where a contract says too little: a call, what it returns, and another result that the contract allows. For a

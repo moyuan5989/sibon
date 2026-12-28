@@ -540,6 +540,38 @@ def drop_last(xs: Mut[list[int]]) -> int:
 The name stands for the expression, in the state that each clause speaks about. It is not a variable, and nothing else in
 the function or the module can have the same name.
 
+### What stays the same
+
+A contract has to say what a method leaves alone, too. Compare with the old object in which only some parts are replaced:
+
+```python
+# sibon: 2027
+from dataclasses import dataclass, replace
+
+from sibon import SPEC, ensures, mutating, old, raises
+
+
+@dataclass
+class Store:
+    stock: dict[str, int]
+    log: list[str]
+    name: str
+
+    @mutating
+    def add(self, sku: str, n: int) -> None:
+        if SPEC:
+            raises(ValueError, n <= 0, then=self == old(self))
+            ensures(self == replace(old(self), stock=self.stock, log=self.log))
+            ensures(self.stock == old(self.stock) | {sku: old(self.stock).get(sku, 0) + n})
+        if n <= 0:
+            raise ValueError
+        self.stock[sku] = self.stock.get(sku, 0) + n
+        self.log.append(sku)
+```
+
+The first `ensures` covers every field that it does not name, also one that is added later. Outside of specifications,
+`replace` of an object with mutable fields is rejected (`S425`), because the two objects would share them.
+
 ### Proof steps
 
 Other `if SPEC:` blocks help the checker: `assert P` proves `P` and then uses it, a call of a lemma adds what the lemma
