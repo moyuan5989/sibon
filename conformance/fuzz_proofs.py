@@ -175,6 +175,8 @@ class Mutator:
     def integer(self) -> ast.expr:
         """An integer expression over names that occur in the function."""
         names = sorted({n.id for n in self.nodes(ast.Name)} - {"SPEC"} | {a.arg for a in self.function.args.args})
+        if not names:
+            return ast.Constant(self.rng.randrange(3))
         name = ast.Name(self.rng.choice(names), ast.Load())
         roll = self.rng.random()
         if roll < 0.4:
