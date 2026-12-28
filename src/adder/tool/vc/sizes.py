@@ -48,7 +48,8 @@ def _define(theory: Theory, sort: str) -> None:
         return size(theory, term)
 
     def rule(label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...]) -> None:
-        theory.axiom(f"size_{label}.{sort}", bound, body, *patterns)
+        """A rule for proofs that mention the size of a value of this sort."""
+        theory.axiom(f"size_{label}.{sort}", bound, body, *patterns, beside=[of(whole)])
 
     def total(parts: Sequence[Term]) -> Term:
         result = num(len(parts))
