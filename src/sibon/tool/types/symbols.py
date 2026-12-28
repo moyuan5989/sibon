@@ -888,7 +888,8 @@ class Collector:
             case ast.Name():
                 return self._named(ann)
             case ast.Subscript():
-                return self._generic(ann)
+                spelled = self._spelled(ann)
+                return self._resolve(spelled) if isinstance(spelled, ast.BinOp) else self._generic(ann)
             case ast.Constant(value=str()):
                 self.report("S404", ann, "write the annotation without quotes")
             case _:
@@ -916,10 +917,24 @@ class Collector:
             return UNKNOWN, False
         return union(parts), left_refined or right_refined
 
+    def _spelled(self, ann: ast.expr) -> ast.expr:
+        """`Optional[X]` and `Union[X, Y]` with `|`."""
+        head = self._head(ann)
+        if not isinstance(ann, ast.Subscript) or head not in ("Optional", "Union"):
+            return ann
+        parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+        if head == "Optional":
+            parts = [ann.slice, ast.copy_location(ast.Constant(None), ann)]
+        made = parts[0]
+        for part in parts[1:]:
+            made = ast.copy_location(ast.BinOp(made, ast.BitOr(), part), ann)
+        return made
+
     def _alternatives(self, ann: ast.expr) -> list[ast.expr]:
         """The members of a union as they are written, also behind aliases."""
         while isinstance(ann, ast.Name) and self._aliases.get(ann.id, (UNKNOWN, False))[0] != UNKNOWN:
             ann = self._alias_nodes[ann.id].value
+        ann = self._spelled(ann)
         return [*self._alternatives(ann.left), *self._alternatives(ann.right)] if isinstance(ann, ast.BinOp) else [ann]
 
     def _named(self, ann: ast.Name) -> tuple[Ty, bool]:
@@ -998,9 +1013,6 @@ class Collector:
             return UNKNOWN, False
         if head in PARAMETER_TYPES:
             self.report("S406", ann, f"`{head}[...]` is only for the outermost level of a parameter annotation")
-            return UNKNOWN, False
-        if head in ("Optional", "Union"):
-            self.report("S404", ann, "write the union with `|`, such as `int | None`")
             return UNKNOWN, False
         if head == "tuple":
             return self._tuple(ann, parts)

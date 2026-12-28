@@ -32,7 +32,7 @@ All other libraries are imported inside the body of a `@trusted` function.
 | a frozen data class | an immutable record |
 | a data class that is not frozen | an object with one owner |
 | a class with base `Enum` | its members |
-| `A \| B` | one of several types that differ at run time |
+| `A \| B`, `A \| None` | one of several types that differ at run time; also written `Union[A, B]` and `Optional[A]` |
 | `Annotated[int, Ge(0)]` | the values that also satisfy the condition (`Ge`, `Gt`, `Le`, `Lt`, `MinLen`, `MaxLen`) |
 | `Literal["r", "w"]` | one of the listed values, all `int` or all `str` |
 | `UserId = NewType("UserId", int)` | an `int` or `str` that is not mixed up with others |

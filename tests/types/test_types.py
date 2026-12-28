@@ -215,6 +215,8 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S404", "def f(x: int):\n    return None", "def f(x: int) -> None:\n    return None"),
     ("S404", "def f(xs: list) -> int:\n    return 0", "def f(xs: list[str]) -> int:\n    return 0"),
     ("S404", "type T = tuple[T, ...]\ndef f(t: T) -> int:\n    return 0", "type T = tuple[int, ...]\ndef f(t: T) -> int:\n    return 0"),
+    ("S405", "from typing import Union\ndef f(x: Union[int, bool]) -> int:\n    return 0",
+     "from typing import Optional, Union\ndef f(x: Union[int, str], y: Optional[int]) -> int | None:\n    return y"),
     ("S405", "def f(x: int | bool) -> int:\n    return 0", "def f(x: int | str) -> int:\n    return 0"),
     ("S405", "def f(x: tuple[int, ...] | tuple[str, ...]) -> int:\n    return 0",
      "def f(x: tuple[int, ...] | list[str]) -> int:\n    return 0"),

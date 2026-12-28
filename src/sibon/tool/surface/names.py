@@ -44,7 +44,7 @@ SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "forall", "e
 VOCABULARY: dict[str, frozenset[str]] = {
     "sibon": SIBON_EXPORTS["sibon"] or frozenset(),
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
-    "typing": frozenset({"Annotated", "Literal", "NewType", "Protocol", "Self", "assert_never", "override"}),
+    "typing": frozenset({"Annotated", "Literal", "NewType", "Optional", "Protocol", "Self", "Union", "assert_never", "override"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
     "abc": frozenset({"ABC", "abstractmethod"}),
     "annotated_types": frozenset({"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen"}),
