@@ -4,7 +4,8 @@
 
 A failure is a function that the verifier accepts and that breaks its contract, raises an undeclared exception,
 fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
-proved, its runs may fail, but not at a goal that is proved. `--generate` takes programs without contracts from another
+proved, its runs may fail, but not at a goal that is proved. It is also a failure if the solver is asked something else
+about the function when the rest of its module is verified too. `--generate` takes programs without contracts from another
 generator: a proof then says that a function ends without an exception. `--trust` marks functions that the changed one
 calls as trusted: the proof must then hold for everything that their contracts allow. Programs of the generators
 "ownership" and "names" only call functions with mutable parameters, which cannot be trusted. `--defect` breaks the
@@ -42,6 +43,7 @@ from adder.tool.surface.blocks import FunctionNode  # noqa: E402
 from adder.tool.types.check import check_types  # noqa: E402
 from adder.tool.types.ty import is_value  # noqa: E402
 from adder.tool.vc import execute, module, state, verify  # noqa: E402
+from adder.tool.vc.solver import query  # noqa: E402
 from adder.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
 import families  # noqa: E402
 import flow  # noqa: E402
@@ -329,6 +331,17 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
 
 
+def queries(src: SourceFile, name: str | None = None) -> dict[str, list[list[str]]]:
+    """The lines of what the solver is asked about each function, or about one of them without a look at the others.
+
+    They are sorted, since the order of some axioms is that in which a module needs them.
+    """
+    with deep_recursion():
+        context = module.Context(src, check_types(src))
+        return {o.function: [sorted(query(context.theory, g.facts, g.claim, o.axioms).splitlines()) for g in o.goals]
+                for o in verify.obligations(context, None if name is None else {name})}
+
+
 def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim] = (),
                 open_: frozenset[int] | set[int] = frozenset()) -> tuple[str | None, int]:
     """Run the function on random arguments. The first thing that is wrong, and the number of runs.
@@ -397,6 +410,9 @@ def attempt(kind: str | None, trust: bool, seed: int) -> tuple[str, int, str]:
         return "crashed", 0, f"seed {seed}: the verifier fails: {error!r}\n{_text_of(name, text)}\n"
     if outcome not in ("proved", "unproved") or outcome == "unproved" and not open_:
         return outcome, 0, ""
+    src = SourceFile("program.py", text)
+    if queries(src, name)[name] != queries(src)[name]:
+        return "failures", 0, f"seed {seed}: what is asked about {name} depends on the other functions\n{text}\n"
     wrong, runs = false_claim(name, text, rng, claims, open_)
     if wrong is not None:
         return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
@@ -492,9 +508,14 @@ def _defects() -> dict[str, Callable[[], None]]:
             return original_condition(self, runner, name, clause, given) if name == runner.function else FALSE
         context.raise_condition = raise_condition
 
+    def facts_of_other_functions() -> None:
+        def restart(self: Any) -> None:
+            self.counter = 0
+        context.restart = restart
+
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
-                                    trusted_bodies_are_known, callee_never_raises)}
+                                    trusted_bodies_are_known, callee_never_raises, facts_of_other_functions)}
 
 
 DEFECTS = _defects()
