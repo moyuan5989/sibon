@@ -85,6 +85,33 @@ def f(n: int) -> int:
          ("invariant preserved", "f(1)", "is false after 1 round with i = 1")]
 
 
+def test_the_invariant_of_self_at_the_head_of_a_loop() -> None:
+    """It has to hold there only if the loop changes the object."""
+    text = """\
+@dataclass(slots=True)
+class Range:
+    lo: int
+    hi: int
+
+    @invariant
+    def ordered(self) -> bool:
+        return self.lo <= self.hi
+
+    @mutating
+    def reset(self) -> int:
+        self.hi = -1
+        self.lo = 5
+        k = 0
+        for i in range(3):
+            k += i{change}
+        self.hi = 9
+        return k
+"""
+    header = "from adder import mutating\n"
+    assert failures(header + text.replace("{change}", ""), "Range.reset") == []
+    assert {kind for kind, _, _ in failures(header + text.replace("{change}", "\n            self.lo = 5"), "Range.reset")} == {"class invariant"}
+
+
 def test_the_elements_that_a_loop_has_consumed() -> None:
     text = """\
 def f(xs: tuple[int, ...]) -> int:

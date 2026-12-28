@@ -34,6 +34,18 @@ def clauses(block: Sequence[ast.stmt], *names: str) -> list[ast.Call]:
             and isinstance(s.value.func, ast.Name) and s.value.func.id in names]
 
 
+def assigns_part(loop: ast.While | ast.For, name: str) -> bool:
+    """Whether a loop assigns to a part of an object. A call can change it too, but here one cannot tell which calls do."""
+    return any(isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, ast.Store) and _root(n) == name for n in ast.walk(loop))
+
+
+def _root(expr: ast.expr) -> str:
+    """The variable in front of `.field` and `[index]`."""
+    while isinstance(expr, (ast.Attribute, ast.Subscript)):
+        expr = expr.value
+    return expr.id if isinstance(expr, ast.Name) else ""
+
+
 def function(params: Sequence[str], body: ast.expr) -> ast.Lambda:
     return ast.Lambda(ast.arguments([], [ast.arg(p) for p in params], None, [], [], None, []), body)
 
@@ -257,7 +269,7 @@ class Instrument(ast.NodeTransformer):
         invariants = [_tuple([self._clause(c.args[0]), function((), self.formula.of(c.args[0]))]) for c in clauses(spec, "invariant")]
         made = ast.Assign([ast.Name(record, ast.Store())], _method(MONITOR, "loop", self._clause(node)))
         head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]
-        if self.owner is not None:
+        if self.owner is not None and assigns_part(node, self.owner):
             head.insert(0, _report("upheld", self._clause(node), _tuple([ast.Constant(self.owner)]), ast.Constant(None)))
         leaving = copy.deepcopy(head)
         if isinstance(node, ast.While):
