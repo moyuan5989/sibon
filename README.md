@@ -62,6 +62,8 @@ source .venv/bin/activate
 uv pip install .
 ```
 
+On Linux with an ARM processor, the package of the Z3 solver needs glibc 2.38 or newer (Debian 13, Ubuntu 24.04).
+
 Sibon is experimental. The language will change between versions, and the verifier has accepted false contracts in the
 past. [Soundness](docs/soundness.md) lists what a proof depends on. Don't rely on Sibon for critical code yet.
 

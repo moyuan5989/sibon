@@ -58,6 +58,8 @@ source .venv/bin/activate
 uv pip install .
 ```
 
+如果是 ARM 处理器上的 Linux，Z3 求解器的安装包需要 glibc 2.38 以上（Debian 13、Ubuntu 24.04）。
+
 Sibon 还在实验阶段：升级后，原来的代码可能需要修改；验证器也曾把不成立的契约判为成立。证明依赖哪些前提，见[可靠性](docs/soundness.md)。暂时不要把它用在关键代码上。
 
 ## 从 Python 调用
