@@ -17,6 +17,7 @@ from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import bound_names, parse
 from sibon.tool.surface.names import IMPORT_WHITELIST
 
+_WORD = re.compile(r"[^\W\d]\w*")
 ROOT_MARKERS = ("pyproject.toml", ".git")
 
 
@@ -64,12 +65,12 @@ class Program(SourceFile):
             if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__" and not stmt.level:
                 continue
             bodies[self._part(stmt.lineno)].append(stmt)
-        tree.body, renamed = _join(bodies, self.origins)
+        tree.body, renamed = _join(bodies, self.origins, set(_WORD.findall(self.text)))
         self.names = {new: name if number is None else f"{Path(self.parts[number].path).stem}.{name}" for new, (number, name) in renamed.items()}
         return tree
 
     def shown(self, text: str) -> str:
-        return re.sub(r"[^\W\d]\w*", lambda found: self.names.get(found[0], found[0]), text) if self.names else text
+        return _WORD.sub(lambda found: self.names.get(found[0], found[0]), text) if self.names else text
 
 
 def parts(src: SourceFile) -> tuple[SourceFile, ...]:
@@ -249,8 +250,12 @@ def _identifiers(body: Iterable[ast.stmt]) -> set[str]:
 type _Definition = tuple[int | str, str]            # the number of a module of the program, or the name of a library, and a name
 
 
-def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int]) -> tuple[list[ast.stmt], dict[str, tuple[int | None, str]]]:
-    """The statements of all modules. Also the new names, each with its module and old name; an import from a library has no module."""
+def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int],
+          taken: set[str]) -> tuple[list[ast.stmt], dict[str, tuple[int | None, str]]]:
+    """The statements of all modules. Also the new names, each with its module and old name; an import from a library has no module.
+
+    `taken`: the words in the program. A new name is none of them, so that a message can show the old one instead.
+    """
     used = [_identifiers(body) for body in bodies]
     bound: list[dict[str, _Definition]] = []            # what the top-level names of each module refer to
     for number, body in enumerate(bodies):
@@ -265,19 +270,23 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
     final: dict[_Definition, str] = {}
     imported: list[dict[str, str]] = [{} for _ in bodies]       # new names for what a module imports from a library
     renamed: dict[str, tuple[int | None, str]] = {}
-    taken = set[str]().union(*used)
+
+    def fresh(name: str, number: int, module: int | None) -> str:
+        chosen, suffix = f"{name}_{number}", number
+        while chosen in taken:
+            suffix += 1
+            chosen = f"{name}_{suffix}"
+        taken.add(chosen)
+        renamed[chosen] = (module, name)
+        return chosen
+
     for number, body in enumerate(bodies):
         own = [n for stmt in body for n in _defined(stmt)]
         for name in (*own, *(n for n, d in bound[number].items() if isinstance(d[0], str))):
             definition = (number, name) if name in own else bound[number][name]
             chosen = name
             if number != 0 and any(name in used[m] and bound[m].get(name) != definition for m in range(len(bodies)) if m != number):
-                chosen, suffix = f"{name}_{number}", number
-                while chosen in taken:
-                    suffix += 1
-                    chosen = f"{name}_{suffix}"
-                taken.add(chosen)
-                renamed[chosen] = (number if name in own else None, name)
+                chosen = fresh(name, number, number if name in own else None)
             if name in own:
                 final[definition] = chosen
             else:
@@ -285,7 +294,10 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
     joined: list[ast.stmt] = []
     vocabulary: set[tuple[str, str, str | None]] = set()
     for number in (*range(1, len(bodies)), 0):
-        renamer = _Renamer({n: imported[number].get(n) or final.get(d, d[1]) for n, d in bound[number].items()})
+        # What a module uses and does not define has no meaning, even if the first module defines it.
+        missing = sorted(used[number] & bound[0].keys() - bound[number].keys())
+        renamer = _Renamer({n: imported[number].get(n) or final.get(d, d[1]) for n, d in bound[number].items()}
+                           | {n: fresh(n, number, None) for n in missing})
         added: set[tuple[str, str, str | None]] = set()
         for stmt in bodies[number]:
             if isinstance(stmt, ast.ImportFrom):

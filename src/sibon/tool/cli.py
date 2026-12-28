@@ -93,13 +93,13 @@ def _check(args: argparse.Namespace) -> int:
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.level == "L3" and not diags:
-            found = [r for r in prove(src, args.fn) if r.function != MODULE or r.verdict != "proved"]
+            found = [r for r in prove(src, args.fn and [*args.fn, MODULE]) if r.function != MODULE or r.verdict != "proved"]
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}
     named = len(reports)
-    if args.level == "L3" and not args.fn and not all_diags:
-        reports += dependencies(sources, reports)
+    if args.level == "L3" and not all_diags:            # `--fn` asks for one function, and what happens on import concerns it too
+        reports += dependencies(sources, [] if args.fn else reports)
     reports = settled(reports)
     missing = set(args.fn or ()) - {r.function for _, r in reports}
     if args.level == "L3" and missing and not all_diags:

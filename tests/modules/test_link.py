@@ -306,3 +306,39 @@ def f(x: Size, y: Annotated[int, Bound(3)]) -> bool:
     return y <= size(x)
 """)
     assert verdicts(src) == {"f": "proved"}
+
+
+COUNT_DOWN = """\
+def down(n: int) -> int:
+    while n > 0:
+        n -= 1
+    return n
+"""
+
+
+def test_a_name_that_only_the_importing_module_defines(project: Path) -> None:
+    write(project, "down.py", "from sibon import ensures\n" + COUNT_DOWN.replace("    while", "    if SPEC:\n        ensures(lambda r: r <= 0)\n    while"))
+    found = check(write(project, "a.py", "from sibon import SPEC\nfrom down import down\ndef g() -> int:\n    return down(1)\n"))
+    assert found[0].code == "S401" and "`SPEC` is not defined" in found[0].message and found[0].span.file.endswith("down.py")
+
+
+def test_new_names_are_no_words_of_the_program(project: Path) -> None:
+    write(project, "b.py", "def h() -> int:\n    return 1\n")
+    src = write(project, "a.py", 'from b import h as other\ndef h(s: str) -> None:\n    assert s != "h_1"\n')
+    [report] = [r for r in prove(src) if r.function == "h"]
+    example = report.open[0].example
+    assert report.open[0].goal.text == 'assert s != "h_1"' and example is not None and example.call == "h('h_1')"
+
+
+def test_assumptions_of_an_imported_function(project: Path) -> None:
+    write(project, "b.py", "from sibon import SPEC, assume\ndef f(n: int) -> int:\n    if SPEC:\n        assume(n != 0)\n    return 1 // n\n")
+    [report] = [r for r in prove(write(project, "a.py", "from b import f\ndef g() -> int:\n    return f(0)\n")) if r.function == "g"]
+    assert report.trusts == ("f",)
+
+
+@pytest.mark.parametrize("options", [[], ["--fn", "down"]])
+def test_a_constant_of_an_imported_module_that_cannot_be_evaluated(project: Path, options: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    write(project, "b.py", "X = 1 // 0\n")
+    src = write(project, "a.py", "from b import X\n" + COUNT_DOWN.replace("return n", "return X"))
+    assert main(["check", "--level", "L3", "--no-cache", *options, src.path]) == 1
+    assert capsys.readouterr().out.count("1 // 0") == 1

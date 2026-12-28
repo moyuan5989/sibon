@@ -75,15 +75,16 @@ def obligations(context: Context, only: Collection[str] | None = None) -> list[O
 
 
 def _module_obligations(context: Context) -> Obligations:
-    """Constants and defaults are evaluated when the module is imported."""
-    module = context.module
-    expressions = [context.constant_source(n) for n in module.constants]
-    expressions += [d for fn in context.functions.values() for d in defaults_of(fn).values()]
-    expressions += [d for r in module.records.values() for d in field_defaults(r.node).values()]
+    """Constants and defaults are evaluated when the module is imported. Those of other modules are proved with them."""
+    module, own = context.module, context.src.owns
+    nodes = [n for n in module.constant_nodes if own(n)]
+    expressions = [n.value for n in nodes if n.value is not None]
+    expressions += [d for fn in context.functions.values() for d in defaults_of(fn).values() if own(d)]
+    expressions += [d for r in module.records.values() for d in field_defaults(r.node).values() if own(d)]
     executor = Executor(context, MODULE)
     span = Span(context.src.path, 1, 1, 1, 1)
     try:
-        for node in module.constant_nodes:
+        for node in nodes:
             if isinstance(node, ast.AnnAssign) and context.refinements.is_refined(node.annotation):
                 assert isinstance(node.target, ast.Name)
                 executor.prove("refinement", context.refinements.stated(node.annotation, context.constant(node.target.id)),
@@ -203,6 +204,11 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
         executor.establish("postcondition", clause, {**env, RESULT: result})
 
 
+def _assumes(context: Context, fn: Function) -> bool:
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and context.module.vocabulary.get(n.func.id) == "assume"
+               for n in ast.walk(fn.node))
+
+
 def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None) -> list[Report]:
     """Verify a module that the earlier stages accept."""
     context = Context(src, typed)
@@ -213,7 +219,7 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
     accepted = {r.function for r in reports if r.verdict in ACCEPTED}
-    unproved = {r.function for r in reports if r.assumed} | {n for n, fn in context.functions.items() if fn.trusted}
+    unproved = {n for n, fn in context.functions.items() if fn.trusted or _assumes(context, fn)}
     others = {r.function: {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
     relied = {f: tuple(sorted(names - accepted)) for f, names in others.items()}
     return [replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
