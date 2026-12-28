@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python 3.15 .venv
-      - run: uv pip install --python .venv/bin/python -e . pytest pyright mypy z3-solver annotated-types anthropic
+      - run: uv pip install --python .venv/bin/python -e . pytest pyright mypy z3-solver annotated-types
       - run: .venv/bin/pyright
       - run: .venv/bin/mypy src examples tests
       - run: .venv/bin/python -m pytest

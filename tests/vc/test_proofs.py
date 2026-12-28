@@ -131,8 +131,8 @@ PLANTED = {
 }
 
 
-def test_planted_faults_of_the_prototype_are_rejected() -> None:
-    found = reports("# adder: 2027\n" + (ROOT / "spike" / "mini" / "buggy.py").read_text())
+def test_planted_faults_are_rejected() -> None:
+    found = reports("# adder: 2027\n" + (ROOT / "conformance" / "buggy.py").read_text())
     assert {n: open_goals(r) for n, r in found.items() if r.verdict != "proved"} == PLANTED
     assert [n for n, r in found.items() if r.verdict == "unproved"] == ["lower_bound_weak_invariant"]
     assert all(o.example is not None for r in found.values() if r.verdict == "refuted" for o in r.open)

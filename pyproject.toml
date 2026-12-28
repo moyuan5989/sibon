@@ -35,16 +35,15 @@ reportUnknownLambdaType = false          # the result in `ensures(lambda r: ...)
 pythonVersion = "3.15"
 venvPath = "."
 venv = ".venv"
-extraPaths = ["src", "examples", "conformance", "experiments", "experiments/e2"]
-include = ["src", "examples", "tests", "experiments", "conformance/fuzz_types.py", "conformance/fuzz_values.py", "conformance/programs.py", "conformance/names.py", "conformance/flow.py", "conformance/logic.py", "conformance/fuzz_proofs.py"]
-exclude = ["experiments/e1/tasks", "experiments/e3/corpus", "experiments/e3/out", "experiments/.cache"]
+extraPaths = ["src", "examples", "conformance"]
+include = ["src", "examples", "tests", "conformance/fuzz_types.py", "conformance/fuzz_values.py", "conformance/programs.py", "conformance/names.py", "conformance/flow.py", "conformance/logic.py", "conformance/fuzz_proofs.py"]
 defineConstant = { SPEC = true }
 
 [tool.mypy]
 strict = true
 python_version = "3.15"
 always_true = ["SPEC"]
-mypy_path = ["src", "examples", "conformance", "experiments", "experiments/e2"]
+mypy_path = ["src", "examples", "conformance"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "conformance", "examples"]
