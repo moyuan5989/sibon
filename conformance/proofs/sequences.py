@@ -302,3 +302,25 @@ def padded(xs: tuple[int, ...], n: int) -> tuple[int, ...]:
         ensures(lambda r: len(r) == len(xs) + n)
         ensures(lambda r: all(r[i] == 0 for i in range(len(xs), len(r))))
     return xs + (0,) * n
+
+
+def shares(amount: int, people: int) -> tuple[int, ...]:
+    if SPEC:
+        requires(amount >= 0 and people > 0)
+        ensures(lambda r: len(r) == people and sum(r) == amount)
+    share, rest = divmod(amount, people)
+    return (share + 1,) * rest + (share,) * (people - rest)
+
+
+def rounds(xs: tuple[int, ...], n: int) -> tuple[int, ...]:
+    if SPEC:
+        requires(0 <= n < 1000)
+        ensures(lambda r: sum(r) == sum(xs) * n)
+    return xs * n
+
+
+def votes(yes: int, no: int) -> list[bool]:
+    if SPEC:
+        requires(0 <= yes < 1000 and 0 <= no < 1000)
+        ensures(lambda r: r.count(True) == yes and r.count(False) == no)
+    return [True] * yes + [False] * no

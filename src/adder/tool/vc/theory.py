@@ -565,6 +565,11 @@ class Theory:
             whole = self.call(name, y, m)
             self.axiom(f"len_{name}", [y, m], eq(self.length(whole), ite(num(0) <= m, m, num(0))), whole)
             self.axiom(f"at_{name}", [y, m, i], implies(and_((num(0) <= i, i < m)), eq(self.at(whole, i), y)), self.at(whole, i))
+            if sort != TEXT:
+                times, z = ite(num(0) <= m, m, num(0)), var("y", x.sort)
+                self.axiom(f"count_{name}", [y, m, z], eq(self.on("count", whole, z), ite(eq(y, z), times, num(0))), self.on("count", whole, z))
+                if x.sort == INT:
+                    self.axiom(f"sum_{name}", [y, m], eq(self.on("sum", whole), mul(y, times)), self.on("sum", whole))
         return self.call(name, x, n)
 
     def repeated(self, s: Term, n: Term) -> Term:
@@ -583,6 +588,9 @@ class Theory:
             self.axiom(f"at_{name}", [t, m, i], implies(inside, eq(self.at(whole, i), self.at(t, self.division(i, size)[1]))),
                        self.at(whole, i))
             self.axiom(f"once_{name}", [t, m], implies(eq(m, num(1)), eq(whole, t)), whole)
+            if s.sort != TEXT and self.elements[s.sort] == INT:
+                total = mul(self.on("sum", t), ite(num(0) <= m, m, num(0)))
+                self.axiom(f"sum_{name}", [t, m], eq(self.on("sum", whole), total), self.on("sum", whole))
         return self.call(name, s, n)
 
     def sorted(self, s: Term) -> Term:

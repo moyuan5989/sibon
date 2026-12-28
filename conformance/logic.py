@@ -311,6 +311,8 @@ class Model:
                 return tuple(map(ord, str(n)))
             case "floordiv" | "floormod", [int(a), int(b)] if b != 0:
                 return a // b if name == "floordiv" else a % b
+            case "repeated", [tuple(s), int(n)]:
+                return s * n
             case "filled", [x, int(n)]:
                 return (x,) * n
             case "len", [tuple(s)]:
