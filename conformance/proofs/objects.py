@@ -65,7 +65,7 @@ class Bucket:
 
 @dataclass(slots=True)
 class Stack:
-    items: list[int] = field(default_factory=list)
+    items: list[int] = field(default_factory=list[int])
 
     def size(self) -> int:
         if SPEC:

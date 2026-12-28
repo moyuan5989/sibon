@@ -231,3 +231,25 @@ def drop_until(d: Mut[dict[int, int]], n: int) -> None:
             decreases(n - i)
         d.pop(i, 0)
         i += 1
+
+
+def without(stock: dict[str, int], names: tuple[str, ...]) -> dict[str, int]:
+    if SPEC:
+        ensures(lambda r: all(k in r for k in stock))
+        ensures(lambda r: all(n == (0 if k in names else stock.get(k, 0)) for k, n in r.items()))
+    rest = clone(stock)
+    for name in names:
+        if SPEC:
+            invariant(all(k in rest for k in stock))
+            invariant(all(n == (0 if k in done(names) else stock.get(k, 0)) for k, n in rest.items()))
+        rest[name] = 0
+    return rest
+
+
+def what_remains(stock: dict[str, int], names: tuple[str, ...], name: str) -> int:
+    """The contract of the callee speaks of all keys, the claim of one."""
+    if SPEC:
+        ensures(lambda r: r == (stock[name] if name in stock and name not in names else 0))
+    if name not in stock:
+        return 0
+    return without(stock, names)[name]

@@ -387,6 +387,7 @@ class Collector:
                 advice = f"; add `from {home} import {node.id}`" if home is not None else ""
                 fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
                 self.reporter.report("S401", node, f"`{node.id}` is not defined{advice}", fix)
+                self.module.unsupported.add(node.id)            # reported once is enough
 
     def _check_order(self) -> None:
         """S402 for names that have no value yet when a top-level statement uses them."""
@@ -488,7 +489,7 @@ class Collector:
             if stmt.value is None and any(f.has_default for f in fields):
                 self.report("S404", stmt, f"the field `{name}` has no default but follows a field that has one")
             if self.is_field_call(stmt.value):
-                stmt.value = self._field_default(stmt.value)
+                stmt.value = self._field_default(stmt.value, ty)
             # A constructor takes over what the object keeps.
             fields.append(ParamInfo(name, ty, "ro" if is_value(ty) else "own", stmt.value is not None))
         if node.name in self.module.records:
@@ -496,16 +497,18 @@ class Collector:
         elif node.decorator_list or fields:
             self.module.exceptions[node.name] = ExceptionInfo(node.name, node, tuple(fields))
 
-    def _field_default(self, call: ast.Call) -> ast.expr | None:
-        """`field(default_factory=list)` as the expression that makes the value."""
+    def _field_default(self, call: ast.Call, ty: Ty) -> ast.expr | None:
+        """`field(default_factory=list)` or `field(default_factory=list[int])` as the expression that makes the value."""
         options = {kw.arg: kw.value for kw in call.keywords}
         factory = options.get("default_factory")
         if call.args or len(options) > 1:
             self.report("S404", call, "`field(...)` takes one of `default` and `default_factory`")
         if factory is None:
             return options.get("default")
+        if isinstance(factory, ast.Subscript) and self.value_type(factory) == ty:
+            factory = factory.value
         if not isinstance(factory, ast.Name):
-            self.report("S404", factory, "a `default_factory` is the name of a class, such as `list`")
+            self.report("S404", factory, "a `default_factory` is the name of a class, such as `list`, or the type of the field")
             return ast.copy_location(ast.Constant(None), call)
         made: ast.expr = ast.List([], ast.Load()) if factory.id == "list" else ast.Dict([], []) if factory.id == "dict" \
             else ast.Call(factory, [], [])

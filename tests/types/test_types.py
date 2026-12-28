@@ -615,3 +615,22 @@ def test_names_and_literals(code: str, rejected: str, accepted: str) -> None:
 def test_an_import_comes_before_its_use() -> None:
     src = SourceFile("t.py", '# adder: 2027\nKey = NewType("Key", int)\nfrom typing import NewType\n')
     assert [d.code for d in check(src)] == ["S402"]
+
+
+def test_an_undefined_name_is_reported_once() -> None:
+    found = check(SourceFile("f.py", "# adder: 2027\ndef f(xs: list[int]) -> list[int]:\n    return clone(xs)\n"))
+    assert [(d.code, d.message) for d in found] == [("S401", "`clone` is not defined; add `from adder import clone`")]
+
+
+@pytest.mark.parametrize(("factory", "codes"), [("list", []), ("list[int]", []), ("list[str]", ["S404"]), ("lambda: [1]", ["S404"])])
+def test_a_factory_is_a_class_or_the_type_of_the_field(factory: str, codes: list[str]) -> None:
+    text = f"""\
+# adder: 2027
+from dataclasses import dataclass, field
+
+
+@dataclass(slots=True)
+class A:
+    xs: list[int] = field(default_factory={factory})
+"""
+    assert [d.code for d in check(SourceFile("a.py", text)) if d.code != "S410"] == codes

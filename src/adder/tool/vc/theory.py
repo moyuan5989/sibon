@@ -83,10 +83,14 @@ class Theory:
     def call(self, name: str, *args: Term) -> Term:
         return app(name, args, self.functions[name][1])
 
-    def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...], late: bool = False) -> None:
-        """Without a pattern, the axiom is about constants and matters when all its symbols occur."""
+    def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...], late: bool = False,
+              beside: Sequence[Term] = ()) -> None:
+        """Without a pattern, the axiom is about constants and matters when all its symbols occur.
+
+        `beside`: what has to occur somewhere in the proof in addition to a pattern.
+        """
         triggers = [p if isinstance(p, tuple) else (p,) for p in patterns]
-        needs = tuple(self.declared(symbols_of(p)) for p in triggers) or (self.declared(symbols_of([body])),)
+        needs = tuple(self.declared(symbols_of([*p, *beside])) for p in triggers) or (self.declared(symbols_of([body])),)
         self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs, late=late))
 
     def declared(self, names: Iterable[str]) -> frozenset[str]:
@@ -346,11 +350,13 @@ class Theory:
         rule("drop_ends", [s, n], and_((implies(eq(n, size(s)), eq(drop(s, n), nil)), implies(eq(n, zero), eq(drop(s, n), s)))),
              drop(s, n))
         # Slices of slices, and slices of what was put together. Each rule moves a slice inwards, so none can go on forever.
-        m = var("m", INT)
+        m, inside_n = var("m", INT), and_((zero <= n, n < size(s)))
         rule("take_take", [s, n, m], implies(and_((within, zero <= m, m <= n)), eq(take(take(s, n), m), take(s, m))), take(take(s, n), m))
         rest = and_((within, zero <= m, m <= size(s) - n))
         rule("drop_drop", [s, n, m], implies(rest, eq(drop(drop(s, n), m), drop(s, n + m))), drop(drop(s, n), m))
         rule("take_drop", [s, n, m], implies(rest, eq(take(drop(s, n), m), drop(take(s, n + m), n))), take(drop(s, n), m))
+        rule("take_step", [s, n, m], implies(and_((inside_n, eq(m, n + 1))), eq(take(s, m), append(take(s, n), at(s, n)))),
+             (take(s, n), take(s, m)))
         rule("take_append", [s, x, n], implies(within, eq(take(append(s, x), n), take(s, n))), take(append(s, x), n))
         rule("drop_append", [s, x, n], implies(within, eq(drop(append(s, x), n), append(drop(s, n), x))), drop(append(s, x), n))
         rule("take_concat", [s, t, n], implies(within, eq(take(concat(s, t), n), take(s, n))), take(concat(s, t), n))
@@ -671,17 +677,40 @@ class Theory:
 
     def relevant(self, terms: Iterable[Term], extra: Sequence[Axiom] = (), *, unfold: bool = True,
                  late: bool = True) -> tuple[list[Axiom], frozenset[str]]:
-        """The axioms whose triggers can match, and every symbol used. The order is that of declaration."""
-        known = set(symbols_of(terms))
+        """The axioms whose triggers can match, and every symbol used.
+
+        The order is that in which their symbols are met on the way from the terms. So it does not depend on the other
+        functions of a program, which have declared axioms too.
+        """
+        known: dict[str, int] = {}
+
+        def meet(found: Iterable[Term]) -> None:
+            for t in subterms(found):
+                if t.kind == "app":
+                    known.setdefault(t.op, len(known))
+
+        meet(terms)
         waiting = [a for a in (*self.axioms, *extra) if (unfold or not a.unfolds) and (late or not a.late)]
-        chosen: set[int] = set()
+        chosen: list[Axiom] = []
         while True:
-            added = [i for i, a in enumerate(waiting) if i not in chosen and any(n <= known for n in a.needs)]
+            added = {i: min(sorted((known[n] for n in needs), reverse=True) for needs in a.needs if needs <= known.keys())
+                     for i, a in enumerate(waiting) if any(n <= known.keys() for n in a.needs)}
             if not added:
-                return [waiting[i] for i in sorted(chosen)], frozenset(known)
-            chosen.update(added)
-            for i in added:
-                known |= symbols_of([waiting[i].formula])
+                return chosen, frozenset(known)
+            batch = [waiting[i] for i in sorted(added, key=lambda i: (added[i], i))]
+            waiting = [a for i, a in enumerate(waiting) if i not in added]
+            chosen += batch
+            meet([a.formula for a in batch])
+
+    def about_fields(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
+        """The facts, without general ones about fields that the claim does not mention.
+
+        An object brings its invariants along at each point of a function. Most are about other fields than the claim.
+        """
+        fields = {name for cases in self.datatypes.values() for case in cases for name, _ in case.fields if name.startswith("class.")}
+        known = symbols_of([claim])
+        return tuple(f for f in facts if not (f.kind == "forall" or f.op.startswith(("same.", "equal.")))
+                     or not (symbols_of([f]) & fields) - known)
 
     def focus(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
         """The facts, without those about derived functions that the claim does not mention."""

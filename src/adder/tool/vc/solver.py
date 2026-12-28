@@ -145,14 +145,15 @@ def _ends(x: Term, guard: Term) -> list[Term]:
 
 
 class _Names:
-    """Printed names. Constants are numbered by their first use, so that an edit elsewhere does not change a query."""
+    """Printed names. What has a number gets it by its first use, so that an edit elsewhere does not change a query."""
 
     def __init__(self) -> None:
         self.numbers: dict[str, str] = {}
 
     def __call__(self, name: str) -> str:
-        if "!" in name:
-            name = self.numbers.setdefault(name, f"{name.partition('!')[0]}!{len(self.numbers) + 1}")
+        kind, separator, _ = name.partition("!") if "!" in name else name.partition(".")
+        if separator == "!" or kind in ("image", "function", "text"):
+            name = self.numbers.setdefault(name, f"{kind}{separator}{len(self.numbers) + 1}")
         return symbol(name)
 
 
@@ -192,7 +193,7 @@ def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str],
             for c in theory.datatypes[sort]) + ")" for sort in data)
         lines.append(f"(declare-datatypes ({' '.join(f'({symbol(s)} 0)' for s in data)}) ({shapes}))")
     lines += [f"(declare-fun {rename(n)} ({' '.join(symbol(a) for a in args)}) {symbol(result)})"
-              for n, (args, result) in sorted(functions.items())]
+              for n, (args, result) in functions.items()]
     lines += [f"(declare-const {rename(n)} {symbol(sort)})" for n, sort in constants.items()]
     return "\n".join(lines) + "\n"
 

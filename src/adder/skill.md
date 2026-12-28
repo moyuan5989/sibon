@@ -27,10 +27,20 @@ does not have; the message says what to write instead.
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
 | `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `adder test --run-trusted`, if you may run the body |
-| `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, comparing records that contain dictionaries | rewrite it, or report it; it is not verified |
+| `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, comparing lists of records that contain dictionaries | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
 `adder.verdict/1`, `adder.goal/1` (with the counterexample) and, from `adder test`, `adder.test/1`.
+
+When a goal stays open, look for these first:
+
+- A caller knows only the contract of a function, not its body. A function that returns a dictionary has to say which keys
+  it has, in both directions, as well as which values.
+- A loop that changes a dictionary needs an invariant that the old keys are still there.
+- An invariant about a dictionary is easier over its keys (`for k in d`, with `d.get(k, 0)`) than over `d.items()`.
+- Write what does not change in terms of `old(...)`, also inside comprehensions, and not in terms of the new value.
+- The invariants of a class are proved in the order of the text, and each can use the ones above it.
+- A sum over something that does not occur is 0 only by induction: use a lemma that takes one element off the end.
 
 ## Integrity
 

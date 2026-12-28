@@ -63,7 +63,7 @@ def _define(theory: Theory, sort: str) -> None:
         length, item = theory.length(whole), theory.at(whole, i)
         nil, longer, both = theory.nil(sort), theory.append(whole, x), theory.concat(whole, t)
         start, rest = theory.take(whole, n), theory.drop(whole, n)
-        rule("nil", [], eq(of(nil), ZERO), nil)
+        theory.axiom(f"size_nil.{sort}", [], eq(of(nil), ZERO), nil, beside=[of(nil)])
         rule("element", [whole, i], implies(and_((ZERO <= i, i < length)), of(item) < of(whole)), of(item))
         rule("contained", [whole, x], implies(theory.contains(whole, x), of(x) < of(whole)), (theory.contains(whole, x), of(x)))
         rule("append", [whole, x], eq(of(longer), of(whole) + of(x) + 1), of(longer))
@@ -79,7 +79,7 @@ def _define(theory: Theory, sort: str) -> None:
         if not is_flat(theory, value.sort):
             rule("value", [whole, k], implies(theory.on("has", whole, k), of(value) < of(whole)), of(value))
         rule("keys", [whole], of(keys) <= of(whole), (of(keys), of(whole)))
-        rule("values", [whole], of(values) <= of(whole), of(values))
+        rule("values", [whole], of(values) <= of(whole), (of(values), of(whole)))
     elif sort in theory.sets:
         x, listed = var("x", theory.sets[sort]), theory.on("listed", whole)
         rule("member", [whole, x], implies(theory.on("in", whole, x), of(x) < of(whole)), (theory.on("in", whole, x), of(x)))

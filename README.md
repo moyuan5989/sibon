@@ -89,6 +89,7 @@ truth values of non-booleans, floating-point numbers.
 | [`tools.py`](examples/tools.py) | input and output through a capability |
 | [`fanout.py`](examples/fanout.py) | `async`, `gather` and `gather_all` |
 | [`shop/`](examples/shop) | a package of two modules |
+| [`reservations/`](examples/reservations) | an application: stock, orders, a warehouse that fails, and its host in ordinary Python |
 | [`interop/`](examples/interop) | libraries and ordinary Python around Adder code |
 
 ## Commands

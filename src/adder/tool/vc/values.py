@@ -240,6 +240,8 @@ class Values:
 
     def _same(self, a: Term, b: Term, ty: Ty, depth: int) -> Term:
         theory = self.theory
+        if a == b:
+            return TRUE
         if isinstance(ty, (DictOf, MapView)):
             self.require_plain(ty.value)
             return theory.on("same", a, b)
@@ -251,7 +253,7 @@ class Values:
             return theory.on("equal", a, b)
         items = ty.items if isinstance(ty, TupleFix) else \
             [f.ty for f in theory.module.records[ty.name].fields] if isinstance(ty, Record) else None
-        if items is not None and depth > 0 and a != b:
+        if items is not None and depth > 0:
             return and_(self._same(theory.part(a, i), theory.part(b, i), t, depth - 1) for i, t in enumerate(items))
         self.require_plain(ty)
         return eq(a, b)

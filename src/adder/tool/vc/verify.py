@@ -245,7 +245,7 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
     for i, (facts, claim, axioms) in enumerate(claims):
         if answers[i] != "proved":
             exhausted = answers[i] == "unknown"
-            fewer = (theory.focus(facts, claim),) if exhausted else ()
+            fewer = (theory.focus(facts, claim), theory.about_fields(facts, claim)) if exhausted else ()
             again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
             if exhausted and any(a.unfolds for a in axioms):
                 again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))

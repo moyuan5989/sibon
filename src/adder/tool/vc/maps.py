@@ -50,8 +50,9 @@ def declare_map(theory: Theory, sort: str, key: str, value: str) -> None:
     inside = and_((zero <= i, i < size(keys(d))))
     listed = at(keys(d), i)
     rule("key_at", [d, i], implies(inside, and_((has(d, listed), eq(theory.on("place", d, listed), i)))), listed)
-    rule("place", [d, k], implies(has(d, k), and_((zero <= place, place < size(keys(d)), eq(at(keys(d), place), k)))),
-         place, (has(d, k), keys(d)))
+    # A quantifier over the keys is not a term that `(has(d, k), keys(d))` would find, so `has(d, k)` is enough.
+    theory.axiom(f"place.{sort}", [d, k], implies(has(d, k), and_((zero <= place, place < size(keys(d)), eq(at(keys(d), place), k)))),
+                 place, has(d, k), beside=[keys(d)])
     rule("in_keys", [d, k], eq(theory.contains(keys(d), k), has(d, k)), theory.contains(keys(d), k))
     rule("count_keys", [d, k], eq(theory.on("count", keys(d), k), ite(has(d, k), one, zero)), theory.on("count", keys(d), k))
     rule("no_keys", [d], implies(eq(size(keys(d)), zero), eq(d, empty)), keys(d))
