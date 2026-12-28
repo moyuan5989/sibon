@@ -55,6 +55,8 @@ When a goal stays open, look for these first:
 
 ## Integrity
 
+- When you are done, show the person `sibon contracts FILE`, or with `--against REVISION` what you changed in contracts. That is what
+  they have to approve. If you were asked to change only code, `--against` must print nothing.
 - Do not weaken a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
   you were asked to. If you cannot meet a contract, say which one and why.
 - `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.

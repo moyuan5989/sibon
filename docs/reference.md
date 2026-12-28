@@ -586,6 +586,24 @@ Sometimes that is right, for example if any of several positions will do. Otherw
 arguments and what is left behind by an exception are compared. The exit code stays 0. A function that a contract calls is not
 reported, because its body is a definition.
 
+## What a person has to read
+
+A proof takes the place of reading a body, but nobody can prove that a contract is the right one. `sibon contracts FILE` prints the
+module without the bodies that are proved:
+
+```
+def total(items: tuple[Item, ...]) -> Cents:
+    if SPEC:
+        ensures(lambda r: r == sum(i.price * i.count for i in items))
+    ...
+```
+
+It keeps the bodies that nothing checks (`@trusted`), those with an `assume`, and those that a contract depends on. Private functions
+that no contract calls are left out.
+
+`sibon contracts --against main FILE` prints what is different from a git revision, and exits with 1 if anything is. After a change
+that is only meant to touch bodies, it prints nothing.
+
 ## Verdicts
 
 `sibon check FILE` exits with 0 if everything in the file, and everything that it relies on, is proved.

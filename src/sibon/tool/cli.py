@@ -6,6 +6,7 @@ Exit codes: 0 nothing to report, 1 diagnostics or something without a proof, 2 u
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
 import json
 import sys
@@ -16,6 +17,7 @@ from dataclasses import asdict, replace
 from importlib import metadata, resources
 from pathlib import Path
 
+from sibon.tool import outline
 from sibon.tool.diag import Diagnostic, to_json_lines
 from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.program import RUN_STEPS
@@ -370,6 +372,43 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_contracts(args: argparse.Namespace) -> int:
+    """Exit code 1: something is different from the revision, or a file has mistakes."""
+    sources = [*modules(args.paths)]
+    diags = [d for _, src in sources for d in check(src)]
+    if diags:
+        print(to_json_lines(diags) if args.json else "\n".join(d.render() for d in diags))
+        return 1
+    old: dict[Path, SourceFile] = {}
+    if args.against is not None:
+        gone = [p for raw in args.paths if Path(raw).is_dir() for p in outline.removed(Path(raw), args.against)]
+        for path in [p for p, _ in sources] + gone:
+            text = outline.at_revision(path, args.against)
+            before = SourceFile(str(path), text or "")
+            if before.edition is not None and fixes.parses(before.text):
+                old[path] = before
+    words = outline.vocabulary([ast.parse(src.text) for _, src in sources])
+    old_words = outline.vocabulary([ast.parse(src.text) for src in old.values()])
+    now = {path: outline.outline(src, words) for path, src in sources}
+    changed = False
+    for path in [*now, *(p for p in old if p not in now)]:
+        text = now.get(path, "")
+        if args.against is not None:
+            text = outline.difference(outline.outline(old[path], old_words) if path in old else "", text, path, args.against)
+            changed |= bool(text)
+        elif len(now) > 1 and not args.json:
+            text = f"# --- {path}\n{text}\n"
+        if args.json:
+            print(json.dumps({"schema": "sibon.contracts/1", "file": str(path), "against": args.against, "text": text}, ensure_ascii=False))
+        else:
+            print(text, end="")
+    known = {p.resolve() for p in now}
+    others = sorted({file for _, src in sources for file in imported(src) if Path(file).resolve() not in known})
+    if others:
+        print(f"not shown: {', '.join(others)}, which this imports", file=sys.stderr)
+    return int(changed)
+
+
 def cmd_skill(_: argparse.Namespace) -> int:
     print(resources.files("sibon").joinpath("skill.md").read_text(encoding="utf-8"), end="")
     return 0
@@ -409,6 +448,12 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--json", action="store_true")
     rules.set_defaults(run=cmd_rules)
 
+    contracts = sub.add_parser("contracts", help="print what a person has to read: everything but the bodies that are proved")
+    contracts.add_argument("paths", nargs="+")
+    contracts.add_argument("--against", metavar="REVISION", help="print what is different from a git revision, and exit with 1 if anything is")
+    contracts.add_argument("--json", action="store_true", help="one JSON object per file (schema sibon.contracts/1)")
+    contracts.set_defaults(run=cmd_contracts)
+
     skill = sub.add_parser("skill", help="print the guide for coding agents")
     skill.set_defaults(run=cmd_skill)
     return parser
@@ -422,7 +467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2 if exit_.code not in (0, None) else 0
     try:
         code: int = args.run(args)
-    except (Unreadable, NothingToDo, SolverMissing) as error:
+    except (Unreadable, NothingToDo, SolverMissing, outline.NoRevision) as error:
         print(error, file=sys.stderr)
         return 2
     return code
