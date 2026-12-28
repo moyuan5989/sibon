@@ -341,10 +341,10 @@ class SubsetChecker:
         if any(isinstance(s, ast.ImportFrom) and s.module == "__future__" and not s.level for s in self.tree.body):
             return
         pending = set(self.tree.body)
-        for stmt in self.tree.body:
+        for stmt, written in zip(self.tree.body, ast.parse(self.src.text).body, strict=True):      # quotes put it off
             if isinstance(stmt, ast.AnnAssign):
                 pending.remove(stmt)          # Python assigns the value before evaluating the annotation
-            names = (n for expr in _annotations(stmt) for n in ast.walk(expr) if isinstance(n, ast.Name))
+            names = (n for expr in _annotations(written) for n in ast.walk(expr) if isinstance(n, ast.Name))
             for node in names:
                 if self.module_names.get(node.id) in pending:
                     edits = fixes.ensure_import(self.src, self.tree, "__future__", "annotations")

@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 import copy
 from collections.abc import Iterable, Sequence
-from typing import TypeGuard
+from typing import TypeGuard, cast
 
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.definitions import Definition, Problem, check_names, definition_of, expand
@@ -140,9 +140,68 @@ def _placed(expr: ast.expr, at: ast.expr) -> ast.expr:
     return made
 
 
+class _Unquote(ast.NodeTransformer):
+    """`"Meeting"` and `list["Meeting"]` in an annotation become the expressions in the text, which keep their places."""
+
+    def __init__(self, src: SourceFile, tree: ast.Module) -> None:
+        self.src = src
+        self.literal = {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names if a.name == "Literal"}
+        self.annotated = {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names if a.name == "Annotated"}
+
+    def visit_arg(self, node: ast.arg) -> ast.arg:
+        node.annotation = None if node.annotation is None else self.plain(node.annotation)
+        return node
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AnnAssign:
+        node.annotation = self.plain(node.annotation)
+        return cast(ast.AnnAssign, self.generic_visit(node))
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.stmt:
+        return self._function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.stmt:
+        return self._function(node)
+
+    def _function(self, node: FunctionNode) -> ast.stmt:
+        node.returns = None if node.returns is None else self.plain(node.returns)
+        return cast(ast.stmt, self.generic_visit(node))
+
+    def plain(self, expr: ast.expr) -> ast.expr:
+        match expr:
+            case ast.Constant(value=str(text)):
+                return self._parsed(expr, text)
+            case ast.Subscript(value=ast.Name(id=name)) if name in self.literal:
+                return expr
+            case ast.Subscript(value=ast.Name(id=name), slice=ast.Tuple(elts=[first, *_]) as items) if name in self.annotated:
+                items.elts[0] = self.plain(first)
+            case ast.Subscript():
+                expr.slice = self.plain(expr.slice)
+            case ast.Tuple() | ast.List():
+                expr.elts = [self.plain(e) for e in expr.elts]
+            case _:
+                pass
+        return expr
+
+    def _parsed(self, node: ast.Constant, text: str) -> ast.expr:
+        written = self.src.lines[node.lineno - 1].encode()[node.col_offset:node.end_col_offset]
+        if node.lineno != node.end_lineno or written[1:-1] != text.encode() or written[:1] not in (b"'", b'"'):
+            return node                                     # the places of its parts would not be known
+        try:
+            inner = ast.parse(f"({text})", mode="eval").body
+        except (SyntaxError, ValueError):
+            return node
+        for part in ast.walk(inner):
+            if isinstance(part, ast.expr):
+                part.lineno = part.end_lineno = node.lineno
+                part.col_offset += node.col_offset
+                part.end_col_offset = (part.end_col_offset or 0) + node.col_offset
+        return self.plain(inner)
+
+
 def parse_and_check(src: SourceFile) -> tuple[ast.Module, list[Problem]]:
     """The same, and what is wrong with the names for expressions."""
     tree = ast.parse(src.text, filename=src.path)
+    _Unquote(src, tree).visit(tree)
     found: list[Definition] = []
     problems: list[Problem] = []
     for function in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 import textwrap
 
 import pytest
@@ -766,3 +767,31 @@ def test_the_targets_of_an_assignment_are_checked_in_order() -> None:
 def test_a_value_that_is_always_none() -> None:
     (diagnostic,) = check(module("def f(x: int | None) -> int:\n    if x is not None:\n        return x\n    return x or 0"))
     assert diagnostic.code == "C413" and "always None" in diagnostic.message
+
+
+def test_annotations_in_quotes() -> None:
+    text = """\
+# sibon: 2027
+from dataclasses import dataclass
+from typing import Annotated, Literal as L, Optional
+from annotated_types import Ge
+
+
+@dataclass(frozen=True)
+class Node:
+    value: "Annotated[int, Ge(0)]"
+    kind: L["leaf", "Node"] = "leaf"
+    next: Optional["Node"] = None
+
+    def f(self, others: list["Node"], é: 'dict[str, "Node"]', more: "Nod | None") -> "int":
+        return "a"
+"""
+    found = check(SourceFile("node.py", text))
+    assert [(d.code, d.span.line, text.splitlines()[d.span.line - 1][d.span.col - 1:d.span.end_col - 1]) for d in found] \
+        == [("S401", 13, "Nod"), ("S410", 14, '"a"')]
+
+
+def test_quotes_put_off_an_annotation() -> None:
+    text = "# sibon: 2027\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass A:\n    b: {} | None\n\n\n@dataclass\nclass B:\n    n: int\n"
+    assert {d.code for d in check(SourceFile("a.py", text.format("B")))} == ({"S408"} if sys.version_info < (3, 14) else set())
+    assert check(SourceFile("a.py", text.replace("{} | None", '"B | None"'))) == []
