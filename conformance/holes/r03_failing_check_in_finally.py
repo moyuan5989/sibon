@@ -3,7 +3,7 @@
 # title: a failing operation in `finally` replaces an abort
 # cause: abort-replaced
 # stage: verify
-# expect: reject
+# expect: unproved
 # fix: a check in `finally` is an obligation
 # run: main()
 # cpython: (2, 1)

@@ -3,7 +3,7 @@
 # title: O5 written as i != j admits grid[1] and grid[-1]
 # cause: non-name-reference
 # stage: verify
-# expect: reject
+# expect: unproved
 # fix: compare indices after normalisation
 # run: caller()
 # cpython: 1

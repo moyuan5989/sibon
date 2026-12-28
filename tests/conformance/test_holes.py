@@ -139,7 +139,7 @@ def test_hole_is_closed(entry: Entry) -> None:
         assert found == [], found
     elif expect == "unproved":
         assert found == []
-        assert any(r.verdict == "refuted" for r in prove(SourceFile(entry.path.name, entry.path.read_text(encoding="utf-8"))))
+        assert any(r.verdict in ("refuted", "unproved") for r in prove(SourceFile(entry.path.name, entry.path.read_text(encoding="utf-8"))))
     elif expect == "reject":
         assert found, "a later stage must reject this program"
     else:

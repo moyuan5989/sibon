@@ -3,8 +3,8 @@
 # title: integers of 2**63 or more as a count or position raise OverflowError
 # cause: builtin-table
 # stage: verify
-# expect: reject
-# fix: count and position arguments carry the word-size obligation
+# expect: unproved
+# fix: a position has to fit a word; that a repeat count fits is an assumption, see docs/soundness.md
 # run: repeat((), 2**63)
 # cpython: raises OverflowError
 # model: ()

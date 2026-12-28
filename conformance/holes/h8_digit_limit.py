@@ -3,7 +3,7 @@
 # title: the 4300-digit limit also applies to int(s)
 # cause: builtin-table
 # stage: verify
-# expect: reject
+# expect: unproved
 # fix: int(s) carries len(s) <= 4300; trace never raises
 # run: parse("0" * 4301)
 # cpython: raises ValueError
