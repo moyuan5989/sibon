@@ -15,6 +15,8 @@
 - `guarded` accepts async functions, and checks the answers of capabilities against their contracts.
 - The checker proves more about sums and comprehensions: after a change of one element, if nothing was selected, over `zip`,
   and in an invariant that a change of another field leaves alone.
+- The checker knows that `sum(1 for x in xs if p(x))`, `len([x for x in xs if p(x)])` and, for equality, `xs.count(k)` are the
+  same number.
 - The checker uses what a contract says about all keys of a dictionary for a single key. An object that did not change is
   equal to itself also if it contains dictionaries. Whether a function is proved depends less on the rest of the package.
 - `field(default_factory=dict[str, int])`, with the type of the field. An undefined name is reported once.

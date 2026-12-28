@@ -48,3 +48,9 @@ def digit_sum(text: str) -> int:
             invariant(total >= 0)
         total += int(c)
     return total
+
+
+def vowels(s: str) -> int:
+    if SPEC:
+        ensures(lambda r: 0 <= r <= len(s) and r == len([c for c in s if c in "aeiou"]))
+    return sum(1 for c in s if c in "aeiou")

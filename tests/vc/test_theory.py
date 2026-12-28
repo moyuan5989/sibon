@@ -33,7 +33,8 @@ def sequences(xs: tuple[int, ...], ys: list[int], k: int) -> int:
     e = [i for i in range(k)] == ys
     f = [i + x for i, x in enumerate(xs)]
     g = [len(p) for p in ("a", "bc")]
-    return sum(c) + sum(d) + sum(f) + sum(g) if a and b or e else xs.count(k)
+    h = sum(1 for x in xs if x > k) + sum(-2 for _ in ys) + len([x for x in xs if x == k])
+    return sum(c) + sum(d) + sum(f) + sum(g) + h if a and b or e else xs.count(k)
 
 
 def matrix(rows: tuple[tuple[int, ...], ...], k: int) -> list[list[int]]:
@@ -47,7 +48,7 @@ def records(items: tuple[Item, ...], names: tuple[str, ...]) -> list[str]:
 
 
 def text(s: str, n: int, o: int | None) -> str:
-    if "b" < s and "ab" in s or s == "abc" or [c for c in s] == ["a"]:
+    if "b" < s and "ab" in s or s == "abc" or [c for c in s] == ["a"] or sum(1 for c in s if c != "a") == n:
         return s + str(n)
     return s[1:] if o is None else s[:o // n]
 

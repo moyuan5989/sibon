@@ -324,3 +324,28 @@ def votes(yes: int, no: int) -> list[bool]:
         requires(0 <= yes < 1000 and 0 <= no < 1000)
         ensures(lambda r: r.count(True) == yes and r.count(False) == no)
     return [True] * yes + [False] * no
+
+
+def how_many(xs: tuple[int, ...], least: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == len([x for x in xs if x >= least]) and 0 <= r <= len(xs))
+    return sum(1 for x in xs if x >= least)
+
+
+def occurrences(xs: tuple[int, ...], wanted: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == xs.count(wanted))
+    return sum(1 for x in xs if x == wanted)
+
+
+def late_fee(days: tuple[int, ...], fee: int) -> int:
+    if SPEC:
+        requires(0 <= fee < 1000)
+        ensures(lambda r: r == fee * len([d for d in days if d > 30]))
+    late = 0
+    for d in days:
+        if SPEC:
+            invariant(late == sum(1 for e in done(days) if e > 30))
+        if d > 30:
+            late += 1
+    return late * fee

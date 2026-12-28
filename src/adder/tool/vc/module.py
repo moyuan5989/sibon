@@ -10,7 +10,7 @@ from adder.tool.source import SourceFile, Span
 from adder.tool.types.check import TypedModule, components
 from adder.tool.types.symbols import Function
 from adder.tool.types.ty import INT as INTEGER
-from adder.tool.types.ty import Ty
+from adder.tool.types.ty import ListOf, Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from adder.tool.vc.execute import Executor
 from adder.tool.vc.history import History, histories
@@ -18,7 +18,7 @@ from adder.tool.vc.orders import Functions
 from adder.tool.vc.sizes import size, varies
 from adder.tool.vc.state import State
 from adder.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, and_, app, captures, eq, implies, ite, not_, num, or_, quantify, substitute, value_of, var,
+    BOOL, INT, TRUE, Term, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, substitute, value_of, var,
 )
 from adder.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, Unsupported, fits, lexicographic
 from adder.tool.vc.values import Val, Values
@@ -342,6 +342,8 @@ class Context:
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
         if source != TEXT:
             self._update_axiom(name, source, function, image)
+        if value_of(item) is not None:
+            rule("sum", [s], eq(theory.on("sum", whole), mul(item, size(whole))), theory.on("sum", whole))
         if condition == TRUE:
             rule("len", [s], eq(size(whole), size(s)), whole)
             rule("at", [s, i], implies(within(i, s), eq(at(whole, i), of(item, at(s, i)))), at(whole, i))
@@ -352,6 +354,12 @@ class Context:
                  (theory.contains(whole, y), at(s, i)))
             return
         rule("len", [s], size(whole) <= size(s), whole)
+        # The length depends on the condition only, so it is the same for all lists that select alike.
+        plain = theory.sort(ListOf(INTEGER)) if source == TEXT else source
+        same = [size(self.image(s, x, condition, (x,), plain))] if item != x \
+            else [theory.on("count", s, one) for one in captured if source != TEXT and condition in (eq(x, one), eq(one, x))]
+        for other in same:
+            rule("size", [s], eq(size(whole), other), size(whole))
         chosen = quantify("exists", [j], and_((within(j, s), of(condition, at(s, j)))), [(at(s, j),)])
         rule("none", [s], or_((eq(whole, theory.nil(sort)), chosen)), whole)
         origin = and_((within(j, s), of(condition, at(s, j)), eq(at(whole, i), of(item, at(s, j)))))

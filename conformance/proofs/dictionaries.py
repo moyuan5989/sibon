@@ -253,3 +253,17 @@ def what_remains(stock: dict[str, int], names: tuple[str, ...], name: str) -> in
     if name not in stock:
         return 0
     return without(stock, names)[name]
+
+
+def added(a: Mapping[str, int], b: Mapping[str, int]) -> dict[str, int]:
+    if SPEC:
+        ensures(lambda r: set(r) == set(a) | set(b))
+        ensures(lambda r: all(r[k] == a.get(k, 0) + b.get(k, 0) for k in r))
+    r = dict(a)
+    for k, n in b.items():
+        if SPEC:
+            seen = {j for j, _ in done(b.items())}
+            invariant(set(r) == set(a) | seen)
+            invariant(all(r[j] == a.get(j, 0) + (b[j] if j in seen else 0) for j in r))
+        r[k] = r.get(k, 0) + n
+    return r
