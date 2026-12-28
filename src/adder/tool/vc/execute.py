@@ -7,7 +7,7 @@ no goals. A specification is executed in both: once for the goals that make it w
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
@@ -17,11 +17,12 @@ from adder.tool.source import Span
 from adder.tool.types.symbols import Function, ParamInfo
 from adder.tool.types.table import STR_METHODS
 from adder.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
     members, runtime_class, show,
 )
 from adder.tool.vc.bits import bit_and, power_of_two
 from adder.tool.vc.contracts import RESULT, Raises, clauses
+from adder.tool.vc.history import History, handed_on, mentions
 from adder.tool.vc.state import Exit, Order, State, assigned, path_condition
 from adder.tool.vc.terms import BOOL as BOOL_SORT
 from adder.tool.vc.terms import (
@@ -72,6 +73,7 @@ class _Child:
     changed: Sequence[tuple[ir.Place, str]]
     asserts: bool
     span: Span
+    passed: Sequence[tuple[str, str]] = ()
     elements: Val | None = None
     arguments: Callable[[Val], Mapping[str, Val]] = lambda _: {}
 
@@ -79,6 +81,11 @@ class _Child:
 def _changed(fn: Function, args: Sequence[ir.Arg]) -> list[tuple[ir.Place, str]]:
     """The places that a call can change, and the parameters that stand for them."""
     return [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
+
+
+def _passed(fn: Function, args: Sequence[ir.Arg | int]) -> list[tuple[str, str]]:
+    """The capabilities that a call gets, and the parameters that stand for them."""
+    return [(a.place.root, p.name) for p, a in zip(fn.params, args, strict=True) if isinstance(p.ty, Cap) and isinstance(a, ir.Use)]
 
 
 class Executor:
@@ -954,7 +961,7 @@ class Executor:
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         self.admit(fn, given, span)
-        return self.outcome(fn, given, _changed(fn, args), asserts, span)
+        return self.outcome(fn, given, _changed(fn, args), _passed(fn, args), asserts, span)
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
         """What a caller owes for these arguments."""
@@ -978,12 +985,15 @@ class Executor:
                 self.assume(self.context.parameter_condition(fn, param.name, after[param.name]))
         return after
 
-    def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], asserts: bool, span: Span) -> Val:
+    def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], passed: Sequence[tuple[str, str]],
+                asserts: bool, span: Span) -> Val:
         """The exits of a call, and its result."""
         name = fn.name
-        after = self.changes(fn, given)
+        made = self.segments(fn, passed) if passed else {}
+        after = {**self.changes(fn, given), **made}
         if not self.pure:
-            self.raised(name, given, after, changed, asserts, span, self.context.source(span))
+            self.raised(name, given, after, changed, asserts, span, self.context.source(span),
+                        lambda: self.remember(fn, given, passed, made, None))
         if not fn.procedure and not fn.lemma:
             terms = [given[p.name].term for p in fn.params]
             result = Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
@@ -995,7 +1005,61 @@ class Executor:
                 self.assume(self.formula(clause, env, given))
         for place, changed_name in changed:
             self.update(place, after[changed_name])
+        if passed:
+            self.remember(fn, given, passed, made, result)
         return result
+
+    # --- histories of calls, see `history.py` ---------------------------------------------------------------------------------
+
+    def segments(self, fn: Function, passed: Sequence[tuple[str, str]]) -> dict[str, Val]:
+        """The calls that `fn` makes, under the names that its contract has for them. Nothing else is known about them."""
+        wanted = dict(self.context.histories(fn.name))
+        for own in self.context.histories(self.function).values():
+            for same in (replace(own, owner=param) for root, param in passed if root == own.owner):
+                wanted[same.name] = same
+        return {n: self.unknown(n, h.ty) for n, h in wanted.items()}
+
+    def remember(self, fn: Function, given: Mapping[str, Val], passed: Sequence[tuple[str, str]], made: Mapping[str, Val],
+                 result: Val | None) -> None:
+        """Add what `fn` called to the histories of this function. `result`: None if it raised."""
+        for name, own in self.context.histories(self.function).items():
+            params = [p for root, p in passed if root == own.owner]
+            if not params or fn.declared and fn.name != own.method.name:
+                continue
+            if fn.declared:
+                self.extend(name, self.event(own, given, result))
+            elif len(params) == 1:
+                self.extend(name, made[replace(own, owner=params[0]).name])
+            else:                                               # the order between them is not known
+                self.extend(name, self.unknown(name, own.ty))
+
+    def event(self, own: History, given: Mapping[str, Val], result: Val | None) -> Val:
+        """A history with one call."""
+        record = own.ty.elem
+        args = self.values.tuple([given[p.name] for p in own.method.params[1:]])
+        parts = args, self.values.constant(None) if result is None else result, self.values.constant(result is not None)
+        fields = self.context.module.records[f"{own.method.name}.Call"].fields
+        made = self.theory.new(self.theory.sort(record), [self.values.coerce(v, f.ty).term for f, v in zip(fields, parts, strict=True)])
+        return self.values.sequence([Val(made, record)], own.ty)
+
+    def extend(self, name: str, more: Val) -> None:
+        before, nothing = self.now.env[name], self.theory.nil(more.term.sort)
+        assert isinstance(before, Val)
+        if before.term == nothing:
+            term = more.term
+        elif more.term.op.startswith("append.") and more.term.args[0] == nothing:
+            term = self.theory.append(before.term, more.term.args[1])
+        else:
+            term = self.theory.concat(before.term, more.term)
+        self.state = self.now.bind(name, Val(term, before.ty))
+
+    def interleave(self, start: Mapping[str, Binding], names: Iterable[str]) -> None:
+        """More calls after the ones in `start`, in an order that is not known."""
+        for name in sorted(names):
+            before = start[name]
+            assert isinstance(before, Val)
+            self.state = self.now.bind(name, before)
+            self.extend(name, self.unknown(name, before.ty))
 
     # --- gather -------------------------------------------------------------------------------------------------------------
 
@@ -1021,7 +1085,7 @@ class Executor:
                     fn = self.context.functions[function]
                     given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
                     self.admit(fn, given, at)
-                    yield _Child(fn, given, _changed(fn, args), call.asserts, at)
+                    yield _Child(fn, given, _changed(fn, args), call.asserts, at, _passed(fn, args))
                 case ir.Each():
                     yield self.ready_for_each(call, at)
 
@@ -1030,18 +1094,25 @@ class Executor:
 
         self.separate([*operands(value)], span)
         children = [*ready(value, span)]
+        histories = self.context.histories(self.function)
+        touched = [{n for n, h in histories.items() if any(root == h.owner for root, _ in c.passed)} for c in children]
+        later = [set[str]().union(*touched[i + 1:]) for i in range(len(children))]
+        shared = set[str]().union(*(names if c.elements is not None else names & after for c, names, after in zip(children, touched, later, strict=True)))
+        start = self.now.env
         found: list[Val] = []
         for i, child in enumerate(children):
             with self.sink() as exits:
                 found.append(self.outcome_for_each(child) if child.elements is not None else
-                             self.outcome(child.fn, child.given, child.changed, child.asserts, child.span))
+                             self.outcome(child.fn, child.given, child.changed, child.passed, child.asserts, child.span))
             after = self.state
             for exit_ in exits:
                 self.state = exit_.state
-                for later in children[i + 1:]:
-                    self.any_outcome(later)
+                for other in children[i + 1:]:
+                    self.any_outcome(other)
+                self.interleave(start, shared | later[i])
                 self.sinks[-1].append(replace(exit_, state=self.now))
             self.state = after
+        self.interleave(start, shared)
         results = iter(found)
         return shaped(value)
 
@@ -1055,9 +1126,10 @@ class Executor:
             return {p.name: shared[p.name] if p.name in shared else self.values.coerce(parts[p.name], p.ty) for p in fn.params}
 
         self.check_comprehension(call.elements, span, lambda: self.admit(fn, given(self.value(call.elements.parts[0])), span))
-        return _Child(fn, shared, (), call.asserts, span, self.image(Lazy(call.elements, self.now.env)), given)
+        return _Child(fn, shared, (), call.asserts, span, _passed(fn, call.args), self.image(Lazy(call.elements, self.now.env)), given)
 
     def outcome_for_each(self, child: _Child) -> Val:
+        """What a contract says about the calls of one child is not used."""
         fn, elements, contract = child.fn, child.elements, self.context.contract(child.fn.name)
         assert elements is not None and isinstance(elements.ty, ListOf)
         count, element_type = self.theory.length(elements.term), elements.ty.elem
@@ -1079,7 +1151,7 @@ class Executor:
                 self.catching, self.state = catching, self.now.branch(condition)
                 if self.state is not None:
                     error = self.unknown("error", Exc(clause.exception))
-                    if clause.then is not None:
+                    if clause.then is not None and not mentions(clause.then):
                         self.assume(self.formula(clause.then, {**given, RESULT: error}, given))
                     self.leave("raise", error, clause.exception)
         results = self.unknown("results", ListOf(fn.result))
@@ -1090,7 +1162,7 @@ class Executor:
         with self.aside(self.now.knowing(inside), pure=True):
             given, result = one(k), Val(self.theory.at(results.term, k), fn.result)
             known = and_((self.context.result_condition(fn, result),
-                          *(self.formula(c, {**given, RESULT: result}, given) for c in contract.ensures),
+                          *(self.formula(c, {**given, RESULT: result}, given) for c in contract.ensures if not mentions(c)),
                           *(not_(self.context.raise_condition(self, fn.name, c, given)) for c in contract.raises if c.condition is not None)))
         self.depth -= 1
         if known != TRUE:
@@ -1102,7 +1174,7 @@ class Executor:
         if not child.changed:
             return
         fn, given, contract = child.fn, child.given, self.context.contract(child.fn.name)
-        after, result = self.changes(fn, given), self.fresh(fn.name, fn.result)
+        after, result = {**self.changes(fn, given), **self.segments(fn, child.passed)}, self.fresh(fn.name, fn.result)
         conditions = [self.context.raise_condition(self, fn.name, c, given) for c in contract.raises]
         ways = [and_((*map(not_, conditions), self.context.result_condition(fn, result),
                       *(self.formula(c, {**after, RESULT: result}, given) for c in contract.ensures)))]
@@ -1120,7 +1192,7 @@ class Executor:
         return self.function_of(arg, ty.params, ty.result)
 
     def raised(self, name: str, given: Mapping[str, Val], after: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]],
-               asserts: bool, span: Span, text: str) -> None:
+               asserts: bool, span: Span, text: str, remember: Callable[[], None]) -> None:
         """The exits of a call by a declared exception. Afterwards, none of the conditions holds.
 
         Several conditions can hold at once, and then any of the exceptions can be the one that is raised.
@@ -1141,6 +1213,7 @@ class Executor:
                     self.assume(self.formula(clause.then, {**after, RESULT: error}, given))
                 for place, param in changed:
                     self.update(place, after[param])
+                remember()
                 self.leave("raise", error, clause.exception)
         self.state = before
         for _, condition in caught:
@@ -1756,7 +1829,7 @@ class Executor:
             [lower(a, names) for n, c in found if n == "decreases" for a in c.args], \
             (replace(ghost, statements=rest),) if rest else ()
 
-    def loop(self, invariants: Sequence[ir.Formula], changed: set[str], round_: Callable[[], State | None],
+    def loop(self, stmt: ir.While | ir.For, invariants: Sequence[ir.Formula], round_: Callable[[], State | None],
              at: Callable[[State, str], State]) -> None:
         """Prove the invariants on entry, execute one arbitrary round, and continue from its exits.
 
@@ -1766,12 +1839,14 @@ class Executor:
         if self.pure:
             raise Unsupported("a loop in a definition")
         entry, span = self.now, self.where
+        changed, passed = assigned((stmt,)), handed_on(stmt)
         changes_owner = self.owner is not None and self.owner.name in changed
         if changes_owner:
             self.intact_owner(span)
         for invariant in invariants:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
         self.forget(changed)
+        self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
         self.state = at(self.now, "head")
         for invariant in invariants:
             self.assume(self.formula(invariant, self.now.env))
@@ -1820,7 +1895,7 @@ class Executor:
                     self.prove("termination", lexicographic(ended, started), stmt.span, "the loop ends: `decreases(...)` gets smaller")
             return state
 
-        self.loop(invariants, assigned((stmt,)), round_, at)
+        self.loop(stmt, invariants, round_, at)
 
     def for_loop(self, stmt: ir.For) -> None:
         invariants, _, proof = self.loop_formulas(stmt.ghost)
@@ -1860,7 +1935,7 @@ class Executor:
             self.block(stmt.body)
             return consumed(head.knowing(eq(k, view.count)), view.count)
 
-        self.loop(invariants, assigned((stmt,)), round_, at)
+        self.loop(stmt, invariants, round_, at)
         if self.state is not None:
             self.state = self.state.without((stmt.done,)) if outer is None else self.state.bind(stmt.done, outer)
 

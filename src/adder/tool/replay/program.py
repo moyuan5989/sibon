@@ -19,12 +19,12 @@ from functools import partial
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
-from adder import aio
+from adder import Call, aio, calls
 from adder.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
 from adder.tool.replay.failure import Claim, Failure, contains
 from adder.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
 from adder.tool.replay.trusted import Lines, StandIns
-from adder.tool.replay.values import Values, broken, conforms, field_hints, weight
+from adder.tool.replay.values import Values, broken, capability_of, conforms, field_hints, weight
 from adder.tool.source import SourceFile, Span
 from adder.tool.surface.blocks import parse
 from adder.tool.surface.names import RAISABLE
@@ -190,6 +190,7 @@ class Monitor:
     def begin(self, steps: int) -> None:
         self.failures: list[Failure] = []
         self.steps = steps
+        self.made: list[tuple[Any, str, Call[*tuple[Any, ...], Any]]] = []     # the calls of capabilities, in their order
         self.program.stand_ins.begin()
 
     def step(self, count: int = 1) -> None:
@@ -291,9 +292,21 @@ class Monitor:
         found = self.program.stand_ins.answer(self.program.contract(name), args, partial(self.step, ANSWER_STEPS))
         if found is None:
             raise NoAnswer
+        if self.program.contract(name).declared:
+            ok = not isinstance(found.value, Exception)
+            self.made.append((args[0], name.rpartition(".")[2], Call(copy.deepcopy(args[1:]), found.value if ok else None, ok)))
         if isinstance(found.value, Exception):
             raise found.value.with_traceback(None)
         return found.value
+
+    def mark(self) -> int:
+        return len(self.made)
+
+    def calls(self, function: Callable[[Any], Any], method: Any, start: int) -> Any:
+        """`calls(c.m)`, unless the module has a function of its own with this name."""
+        if function is not calls:
+            return function(method)
+        return tuple(call for owner, name, call in self.made[start:] if owner is method.__self__ and name == method.__name__)
 
     def gather(self, *children: Awaitable[Any]) -> Awaitable[Any]:
         borrowed = [[*self._borrowed(child)] for child in children]
@@ -486,11 +499,15 @@ class Program:
     def run(self, args: Sequence[Any], steps: int = RUN_STEPS) -> list[Failure]:
         """Call the function and check everything. Raises `Skipped` or `OutOfSteps` if that says nothing."""
         self.given = list(args)
+        now = copy.deepcopy(self.given)
+        for i, hint in enumerate(self.watching.hints):
+            if capability_of(hint) is not None:                 # different parameters have different histories
+                now[i] = type(now[i])()
         self.returned = False
         self.monitor.begin(steps)
         self.monitor.running = True
         try:
-            self._run(self.given, copy.deepcopy(self.given))
+            self._run(self.given, now)
         except (OutOfSteps, *LIMITS) as error:
             if not self.monitor.failures:
                 raise OutOfSteps from error

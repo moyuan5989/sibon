@@ -594,6 +594,10 @@ class Lowerer:
             return self.implication(*expr.args)
         if name == "done":
             return ir.Load(ir.Use(ir.Place(_done(expr.args[0])), "ro"))
+        if name == "calls":
+            method = expr.args[0]
+            assert isinstance(method, ast.Attribute) and isinstance(method.value, ast.Name)
+            return ir.Load(ir.Use(ir.Place(ir.history(self.names[method.value.id], method.attr)), "ro"))
         if name == "old":
             with self.collecting() as out:
                 arg = self.value(expr.args[0])

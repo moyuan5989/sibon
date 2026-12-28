@@ -69,10 +69,11 @@ def _checked(capability: type) -> Callable[[Any], Any]:
         declared = getattr(capability, name)
         contract, signature = _contract(declared), inspect.signature(declared)
 
-        def given(this: Any, args: tuple[Any, ...], keywords: dict[str, Any]) -> list[Any]:
+        def bind(this: Any, args: tuple[Any, ...], keywords: dict[str, Any]) -> tuple[list[Any], inspect.BoundArguments]:
+            """The arguments, with the defaults of the declaration. The ones of the implementation can be different."""
             bound = signature.bind(this, *args, **keywords)
             bound.apply_defaults()
-            return [bound.arguments[p] for p in contract.params]
+            return [bound.arguments[p] for p in contract.params], bound
 
         def wrong(values: Sequence[Any], what: str) -> BrokenContract:
             return BrokenContract(f"{contract.brief(values)} {what}, which its contract does not allow")
@@ -89,18 +90,18 @@ def _checked(capability: type) -> Callable[[Any], Any]:
                 raise wrong(values, f"raised {shown(error)}") from error
 
         def call(this: Any, *args: Any, **keywords: Any) -> Any:
-            values = given(this, args, keywords)
+            values, bound = bind(this, args, keywords)
             try:
-                result = getattr(this.__wrapped__, name)(*args, **keywords)
+                result = getattr(this.__wrapped__, name)(*bound.args[1:], **bound.kwargs)
             except Exception as error:
                 raised(values, error)
                 raise
             return returned(values, result)
 
         async def call_async(this: Any, *args: Any, **keywords: Any) -> Any:
-            values = given(this, args, keywords)
+            values, bound = bind(this, args, keywords)
             try:
-                result = await getattr(this.__wrapped__, name)(*args, **keywords)
+                result = await getattr(this.__wrapped__, name)(*bound.args[1:], **bound.kwargs)
             except Exception as error:
                 raised(values, error)
                 raise

@@ -12,7 +12,7 @@ from adder.tool.surface.blocks import FunctionNode, contract_block, is_spec_bloc
 from adder.tool.types.symbols import loop_counter
 
 FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
-BEFORE, MEASURE, MONITOR = "_adder_before", "_adder_measure", "_adder"
+BEFORE, MEASURE, MARK, MONITOR = "_adder_before", "_adder_measure", "_adder_mark", "_adder"
 
 
 def functions(tree: ast.Module) -> dict[str, FunctionNode]:
@@ -51,11 +51,15 @@ def _tuple(items: Sequence[ast.expr]) -> ast.Tuple:
 
 
 class Formula(ast.NodeTransformer):
-    """`implies`, `old` and `done` as expressions of Python. `loops` maps what a loop iterates over to its record."""
+    """`implies`, `old`, `done` and `calls` as expressions of Python. `loops` maps what a loop iterates over to its record.
 
-    def __init__(self, params: Sequence[str], loops: Mapping[str, str]) -> None:
+    `mark`: where the calls of this activation of the function start.
+    """
+
+    def __init__(self, params: Sequence[str], loops: Mapping[str, str], mark: ast.expr | None = None) -> None:
         self.params = params
         self.loops = loops
+        self.mark = mark or ast.Constant(0)
 
     def of(self, expr: ast.expr) -> ast.expr:
         return typing.cast(ast.expr, self.visit(copy.deepcopy(expr)))
@@ -67,6 +71,8 @@ class Formula(ast.NodeTransformer):
         self.generic_visit(node)
         if name == "implies":
             return _implication(node)
+        if name == "calls":
+            return ast.copy_location(_method(MONITOR, "calls", node.func, node.args[0], self.mark), node)
         if name == "old":
             before = ast.Starred(ast.Name(BEFORE, ast.Load()), ast.Load())
             return ast.copy_location(ast.Call(function(self.params, node.args[0]), [before], []), node)
@@ -139,6 +145,7 @@ class Instrument(ast.NodeTransformer):
             args = _tuple([ast.Name(p, ast.Load()) for p in self.params])
             measure = clauses(contract.body if contract is not None else [], "decreases")
             start.append(ast.Assign([ast.Name(BEFORE, ast.Store())], _method(MONITOR, "copy", args)))
+            start.append(ast.Assign([ast.Name(MARK, ast.Store())], _method(MONITOR, "mark")))
             start.append(ast.Assign([ast.Name(MEASURE, ast.Store())], _method(MONITOR, "measured", self._measure(measure))))
         elif decorated(node, "lemma"):
             body = []                                           # a proof of its own
@@ -205,7 +212,7 @@ class Instrument(ast.NodeTransformer):
 
     @property
     def formula(self) -> Formula:
-        return Formula(self.params, self.loops)
+        return Formula(self.params, self.loops, ast.Name(MARK, ast.Load()))
 
     def _measure(self, found: Sequence[ast.Call]) -> ast.expr:
         parts = [self.formula.of(a) for c in found for a in c.args]
@@ -288,7 +295,7 @@ class _Proof(Formula):
     """The statements of a proof block, in which `assert` is a claim and does not stop anything."""
 
     def __init__(self, outer: Instrument) -> None:
-        super().__init__(outer.params, outer.loops)
+        super().__init__(outer.params, outer.loops, ast.Name(MARK, ast.Load()))
         self.outer = outer
 
     def block(self, body: Sequence[ast.stmt]) -> list[ast.stmt]:

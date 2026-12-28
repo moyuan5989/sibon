@@ -306,6 +306,10 @@ async def both(meter: Meter, a: str, b: str) -> int:
     return x + y
 
 
+def advance(meter: Mut[Meter]) -> int:
+    return meter.step()
+
+
 async def first(xs: list[int]) -> int:
     if SPEC:
         requires(len(xs) > 0)
@@ -448,3 +452,18 @@ def test_a_changing_capability_is_not_shared(host: ModuleType) -> None:
     device = Device(1)
     with pytest.raises(BrokenContract):
         guarded(host.steps)(device, device)
+
+
+def test_the_defaults_are_the_ones_of_the_declaration(host: ModuleType) -> None:
+    """A proof assumes that the host gets them, so an implementation with others gets them too."""
+    seen: list[int] = []
+
+    class Implementation:
+        async def read(self, name: str) -> int:
+            return 0
+
+        def step(self, by: int = 7) -> int:
+            seen.append(by)
+            return by
+
+    assert guarded(host.advance)(Implementation()) == 1 and seen == [1]

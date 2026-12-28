@@ -10,15 +10,15 @@ Calling a specification function at run time is a bug in the caller (spec code o
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import fields, is_dataclass
+from collections.abc import Callable, Coroutine, Iterable
+from dataclasses import dataclass, fields, is_dataclass
 from types import NoneType
 from typing import Annotated, Any, NoReturn, Protocol, cast, overload
 
 __all__ = [
     "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
     "prove", "reveal", "nonlinear", "compute", "bitvector",
-    "old", "implies", "forall", "exists", "done", "trace", "clone",
+    "old", "implies", "forall", "exists", "done", "calls", "Call", "trace", "clone",
     "mutating", "ghost", "lemma", "trusted", "opaque", "transparent",
 ]
 
@@ -153,6 +153,24 @@ def done[T](iterable: Iterable[T], /) -> tuple[T, ...]: ...
 def done(iterable: Iterable[Any], /) -> Any:
     """Inside a ``for`` loop: the elements of `iterable` consumed by earlier iterations. For a text, its prefix."""
     _spec_only("done")
+
+
+@dataclass(frozen=True, slots=True)
+class Call[*Args, Result]:
+    """A call of a method of a capability. `ok` is false if it raised, and then `result` is None."""
+    args: tuple[*Args]
+    result: Result | None
+    ok: bool
+
+
+@overload
+def calls[*Args, Result](method: Callable[[*Args], Coroutine[Any, Any, Result]], /) -> tuple[Call[*Args, Result], ...]: ...
+@overload
+def calls[*Args, Result](method: Callable[[*Args], Result], /) -> tuple[Call[*Args, Result], ...]: ...
+def calls(method: Any, /) -> Any:
+    """The calls of a method of a capability parameter since the function started, in their order: ``calls(http.get)``.
+    The ones made by other functions that got the capability count too, and so do the ones that raised."""
+    _spec_only("calls")
 
 
 # --- debugging -----------------------------------------------------------------------------------

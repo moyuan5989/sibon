@@ -38,6 +38,15 @@ class At:
 type Projection = Field | Item | At
 
 
+def history(owner: str, method: str) -> str:
+    """The name of what `calls(owner.method)` stands for. No variable has such a name."""
+    return f"calls({owner}.{method})"
+
+
+def is_history(name: str) -> bool:
+    return name.startswith("calls(")
+
+
 @dataclass(frozen=True, slots=True)
 class Place:
     root: str

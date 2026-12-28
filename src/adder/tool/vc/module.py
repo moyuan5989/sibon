@@ -13,6 +13,7 @@ from adder.tool.types.ty import INT as INTEGER
 from adder.tool.types.ty import Ty
 from adder.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from adder.tool.vc.execute import Executor
+from adder.tool.vc.history import History, histories
 from adder.tool.vc.orders import Functions
 from adder.tool.vc.sizes import size, varies
 from adder.tool.vc.state import State
@@ -60,6 +61,7 @@ class Context:
         self.counter = 0
         self._contracts: dict[str, Contract] = {}
         self._constants: dict[str, Val] = {}
+        self._histories: dict[str, Mapping[str, History]] = {}
         self.images: dict[str, Image] = {}
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
@@ -92,6 +94,12 @@ class Context:
         return found
 
     # --- contracts --------------------------------------------------------------------------------------
+
+    def histories(self, name: str) -> Mapping[str, History]:
+        """The histories that the specifications of a function mention."""
+        if name not in self._histories:
+            self._histories[name] = histories(self.functions[name], self.module) if name in self.functions else {}
+        return self._histories[name]
 
     def contract(self, name: str) -> Contract:
         if name not in self._contracts:

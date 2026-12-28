@@ -5,6 +5,8 @@
 - Capabilities: `class Http(Capability, Protocol)` declares what the host implements. A function reaches the outside world
   only through such a parameter.
 - `async def`, `await`, and `gather` and `gather_all` from `adder.aio`, with proofs that hold for every schedule.
+- `calls(http.get)` in contracts and invariants: the calls of a method of a capability so far, with arguments, results and
+  failures. A contract can say how often a function asks, with what, and that it reports success only after the answer.
 - `Literal` and `NewType`.
 - `guarded` accepts async functions, and checks the answers of capabilities against their contracts.
 - The checker proves more about sums and comprehensions: after a change of one element, if nothing was selected, over `zip`,
@@ -26,6 +28,9 @@
   - Fields of exceptions that do not conform to their annotations, and defaults that mean another field. Now `S403`.
   - `gather` and `gather_all`: a child that raises instead of returning, a target with the name of the iterable, and function
     arguments that differ between the calls.
+- Fixed: `guarded` passed a call on without the default arguments of the capability's declaration, so an implementation with
+  other defaults got other values than the ones in the proof.
+- The checker proves sums and counts of repeated sequences: `sum((x,) * n) == x * n`.
 - Fixed: a definition that uses a name defined below it is rejected with `S402`; before, importing the module failed. An
   annotation on `self`, and a method without a positional `self`, are rejected with `S404`.
 - Fixed: bounds such as `Ge(-LOW)` with a constant, and a union with a type alias that refers to itself.

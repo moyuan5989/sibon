@@ -12,7 +12,9 @@ from adder.tool.source import SourceFile
 from adder.tool.surface.names import BUILTIN_NAMES
 from adder.tool.types import table
 from adder.tool.types.flow import BELOW, Path, State, join
-from adder.tool.types.symbols import UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, int_literal
+from adder.tool.types.symbols import (
+    UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, int_literal, record_of_calls,
+)
 from adder.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf, Solution, TupleFix,
     TupleOf, Ty, Union, Unknown, Var, element, fits_argument, has_equality, indistinguishable, is_ordered, is_subtype, is_value, members,
@@ -1021,7 +1023,7 @@ class Expressions:
             handler: Any = getattr(self, f"_call_{self.module.vocabulary.get(name, name)}")
             result: Ty = handler(expr)
             return result
-        elif self.module.vocabulary.get(name) in ("old", "done", "implies"):
+        elif self.module.vocabulary.get(name) in ("old", "done", "calls", "implies"):
             return self._specification_call(expr, name)
         elif self.module.vocabulary.get(name) in ("forall", "exists"):
             self.reporter.later(expr, f"`{self.module.vocabulary[name]}`")
@@ -1683,6 +1685,8 @@ class Expressions:
         if not self.arguments(expr, 1, 1):
             return UNKNOWN
         arg = expr.args[0]
+        if name == "calls":
+            return self._history(arg)
         if name == "old":
             if not self.old_allowed:
                 self.report("S424", expr, "`old(...)` belongs in `ensures`, in `then=`, and in invariants and proofs; "
@@ -1696,6 +1700,26 @@ class Expressions:
             self.report("S424", expr, "`done(...)` takes exactly the expression that an enclosing `for` iterates over")
         elem = self.iterable(arg)
         return STR if self.expr_types.get(arg) == STR else TupleOf(elem)
+
+    def _history(self, arg: ast.expr) -> Ty:
+        """`calls(warehouse.dispatch)`"""
+        owner = self.declared.get(arg.value.id) if isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) \
+            and arg.value.id in self.modes else None
+        if not isinstance(arg, ast.Attribute) or not isinstance(owner, Cap):
+            self.report("S424", arg, "`calls(...)` takes a method of a capability parameter, as in `calls(http.get)`")
+            return UNKNOWN
+        method = self.module.capabilities[owner.name].methods.get(arg.attr)
+        if method is None:
+            self.report("S401", arg, f"`{owner.name}` has no method `{arg.attr}`")
+            return UNKNOWN
+        if not self.old_allowed or self.in_old or self.function_name.startswith(f"{owner.name}."):
+            self.report("S424", arg, "`calls(...)` is what the function has done so far; it belongs in `ensures`, in `then=`, and in "
+                                     "invariants and proofs, outside `old(...)`, and not in the contract of a capability")
+        if any(p.keyword_only for p in method.params):
+            self.report("S424", arg, f"`{method.name}` has a keyword-only parameter, so its calls cannot be written as tuples")
+            return UNKNOWN
+        self.module.records.setdefault(f"{method.name}.Call", calls_info(method))
+        return TupleOf(record_of_calls(method))
 
 
 _SYMBOLS: dict[type[ast.operator], str] = {

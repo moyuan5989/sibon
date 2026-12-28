@@ -125,7 +125,8 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
     contract = context.contract(fn.name)
     given: dict[str, Val] = {p.name: executor.fresh(p.name, p.ty) for p in fn.params}
     executor.entry = given
-    executor.state = State(given)
+    nothing = {n: Val(context.theory.nil(context.theory.sort(h.ty)), h.ty) for n, h in context.histories(fn.name).items()}
+    executor.state = State({**given, **nothing})
     for param in fn.params:
         executor.assume(context.parameter_condition(fn, param.name, given[param.name]))
     for clause in contract.requires:
@@ -169,7 +170,7 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     executor.catching = []
     executor.state = exit_.state
     entry = executor.entry
-    env: dict[str, Binding] = dict(entry)
+    env: dict[str, Binding] = {**entry, **{n: executor.now.env[n] for n in context.histories(fn.name)}}
     for param in fn.params:
         if param.mode == "mut":
             env[param.name] = executor.root(param.name)

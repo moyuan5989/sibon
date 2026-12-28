@@ -289,6 +289,51 @@ def add(store: Mut[Store], key: str, n: int) -> int:
 - A call with an effect is a statement of its own, a whole `return` value, or the whole right side of an assignment.
   Specifications cannot contain one.
 
+A contract can say which calls a function makes. `calls(store.write)` is a tuple of the calls of this method through this
+parameter since the function started, in their order, with the ones that raised and the ones that other functions made.
+Each has `args`, `ok`, and the `result`, which is `None` if the call raised.
+
+```python
+# adder: 2027
+from typing import Protocol
+
+from adder import SPEC, Capability, Mut, calls, done, ensures, invariant, mutating, raises
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Mail(Capability, Protocol):
+    @mutating
+    def send(self, to: str, text: str) -> None:
+        if SPEC:
+            raises(Unavailable)
+        raise NotImplementedError
+
+
+def notify(mail: Mut[Mail], to: str, attempts: int) -> bool:
+    if SPEC:
+        ensures(len(calls(mail.send)) <= max(0, attempts))
+        ensures(all(c.args == (to, "ready") for c in calls(mail.send)))
+        ensures(lambda sent: sent == any(c.ok for c in calls(mail.send)))
+    for _ in range(attempts):
+        if SPEC:
+            invariant(len(calls(mail.send)) == len(done(range(attempts))))
+            invariant(all(not c.ok and c.args == (to, "ready") for c in calls(mail.send)))
+        try:
+            mail.send(to, "ready")
+        except Unavailable:
+            continue
+        return True
+    return False
+```
+
+- `calls(...)` belongs in `ensures`, in `then=`, and in invariants and proofs. At the start of a function it is empty.
+- A caller knows about the calls of a function only what the contract of the function says, on return and in `then=`.
+- To prove that one thing happens before another, write `assert` between them: `assert len(calls(log.write)) == 1`.
+- The calls of functions that run together in `gather` are in an unknown order after the ones before it.
+
 The host is ordinary Python: any object with these methods. `guarded` from `adder.guard` also checks its answers against
 the contract.
 
@@ -357,7 +402,8 @@ Specifications are inside `if SPEC:`. Python skips these blocks, because `SPEC` 
 | `decreases(m, ...)` | start of a function or a loop | the measure gets smaller, so it ends |
 | `invariant(P)` | start of a loop | `P` holds before every round and after the last one |
 
-In them, `old(e)` is the value of `e` at the call, `done(xs)` the elements that a `for` loop has finished,
+In them, `old(e)` is the value of `e` at the call, `done(xs)` the elements that a `for` loop has finished, `calls(c.m)`
+the calls of a method of a capability so far,
 `implies(P, Q)` an implication, and `all(...)` and `any(...)` quantify over a collection or a range.
 
 A `while` loop needs `decreases`. A recursive function needs it only if its arguments do not get smaller by themselves:

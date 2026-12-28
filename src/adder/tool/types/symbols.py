@@ -224,6 +224,27 @@ class Module:
         return self.functions | {m.name: m for info in classes for m in info.methods.values()}
 
 
+def record_of_calls(method: Function) -> Record:
+    """The type of the elements of `calls(c.m)`."""
+    return Record(f"{method.name}.Call")
+
+
+def calls_info(method: Function) -> RecordInfo:
+    """`adder.Call` for one method of a capability. Its annotations are the ones of the method."""
+    own = method.params[1:]
+    given = method.node.args
+    annotations = [a.annotation for a in (given.posonlyargs + given.args)[1:] if a.annotation is not None]
+    returns = method.node.returns or ast.Constant(None)
+    result: ast.expr = returns if method.result == NONE else ast.BinOp(returns, ast.BitOr(), ast.Constant(None))
+    of_args = ast.Subscript(ast.Name("tuple", ast.Load()), ast.Tuple(annotations, ast.Load()), ast.Load())
+    fields: list[tuple[str, Ty, ast.expr]] = [
+        ("args", TupleFix(tuple(p.ty for p in own)), of_args), ("result", union((method.result, NONE)), result),
+        ("ok", BOOL, ast.Name("bool", ast.Load()))]
+    body: list[ast.stmt] = [ast.AnnAssign(ast.Name(n, ast.Store()), annotation, None, 1) for n, _, annotation in fields]
+    node = ast.ClassDef(f"{method.name}.Call", [], [], body, [], [])
+    return RecordInfo(node.name, node, tuple(ParamInfo(n, ty) for n, ty, _ in fields))
+
+
 def loop_counter(stmt: ast.For) -> str | None:
     """The variable that counts the rounds of `for i in range(...)` or `for i, x in enumerate(...)`.
 

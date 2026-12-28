@@ -112,6 +112,9 @@ async def sizes(http: Http, urls: list[str]) -> list[int]:
 
 - A call with an effect is a statement of its own: `t = clock.now()`, then use `t`. Two calls can give two answers.
 - A capability is only passed on: no field, no return value, no `Http | None`. A method with `@mutating` needs `Mut[Http]`.
+- `calls(http.get)` in `ensures`, `then=` and invariants is the tuple of calls so far, failed ones too; each has `.args` (a tuple),
+  `.ok` and `.result`. Say how often and with what a function calls the outside, and say it in `then=` too. A caller knows only what
+  the contract says. In a retry loop: `invariant(all(not c.ok for c in calls(http.get)))` and one about `len(calls(http.get))`.
 - Await a coroutine at once, or write it directly in `gather(f(x), g(y))` or `gather_all(f(x) for x in xs)`.
 - Arguments of the calls in `gather` cannot raise. Compute them in statements before it.
 - Two calls in one `gather` cannot share a value that one of them changes. In `gather_all`, return new values.

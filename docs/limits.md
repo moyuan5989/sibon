@@ -51,6 +51,10 @@ write `all(x >= 0 for x in xs)` in the contract.
 - The contract of a capability is an assumption, also the claim that every call ends. `adder check` lists the functions that
   rely on it. `guarded` checks the answers of a host, but not how long they take.
 - A capability has no state in a proof. That a read gives what was written before cannot be said.
+- `calls(c.m)` says what a function asked for, not what happened in the world: a call can fail after its effect.
+- A contract cannot compare the order of calls of two methods. An `assert` between them can. Nothing is known about how many
+  calls the children of `gather` make together if they share a capability.
+- `guarded` does not check contracts about calls. They are statements about proved code.
 - Nothing is proved about cancellation, timeouts and the time a call takes.
 
 ## Ownership
