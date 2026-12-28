@@ -221,6 +221,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("C413", "def f(a: str, b: str) -> bool:\n    return a or b", "def f(a: bool, b: bool) -> bool:\n    return a or b"),
     ("S414", "def f(s: str) -> str:\n    return s.center(3)", "def f(s: str) -> str:\n    return s.upper()"),
     ("S414", "def f(c: Circle) -> int:\n    return c.side", "def f(c: Circle) -> int:\n    return c.radius"),
+    ("S414", "def f(c: Circle) -> int:\n    return c.radius()", "def f(c: Circle) -> int:\n    return c.radius"),
     ("S414", "def f(xs: Sequence[int]) -> None:\n    xs[0] = 1", "def f(xs: Mut[list[int]]) -> None:\n    xs[0] = 1"),
     ("S414", "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return len(e.args)",
      "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return e.retry_after"),

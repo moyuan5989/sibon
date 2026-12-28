@@ -6,6 +6,7 @@ sees a single module. A definition gets another name if a different module uses 
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -28,6 +29,7 @@ class Program(SourceFile):
     """
     parts: tuple[SourceFile, ...] = ()
     origins: dict[tuple[int, str, int], int] = field(default_factory=dict[tuple[int, str, int], int])
+    names: dict[str, str] = field(default_factory=dict[str, str], compare=False)     # what a user calls a definition with another name
 
     @cached_property
     def _first_lines(self) -> list[int]:
@@ -59,8 +61,12 @@ class Program(SourceFile):
         bodies: list[list[ast.stmt]] = [[] for _ in self.parts]
         for stmt in tree.body:
             bodies[self._part(stmt.lineno)].append(stmt)
-        tree.body = _join(bodies, self.origins)
+        tree.body, renamed = _join(bodies, self.origins)
+        self.names = {new: name if number is None else f"{Path(self.parts[number].path).stem}.{name}" for new, (number, name) in renamed.items()}
         return tree
+
+    def shown(self, text: str) -> str:
+        return re.sub(r"[^\W\d]\w*", lambda found: self.names.get(found[0], found[0]), text) if self.names else text
 
 
 def parts(src: SourceFile) -> tuple[SourceFile, ...]:
@@ -240,7 +246,8 @@ def _identifiers(body: Iterable[ast.stmt]) -> set[str]:
 type _Definition = tuple[int | str, str]            # the number of a module of the program, or the name of a library, and a name
 
 
-def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int]) -> list[ast.stmt]:
+def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int]) -> tuple[list[ast.stmt], dict[str, tuple[int | None, str]]]:
+    """The statements of all modules. Also the new names, each with its module and old name; an import from a library has no module."""
     used = [_identifiers(body) for body in bodies]
     bound: list[dict[str, _Definition]] = []            # what the top-level names of each module refer to
     for number, body in enumerate(bodies):
@@ -254,6 +261,7 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
         bound.append(names)
     final: dict[_Definition, str] = {}
     imported: list[dict[str, str]] = [{} for _ in bodies]       # new names for what a module imports from a library
+    renamed: dict[str, tuple[int | None, str]] = {}
     taken = set[str]().union(*used)
     for number, body in enumerate(bodies):
         own = [n for stmt in body for n in _defined(stmt)]
@@ -266,6 +274,7 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
                     suffix += 1
                     chosen = f"{name}_{suffix}"
                 taken.add(chosen)
+                renamed[chosen] = (number if name in own else None, name)
             if name in own:
                 final[definition] = chosen
             else:
@@ -291,7 +300,7 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
             renamer.top_level(stmt)
             joined.append(stmt)
         vocabulary |= added
-    return joined
+    return joined, renamed
 
 
 class _Renamer(ast.NodeVisitor):

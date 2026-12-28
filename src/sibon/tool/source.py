@@ -97,6 +97,10 @@ class SourceFile:
         """Sorts nodes in the order in which the program evaluates them when it starts."""
         return 0, getattr(node, "lineno")
 
+    def shown(self, text: str) -> str:
+        """A message with names as the user wrote them."""
+        return text
+
     def lines_of(self, file: str) -> list[str]:
         """The lines that the spans of a file refer to."""
         return self.lines

@@ -417,6 +417,8 @@ class Expressions:
         if isinstance(base, Union):
             advice = "test `is not None` first" if NONE in base.members else "narrow it with `isinstance` or `match`"
             self.report("S410", expr, f"`{self.text(expr.value)}` is `{show(base)}`; {advice}")
+        elif isinstance(base, Record) and any(f.name == expr.attr for f in self.module.records[base.name].fields):
+            self.report("S414", expr, f"`{expr.attr}` is a field of `{show(base)}`, not a method")
         else:
             known = sorted(self.module.records[base.name].methods) + [f.name for f in self.module.records[base.name].fields] \
                 if isinstance(base, Record) else ["name", "value"] if isinstance(base, Choice) else [*table.methods(base)]

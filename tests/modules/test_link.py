@@ -239,6 +239,35 @@ def g(names: list[str]) -> str:
     assert verdicts(src) == {"f": "proved", "g": "proved"}
 
 
+def test_messages_use_the_names_of_the_program(project: Path) -> None:
+    """Two modules define `Box`, so one of them has another name while it is checked."""
+    write(project, "shop/lid.py", """from dataclasses import dataclass
+from sibon import invariant
+
+
+@dataclass(slots=True)
+class Box:
+    n: int
+
+    @invariant
+    def fits(self) -> bool:
+        return self.n > 0
+
+
+def make(n: int) -> Box:
+    return Box(abs(n) + 1)
+""")
+    head = "from dataclasses import dataclass\nfrom shop.lid import make\n\n\n@dataclass(slots=True)\nclass Box:\n    text: str\n\n\n"
+    src = write(project, "shop/box.py", head + "def f() -> int:\n    return make(1).size\n")
+    assert [d.message for d in check(src)] == ["`lid.Box` has no operation `size`; it has fits, n"]
+    src = write(project, "shop/box.py", head + "def f() -> None:\n    box = make(1)\n    box.n = 0\n")
+    report, = prove(src, ["f"])
+    assert [(o.goal.text, o.example.what if o.example else "") for o in report.open] == \
+        [("lid.Box.fits", "makes box = lid.Box(n=0), for which lid.Box.fits is false")]
+    (claim, example), = run_contracts(src)["f"].failures
+    assert (claim.text, example.what) == ("lid.Box.fits", "makes box = lid.Box(n=0), for which lid.Box.fits is false")
+
+
 def test_modules_that_give_the_same_name_to_different_imports(project: Path) -> None:
     write(project, "shop/least.py", """from typing import Annotated
 from annotated_types import Ge as Bound

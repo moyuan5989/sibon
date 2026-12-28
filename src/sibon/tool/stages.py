@@ -4,10 +4,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
-from sibon.tool.diag import Diagnostic
+from sibon.tool.diag import Diagnostic, Fix
+from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, suggest
@@ -47,11 +49,30 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
     found = [d for part in parts(linked) for d in check_source(part)] or unresolved
     if found:
         return found
-    src = linked
-    typed = check_types(src)
-    if typed.diagnostics:
-        return list(typed.diagnostics)
-    return check_borrows(src, lower_module(src, typed).values())[0]
+    typed = check_types(linked)
+    found = list(typed.diagnostics) or check_borrows(linked, lower_module(linked, typed).values())[0]
+    return [replace(d, message=linked.shown(d.message), fix=d.fix if d.fix is None or _writable(linked, d.fix) else None) for d in found]
+
+
+def _writable(src: SourceFile, fix: Fix) -> bool:
+    """Whether a fix uses only names that the module has."""
+    return all(src.shown(e.text) == e.text for e in fix.edits)
+
+
+def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
+    failures = tuple((replace(c, text=src.shown(c.text)), Counterexample(src.shown(e.call), src.shown(e.what))) for c, e in outcome.failures)
+    return replace(outcome, failures=failures, unfinished=None if outcome.unfinished is None else src.shown(outcome.unfinished))
+
+
+def _shown(src: SourceFile, report: Report) -> Report:
+    """With the names that the user knows."""
+    def call(example: Counterexample | None) -> Counterexample | None:
+        return None if example is None else Counterexample(src.shown(example.call), src.shown(example.what))
+
+    left = tuple(replace(o, goal=replace(o.goal, text=src.shown(o.goal.text)), example=call(o.example)) for o in report.open)
+    return replace(report, open=left, relies_on=tuple(map(src.shown, report.relies_on)), trusts=tuple(map(src.shown, report.trusts)),
+                   reason=src.shown(report.reason), fails=call(report.fails),
+                   unfinished=None if report.unfinished is None else src.shown(report.unfinished))
 
 
 def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
@@ -59,7 +80,7 @@ def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
     with deep_recursion():
         src = load_imports(src)[0]
         typed = check_types(src)
-        return refute(src, typed, verify(src, typed, only))
+        return [_shown(src, r) for r in refute(src, typed, verify(src, typed, only))]
 
 
 def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> list[Report]:
@@ -68,7 +89,7 @@ def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> lis
         linked = load_imports(src)[0]
         typed = check_types(linked)
         only = {n for n, fn in typed.module.written.items() if linked.owns(fn.node) and linked.span(fn.node).line in lines}
-        return refute(linked, typed, verify(linked, typed, only | {MODULE} if constants else only))
+        return [_shown(linked, r) for r in refute(linked, typed, verify(linked, typed, only | {MODULE} if constants else only))]
 
 
 def imported(src: SourceFile) -> list[str]:
@@ -101,7 +122,8 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
-        outcomes = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])
+        outcomes = [_shown_outcome(src, o) for o in
+                    search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")
                for n, fn in functions.items()}
     return skipped | dict(zip(names, outcomes, strict=True))
