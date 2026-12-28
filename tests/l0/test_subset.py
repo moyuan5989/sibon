@@ -38,6 +38,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S104", "from sibon import requires as req\n", "alias of sibon vocabulary"),
     ("S104", "from sibon import nothing_here\n", "not exported"),
     ("S104", "import sibon\n", "plain import of sibon"),
+    ("S104", "from __future__ import annotations as SPEC\n", "a future import with another name"),
     ("S104", "from dataclasses import clone\n", "no such name in the module"),
     ("S105", "def f(x: int) -> int:\n    return hash(x)\n", "hash"),
     ("S105", "def f(x: int) -> bool:\n    return type(x) == int\n", "type()"),

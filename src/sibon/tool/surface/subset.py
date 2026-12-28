@@ -403,6 +403,8 @@ class SubsetChecker:
         if node.level > 0:
             return
         if module == "__future__" and all(a.name == "annotations" for a in node.names):
+            if any(a.asname is not None for a in node.names):
+                self.report("S104", node, "import `annotations` under its own name")
             return
         if not self._check_module_name(module, node):
             return
