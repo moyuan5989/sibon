@@ -11,6 +11,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from importlib import metadata, resources
 from pathlib import Path
@@ -24,7 +25,7 @@ from adder.tool.stages import advise, check, prove, run_contracts
 from adder.tool.suggest import Advice
 from adder.tool.surface import fixes
 from adder.tool.vc.module import MODULE
-from adder.tool.vc.solver import SolverMissing
+from adder.tool.vc.solver import SolverMissing, remembering
 from adder.tool.vc.verify import ACCEPTED, Report
 
 MAX_FIX_ROUNDS = 200
@@ -68,6 +69,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     if args.suggest and args.level != "L3":
         print("--suggest needs --level L3", file=sys.stderr)
         return 2
+    with remembering() if args.level == "L3" and not args.no_cache else nullcontext():
+        return _check(args)
+
+
+def _check(args: argparse.Namespace) -> int:
     all_diags: list[Diagnostic] = []
     reports: list[tuple[Path, Report]] = []
     advice: dict[tuple[Path, str], Advice] = {}
@@ -322,6 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
     checking.add_argument("--level", choices=("L0", "L3"), default="L0", help="L3 also proves the contracts")
     checking.add_argument("--fn", action="append", metavar="NAME", help="with L3: verify only this function")
     checking.add_argument("--suggest", action="store_true", help="with L3: look for clauses that are missing in functions without a proof")
+    checking.add_argument("--no-cache", action="store_true", help="with L3: ask the solver again, also what it answered in earlier runs")
     checking.set_defaults(run=cmd_check)
 
     testing = sub.add_parser("test", help="run functions on small arguments and check their contracts")

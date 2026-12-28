@@ -528,6 +528,10 @@ search.py:12:1: add to this loop: invariant(wanted not in xs[:i])
 
 It guesses from the text of the loop and of the contract, and prints only what it has proved, so it never changes a verdict.
 
+The solver's answers are kept in `~/.cache/adder` (or `ADDER_CACHE_DIR`), and a question that was answered before is not asked
+again. The key is the whole question with the version of Z3, so a change of the code, of the checker or of Z3 asks again.
+Whoever can write to that file can make a function look proved. Use `--no-cache` where that matters, such as in CI.
+
 `f is proved if these functions are: g` names functions of other modules. Check the whole package to see their verdicts.
 
 ## Ordinary Python on either side

@@ -65,6 +65,7 @@ write `all(x >= 0 for x in xs)` in the contract.
 
 ## Running
 
+- The cache of the solver's answers is trusted. `adder check --level L3 --no-cache` does without it.
 - `adder test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
 - `guarded` checks all arguments, so it takes time proportional to their size.
 - Proofs are not cached. A module is verified again each time.

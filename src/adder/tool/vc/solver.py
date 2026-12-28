@@ -5,12 +5,15 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeIs
 
+from adder.tool.vc.cache import Cache, opened
 from adder.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
 )
@@ -204,23 +207,56 @@ class QueryError(Exception):
 
 def solve(text: str) -> Answer:
     """Run Z3 on a script. A crash of the solver proves nothing."""
+    return run(text)[0]
+
+
+def run(text: str) -> tuple[Answer, bool]:
+    """The answer, and whether the solver would give it again: a crash and a timeout depend on the machine."""
     try:
         done = subprocess.run([find_solver(), "-in", "-smt2"], input=text, capture_output=True, text=True, timeout=SECONDS)
     except subprocess.TimeoutExpired:
-        return "unknown"
+        return "unknown", False
     lines = done.stdout.splitlines()
     error = next((line for line in lines if line.startswith("(error")), None)
     if error is not None:
         if any(word in error for word in ("declar", "unknown constant", "unknown sort", "parse", "unexpected", "invalid", "mismatch")):
             raise QueryError(error)
-        return "unknown"
+        return "unknown", False
     if done.returncode != 0 or not lines:
-        return "unknown"
+        return "unknown", False
     if lines[0] == "unsat":
-        return "proved"
-    return "unproved" if lines[0] == "sat" or "incomplete" in done.stdout else "unknown"
+        return "proved", True
+    return "unproved" if lines[0] == "sat" or "incomplete" in done.stdout else "unknown", True
+
+
+_cache: ContextVar[Cache | None] = ContextVar("_cache", default=None)
+
+
+@contextmanager
+def remembering() -> Generator[None]:
+    """Use the answers of earlier runs, and keep the new ones."""
+    version = subprocess.run([find_solver(), "--version"], capture_output=True, text=True, check=False).stdout
+    with opened(version) as cache:
+        token = _cache.set(cache)
+        try:
+            yield
+        finally:
+            _cache.reset(token)
 
 
 def solve_all(texts: Sequence[str]) -> list[Answer]:
+    cache = _cache.get()
+    found: dict[str, Answer] = {}
+    if cache is not None:
+        found.update((text, answer) for text, answer in cache.find(dict.fromkeys(texts)).items() if _is_answer(answer))
+    left = [text for text in dict.fromkeys(texts) if text not in found]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return list(pool.map(solve, texts))
+        new = dict(zip(left, pool.map(run, left), strict=True))
+    if cache is not None:
+        cache.add({text: answer for text, (answer, lasting) in new.items() if lasting})
+    found.update((text, answer) for text, (answer, _) in new.items())
+    return [found[text] for text in texts]
+
+
+def _is_answer(text: str) -> TypeIs[Answer]:
+    return text in ("proved", "unproved", "unknown")

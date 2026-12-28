@@ -21,6 +21,8 @@
   equal to itself also if it contains dictionaries. Whether a function is proved depends less on the rest of the package.
 - `field(default_factory=dict[str, int])`, with the type of the field. An undefined name is reported once.
 - `examples/reservations`: an application with several modules and its host.
+- `adder check --level L3` keeps the solver's answers in `~/.cache/adder`, so a second run asks only about what changed.
+  `--no-cache` asks everything again.
 - The license is Apache-2.0. `adder rules` and the JSON diagnostics no longer have a `design` field.
 - Fixed: in a union such as `int | Annotated[int, Ge(5)]`, the condition was assumed for every `int`, so false contracts could
   be proved. Such unions are now rejected with `S405`.
