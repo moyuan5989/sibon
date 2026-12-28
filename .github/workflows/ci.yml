@@ -11,10 +11,10 @@ jobs:
       - run: .venv/bin/pyright
       - run: .venv/bin/mypy src examples tests
       - run: .venv/bin/python -m pytest
-      - run: .venv/bin/adder check --syntax-only examples conformance/accept conformance/seeds
-      - run: .venv/bin/adder check examples conformance/seeds
-      - run: .venv/bin/adder check --level L3 --no-cache examples
+      - run: .venv/bin/sibon check --syntax-only examples conformance/accept conformance/seeds
+      - run: .venv/bin/sibon check examples conformance/seeds
+      - run: .venv/bin/sibon check --level L3 --no-cache examples
       - run: uv build --wheel
       - run: uv venv --python 3.15 clean
       - run: uv pip install --python clean/bin/python dist/*.whl
-      - run: clean/bin/adder check --level L3 --no-cache examples
+      - run: clean/bin/sibon check --level L3 --no-cache examples

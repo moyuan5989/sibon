@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: target-index-order
 # title: a target index sees the stores of the targets before it
 # run: main()

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 """Places that are reached in two ways: views, indices that change, and values that are handed over by a call that raises."""
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, ensures, old, raises, requires
-from adder.aio import gather
+from sibon import SPEC, Mut, Own, ensures, old, raises, requires
+from sibon.aio import gather
 
 
 @dataclass(slots=True)

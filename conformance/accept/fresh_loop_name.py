@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: fix-A11
 # title: keep the last element in a separate variable
 # run: last((1, 2, 3))

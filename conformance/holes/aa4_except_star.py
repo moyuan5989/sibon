@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AA4
 # title: except* hands the handler an exception group
 # cause: representation

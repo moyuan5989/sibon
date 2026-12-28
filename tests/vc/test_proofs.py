@@ -5,24 +5,24 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.cli import main
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
-from adder.tool.vc.verify import Report
+from sibon.tool.cli import main
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
+from sibon.tool.vc.verify import Report
 from fuzz_proofs import false_claim
 
 ROOT = Path(__file__).resolve().parents[2]
 CORRECT = [*sorted((ROOT / "conformance" / "proofs").glob("*.py")), ROOT / "examples" / "search.py", ROOT / "examples" / "pricing.py",
            ROOT / "examples" / "orders.py"]
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
 from annotated_types import Ge, MinLen
 
-from adder import SPEC, Mut, decreases, ensures, implies, invariant, mutating, old, raises, requires
+from sibon import SPEC, Mut, decreases, ensures, implies, invariant, mutating, old, raises, requires
 
 
 """
@@ -50,8 +50,8 @@ def test_correct_programs_are_proved(path: Path) -> None:
 
 
 COMMON_SUBSEQUENCE = '''\
-# adder: 2027
-from adder import SPEC, decreases, ensures, ghost, invariant, lemma, requires
+# sibon: 2027
+from sibon import SPEC, decreases, ensures, ghost, invariant, lemma, requires
 
 
 @ghost
@@ -132,7 +132,7 @@ PLANTED = {
 
 
 def test_planted_faults_are_rejected() -> None:
-    found = reports("# adder: 2027\n" + (ROOT / "conformance" / "buggy.py").read_text())
+    found = reports("# sibon: 2027\n" + (ROOT / "conformance" / "buggy.py").read_text())
     assert {n: open_goals(r) for n, r in found.items() if r.verdict != "proved"} == PLANTED
     assert [n for n, r in found.items() if r.verdict == "unproved"] == ["lower_bound_weak_invariant"]
     assert all(o.example is not None for r in found.values() if r.verdict == "refuted" for o in r.open)
@@ -640,8 +640,8 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
 
 def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     good, bad = tmp_path / "good.py", tmp_path / "bad.py"
-    good.write_text("# adder: 2027\ndef f(n: int) -> int:\n    return n // 2\n\n\ndef g(n: int) -> int:\n    return f(n)\n")
-    bad.write_text("# adder: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
+    good.write_text("# sibon: 2027\ndef f(n: int) -> int:\n    return n // 2\n\n\ndef g(n: int) -> int:\n    return f(n)\n")
+    bad.write_text("# sibon: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
     assert run(capsys, str(good)) == (0, "")
     assert run(capsys, "--fn", "g", str(good)) == (0, f"{good}:6:1: g is proved if these functions are: f\n")
     assert run(capsys, "--fn", "h", str(good)) == (2, "")
@@ -655,9 +655,9 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
 
 def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     base, user = tmp_path / "base.py", tmp_path / "user.py"
-    good = "# adder: 2027\nfrom adder import SPEC, ensures\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n + 1\n"
+    good = "# sibon: 2027\nfrom sibon import SPEC, ensures\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n + 1\n"
     base.write_text(good)
-    user.write_text("# adder: 2027\nfrom base import f\ndef g(n: int) -> int:\n    return f(n)\n")
+    user.write_text("# sibon: 2027\nfrom base import f\ndef g(n: int) -> int:\n    return f(n)\n")
     assert run(capsys, str(user)) == (0, f"{user}:3:1: g is proved if these functions are: f\n")
     assert run(capsys, str(tmp_path)) == (0, "")
     base.write_text(good.replace("n + 1", "n"))
@@ -669,7 +669,7 @@ def test_directories(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeyp
     (tmp_path / ".hidden" / "code" / ".venv").mkdir(parents=True)
     (tmp_path / "elsewhere").mkdir()
     for folder in (".hidden/code", ".hidden/code/.venv"):
-        (tmp_path / folder / "bad.py").write_text("# adder: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
+        (tmp_path / folder / "bad.py").write_text("# sibon: 2027\ndef f(n: int) -> int:\n    return 2 // n\n")
     monkeypatch.chdir(tmp_path / "elsewhere")
     code, out = run(capsys, "../.hidden/code")
     assert code == 1 and out.count("refuted") == 1
@@ -678,8 +678,8 @@ def test_directories(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeyp
 
 def test_the_consequences_of_a_refuted_goal_are_not_reported() -> None:
     report = reports("""\
-# adder: 2027
-from adder import SPEC, decreases, ensures, invariant, requires
+# sibon: 2027
+from sibon import SPEC, decreases, ensures, invariant, requires
 
 
 def f(n: int) -> int:

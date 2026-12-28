@@ -1,7 +1,7 @@
 # Examples
 
 Every function here is proved, except the ones that stand for the outside world. Check them with
-`adder check --level L3 examples`.
+`sibon check --level L3 examples`.
 
 Start with these:
 

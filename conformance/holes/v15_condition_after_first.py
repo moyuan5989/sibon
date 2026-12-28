@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V15
 # title: the condition of `tuple[T, ...]` is checked for the first component of a fixed tuple only
 # cause: representation
@@ -9,7 +9,7 @@
 # cpython: 2
 # model: 1
 from typing import Literal
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 def f() -> int:
     if SPEC:

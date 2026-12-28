@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 """Integers: every function is proved."""
 from typing import Annotated
 
 from annotated_types import Ge, Le, Lt
 
-from adder import SPEC, decreases, ensures, ghost, implies, invariant, lemma, raises, requires
+from sibon import SPEC, decreases, ensures, ghost, implies, invariant, lemma, raises, requires
 
 LIMIT = 100
 WIDTH = LIMIT // 7 + 1

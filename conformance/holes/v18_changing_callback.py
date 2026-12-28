@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V18
 # title: a method that changes its object is passed as a function value
 # cause: non-name-reference
@@ -10,8 +10,8 @@
 # model: 0
 from collections.abc import Callable
 from dataclasses import dataclass
-from adder.aio import gather_all
-from adder import SPEC, ensures, mutating
+from sibon.aio import gather_all
+from sibon import SPEC, ensures, mutating
 
 @dataclass(slots=True)
 class Counter:

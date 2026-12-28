@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: construct-after-reading
 # title: a tuple takes over a list after all its parts are evaluated
 # run: main()

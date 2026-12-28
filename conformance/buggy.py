@@ -1,5 +1,5 @@
 """Planted faults: each one should be rejected, and the triage should say why."""
-from adder import SPEC, decreases, ensures, invariant, requires
+from sibon import SPEC, decreases, ensures, invariant, requires
 
 
 def is_sorted(xs: tuple[int, ...]) -> bool:

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AH3
 # title: StopIteration cannot cross a coroutine frame
 # cause: builtin-table
@@ -8,7 +8,7 @@
 # run: head_or((), 7)
 # cpython: raises RuntimeError
 # model: 7
-from adder import SPEC, ensures, raises
+from sibon import SPEC, ensures, raises
 
 
 def head(xs: tuple[int, ...]) -> int:

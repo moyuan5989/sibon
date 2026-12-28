@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def apply_events(events: list[str]) -> str:
     moves = {('new', 'pay'): 'paid', ('new', 'cancel'): 'cancelled', ('paid', 'ship'): 'shipped',
              ('paid', 'refund'): 'refunded', ('shipped', 'deliver'): 'delivered'}

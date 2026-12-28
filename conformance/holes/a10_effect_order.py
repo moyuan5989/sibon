@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A10
 # title: order of effects inside one statement on exception exits
 # cause: effect-order
@@ -8,7 +8,7 @@
 # run: pair([0, 0], 0, 5)
 # cpython: raises IndexError, after xs[0] was assigned
 # model: must match CPython once the order is specified
-from adder import Mut
+from sibon import Mut
 
 
 def pair(xs: Mut[list[int]], i: int, j: int) -> None:

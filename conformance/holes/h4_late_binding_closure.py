@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H4
 # title: a closure captures a loop-body variable, CPython binds late
 # cause: non-name-reference

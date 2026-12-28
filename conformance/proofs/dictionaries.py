@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 """Dictionaries: every function is proved."""
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, clone, decreases, done, ensures, implies, invariant, old, raises, requires
+from sibon import SPEC, Mut, clone, decreases, done, ensures, implies, invariant, old, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

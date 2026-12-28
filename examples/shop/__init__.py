@@ -1,1 +1,1 @@
-"""A small Adder package."""
+"""A small Sibon package."""

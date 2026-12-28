@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A1b
 # title: augmented assignment stores into a row its right-side call replaced
 # cause: non-name-reference
@@ -8,7 +8,7 @@
 # run: run()
 # cpython: [[0]]
 # model: [[6]] in Python's order, [[1]] with the call hoisted
-from adder import Mut
+from sibon import Mut
 
 
 def reset(rows: Mut[list[list[int]]]) -> int:

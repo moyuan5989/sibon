@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 """Bit operations, ranges with a step, nested comprehensions, sorting by a key, and recursion on a tree."""
 from collections.abc import Callable
 from dataclasses import dataclass

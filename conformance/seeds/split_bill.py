@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def split_bill(total: int, people: int) -> list[int]:
     if people < 1 or total < 0:
         raise ValueError('bad')

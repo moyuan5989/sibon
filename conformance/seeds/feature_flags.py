@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def enabled(flag: str, user_id: int, rules: dict[str, tuple[int, list[int]]]) -> bool:
     if flag not in rules:
         return False

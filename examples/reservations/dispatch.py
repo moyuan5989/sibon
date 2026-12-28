@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 """Sending orders out. The warehouse is a service that is sometimes not there."""
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, calls, done, ensures, implies, invariant, mutating, old, raises, requires
 from reservations.book import Book, Closed, UnknownOrder
 from reservations.model import Order, State, amount
+from sibon import SPEC, Capability, Mut, calls, done, ensures, implies, invariant, mutating, old, raises, requires
 
 
 class Unavailable(Exception):

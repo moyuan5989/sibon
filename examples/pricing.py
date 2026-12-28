@@ -1,11 +1,11 @@
-# adder: 2027
+# sibon: 2027
 """Pure business logic: money as integer cents, records as frozen dataclasses."""
 from dataclasses import dataclass
 from typing import Annotated
 
 from annotated_types import Ge, Le
 
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 type Cents = Annotated[int, Ge(0)]
 type Percent = Annotated[int, Ge(0), Le(100)]

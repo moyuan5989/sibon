@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def loyalty_tier(purchases: list[int]) -> str:
     total = sum(purchases)
     count = sum(1 for p in purchases if p > 0)

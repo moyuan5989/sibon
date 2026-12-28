@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """Fields whose type a contract narrows, and that the function changes."""
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, ensures, mutating, old, raises, requires
+from sibon import SPEC, Mut, ensures, mutating, old, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

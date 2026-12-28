@@ -5,7 +5,7 @@
 import sys
 
 import payout
-from adder.guard import guarded
+from sibon.guard import guarded
 
 # The proof of `split` holds for the arguments that it accepts, so check them where they come from unverified code.
 split = guarded(payout.split)

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R12
 # title: a returned call changes the dictionary that the loop iterates over
 # cause: effect-order
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: raises RuntimeError
 # model: 22
-from adder import SPEC, Mut, raises
+from sibon import SPEC, Mut, raises
 
 
 def push(d: Mut[dict[int, int]]) -> int:

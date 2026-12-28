@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V5
 # title: `None in text` is not False but an error
 # cause: builtin-table

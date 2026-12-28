@@ -1,0 +1,262 @@
+"""Goals as SMT-LIB text, and the Z3 process that decides them."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial
+from pathlib import Path
+from typing import Literal, TypeIs
+
+from sibon.tool.vc.cache import Cache, opened
+from sibon.tool.vc.terms import (
+    BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
+)
+from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
+
+# proved: the negation is unsatisfiable. unproved: the solver ran out of ideas. unknown: it ran out of resources.
+type Answer = Literal["proved", "unproved", "unknown"]
+
+RESOURCES = 4_000_000                       # the same on every machine, unlike a time limit
+SECONDS = 60                                # only against a solver that does not count its resources
+_PREAMBLE = f"""(set-option :auto_config false)
+(set-option :smt.mbqi false)
+(set-option :rlimit {RESOURCES})
+"""
+# Of the methods for products of unknowns, this one takes the most, and most goals do without it.
+_CHEAPER = "(set-option :smt.arith.nl.grobner false)\n"
+
+
+class SolverMissing(Exception):
+    """Z3 is not installed."""
+
+
+def find_solver() -> str:
+    beside = Path(sys.executable).with_name("z3")
+    found = str(beside) if beside.exists() else shutil.which("z3")
+    if found is None:
+        raise SolverMissing("Z3 is needed to check proofs; install the package `z3-solver`")
+    return found
+
+
+def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None,
+          *, unfold: bool = True) -> str:
+    """A script that is unsatisfiable exactly if the facts imply the claim.
+
+    `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
+    "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
+    the definitions of recursive functions; without them it depends on lemmas.
+    """
+    assertions = [*facts, not_(claim)]
+    if before == "unproved":
+        assertions = [_unfolded_too(theory, t) for t in assertions]
+    assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
+    axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
+    terms = [*(a.formula for a in axioms), *assertions]
+    rename = _Names()
+    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, rename) \
+        + "".join(f"(assert {smt(t, rename)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
+
+
+def _unfolded_too(theory: Theory, fact: Term) -> Term:
+    """The fact, where a pattern with `f` also matches the calls of `f` that can be unfolded less often."""
+    done: dict[Term, Term] = {}
+
+    def visit(t: Term) -> Term:
+        if t.kind == "var" or not t.args:
+            return t
+        if t not in done:
+            patterns = list(t.patterns)
+            for depth in range(UNFOLDINGS - 1, -1, -1):
+                rule = partial(_less, theory, depth)
+                lower = [tuple(rewrite(p, rule) for p in pattern) for pattern in t.patterns]
+                patterns += [p for p in lower if p not in patterns]
+            done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, tuple(patterns))
+        return done[t]
+
+    return visit(fact)
+
+
+def _less(theory: Theory, depth: int, call: Term) -> Term | None:
+    name = f"{call.op}.{depth}"
+    return Term(name, call.args, call.sort) if call.op.startswith("fn.") and name in theory.functions else None
+
+
+def _mention(theory: Theory, term: Term) -> Term:
+    """A fact that says nothing about a term. An equation with a new constant would do, but Z3 removes it."""
+    name = f"mentioned.{term.sort}"
+    if name not in theory.functions:
+        theory.declare(name, (term.sort,), BOOL)
+    return theory.call(name, term)
+
+
+def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
+    """The closed terms that Z3 does not match triggers against: those below quantifiers, and those in the definition
+    of a constant, which it replaces by the definition, also below quantifiers."""
+    found: dict[Term, None] = {}
+    seen: set[Term] = set()
+
+    def visit(term: Term, below: bool) -> None:
+        if below and term.op in theory.functions and term.args and not variables(term):
+            found.setdefault(term)
+        elif term.args and term not in seen:
+            if below:
+                seen.add(term)
+            for arg in term.args:
+                visit(arg, below or bool(term.bound))
+
+    for assertion in assertions:
+        visit(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
+    return list(found)
+
+
+def _at_the_ends(claim: Term) -> list[Term]:
+    """The patterns of the quantifiers in a claim, for the first and the last number of a range.
+
+    A step of a loop adds one number to a range, and often nothing else says to look at it.
+    """
+    found: dict[Term, None] = {}
+    for term in subterms([claim]):
+        for x in term.bound:
+            body = term.args[0]
+            uses = [t for pattern in term.patterns for t in pattern if variables(t) == (x,)]
+            for end in _ends(x, body.args[0] if body.op == "=>" else body) if uses else ():
+                found.update(dict.fromkeys(substitute(t, {x: end}) for t in uses))
+    return list(found)
+
+
+def _ends(x: Term, guard: Term) -> list[Term]:
+    """The closed bounds of `x` in a conjunction, both inclusive."""
+    found: list[Term] = []
+    for fact in conjuncts(guard):
+        if fact.op not in ("<=", "<"):
+            continue
+        low, high = fact.args
+        strict = int(fact.op == "<")
+        for side, other, inwards in ((high, low, strict), (low, high, -strict)):
+            place = offset(side, x)
+            if place is not None and not variables(other) and not variables(place[1]):
+                sign, rest = place
+                end = other + inwards
+                found.append(end - rest if sign == 1 else rest - end)
+    return found
+
+
+class _Names:
+    """Printed names. What has a number gets it by its first use, so that an edit elsewhere does not change a query."""
+
+    def __init__(self) -> None:
+        self.numbers: dict[str, str] = {}
+
+    def __call__(self, name: str) -> str:
+        kind, separator, _ = name.partition("!") if "!" in name else name.partition(".")
+        if separator == "!" or kind in ("image", "function", "text"):
+            name = self.numbers.setdefault(name, f"{kind}{separator}{len(self.numbers) + 1}")
+        return symbol(name)
+
+
+def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str], str]) -> str:
+    functions: dict[str, tuple[tuple[str, ...], str]] = {}
+    constants: dict[str, str] = {}
+    sorts: dict[str, None] = {}
+    constructors = {c.name for cases in theory.datatypes.values() for c in cases}
+
+    def use(sort: str) -> None:
+        if sort in sorts:
+            return
+        sorts[sort] = None
+        for case in theory.datatypes.get(sort, ()):
+            for _, inner in case.fields:
+                use(inner)
+
+    for term in subterms(terms):
+        use(term.sort)
+        for variable in term.bound:
+            use(variable.sort)
+        if term.kind != "app":
+            continue
+        if term.op in theory.functions:
+            functions[term.op] = theory.functions[term.op]
+        elif not term.args and term not in (TRUE, FALSE) and value_of(term) is None and term.op not in constructors:
+            constants[term.op] = term.sort
+    for args, result in functions.values():
+        for sort in (*args, result):
+            use(sort)
+    lines = [f"(declare-sort {symbol(s)} 0)" for s in sorted(sorts) if s in theory.elements or s in theory.maps or s in theory.sets
+             or s in theory.arrows or s in theory.abstract]
+    data = [s for s in sorted(sorts) if s in theory.datatypes]
+    if data:
+        shapes = " ".join("(" + " ".join(
+            "(" + " ".join([symbol(c.name), *(f"({symbol(f)} {symbol(s)})" for f, s in c.fields)]) + ")"
+            for c in theory.datatypes[sort]) + ")" for sort in data)
+        lines.append(f"(declare-datatypes ({' '.join(f'({symbol(s)} 0)' for s in data)}) ({shapes}))")
+    lines += [f"(declare-fun {rename(n)} ({' '.join(symbol(a) for a in args)}) {symbol(result)})"
+              for n, (args, result) in functions.items()]
+    lines += [f"(declare-const {rename(n)} {symbol(sort)})" for n, sort in constants.items()]
+    return "\n".join(lines) + "\n"
+
+
+class QueryError(Exception):
+    """Z3 rejects the text of a query, which is a defect of this package."""
+
+
+def solve(text: str) -> Answer:
+    """Run Z3 on a script. A crash of the solver proves nothing."""
+    return run(text)[0]
+
+
+def run(text: str) -> tuple[Answer, bool]:
+    """The answer, and whether the solver would give it again: a crash and a timeout depend on the machine."""
+    try:
+        done = subprocess.run([find_solver(), "-in", "-smt2"], input=text, capture_output=True, text=True, timeout=SECONDS)
+    except subprocess.TimeoutExpired:
+        return "unknown", False
+    lines = done.stdout.splitlines()
+    error = next((line for line in lines if line.startswith("(error")), None)
+    if error is not None:
+        if any(word in error for word in ("declar", "unknown constant", "unknown sort", "parse", "unexpected", "invalid", "mismatch")):
+            raise QueryError(error)
+        return "unknown", False
+    if done.returncode != 0 or not lines:
+        return "unknown", False
+    if lines[0] == "unsat":
+        return "proved", True
+    return "unproved" if lines[0] == "sat" or "incomplete" in done.stdout else "unknown", True
+
+
+_cache: ContextVar[Cache | None] = ContextVar("_cache", default=None)
+
+
+@contextmanager
+def remembering() -> Generator[None]:
+    """Use the answers of earlier runs, and keep the new ones."""
+    version = subprocess.run([find_solver(), "--version"], capture_output=True, text=True, check=False).stdout
+    with opened(version) as cache:
+        token = _cache.set(cache)
+        try:
+            yield
+        finally:
+            _cache.reset(token)
+
+
+def solve_all(texts: Sequence[str]) -> list[Answer]:
+    cache = _cache.get()
+    found: dict[str, Answer] = {}
+    if cache is not None:
+        found.update((text, answer) for text, answer in cache.find(dict.fromkeys(texts)).items() if _is_answer(answer))
+    left = [text for text in dict.fromkeys(texts) if text not in found]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        new = dict(zip(left, pool.map(run, left), strict=True))
+    if cache is not None:
+        cache.add({text: answer for text, (answer, lasting) in new.items() if lasting})
+    found.update((text, answer) for text, (answer, _) in new.items())
+    return [found[text] for text in texts]
+
+
+def _is_answer(text: str) -> TypeIs[Answer]:
+    return text in ("proved", "unproved", "unknown")

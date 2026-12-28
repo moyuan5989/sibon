@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """Generic functions: proved once, for every type."""
 from collections.abc import Callable, Sequence
 
-from adder import SPEC, done, ensures, invariant
+from sibon import SPEC, done, ensures, invariant
 
 
 def position[T](xs: Sequence[T], wanted: T) -> int | None:

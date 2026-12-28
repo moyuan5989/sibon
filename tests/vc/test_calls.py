@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
 
 CORPUS = (Path(__file__).resolve().parents[2] / "conformance" / "proofs" / "calls.py").read_text()
 

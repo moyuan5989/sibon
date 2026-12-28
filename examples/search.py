@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Loops: invariants and termination measures sit in an `if SPEC:` block at the loop head."""
-from adder import SPEC, decreases, done, ensures, invariant, requires
+from sibon import SPEC, decreases, done, ensures, invariant, requires
 
 
 def is_sorted(xs: tuple[int, ...]) -> bool:

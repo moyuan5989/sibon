@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def lock_state(code: str, entries: list[str]) -> str:
     state = 'locked'
     fails = 0

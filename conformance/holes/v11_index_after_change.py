@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V11
 # title: a change is written back through an index that the call itself has changed
 # cause: effect-order
@@ -9,8 +9,8 @@
 # cpython: raises IndexError
 # model: 0
 from dataclasses import dataclass
-from adder import SPEC, Mut, ensures
-from adder.aio import gather
+from sibon import SPEC, Mut, ensures
+from sibon.aio import gather
 
 @dataclass(slots=True)
 class P:

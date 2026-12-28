@@ -11,13 +11,13 @@ from textwrap import indent
 from typing import Any
 
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal
 from annotated_types import Ge, Le
-from adder import SPEC, Mut, Own, decreases, ensures, invariant, lemma, mutating, old, raises, requires
-from adder.aio import gather, gather_all
+from sibon import SPEC, Mut, Own, decreases, ensures, invariant, lemma, mutating, old, raises, requires
+from sibon.aio import gather, gather_all
 """
 
 

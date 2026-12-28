@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Sets: every function is proved."""
 from dataclasses import dataclass
 from enum import Enum
 
-from adder import SPEC, Mut, done, ensures, implies, invariant, old, raises, requires
+from sibon import SPEC, Mut, done, ensures, implies, invariant, old, raises, requires
 
 
 class Role(Enum):

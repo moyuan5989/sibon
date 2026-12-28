@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R8
 # title: a default tuple contains a list
 # cause: non-name-reference
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: (1, 2)
 # model: (1, 1)
-from adder import Own
+from sibon import Own
 
 
 def f(t: Own[tuple[list[int], int]] = ([], 0)) -> int:

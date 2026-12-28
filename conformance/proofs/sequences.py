@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Tuples and lists: every function is proved."""
-from adder import SPEC, Mut, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
+from sibon import SPEC, Mut, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
 
 
 def is_sorted(xs: tuple[int, ...]) -> bool:

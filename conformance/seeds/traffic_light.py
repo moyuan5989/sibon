@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def light_after(seconds: int) -> str:
     if seconds < 0:
         raise ValueError('neg')

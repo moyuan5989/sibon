@@ -1,20 +1,20 @@
 # Language reference
 
 Version 0.2. This page says what the language has and what it means. For a first contact read the [README](../README.md);
-`adder rules CODE` explains a single diagnostic; [limits.md](limits.md) lists what is missing.
+`sibon rules CODE` explains a single diagnostic; [limits.md](limits.md) lists what is missing.
 
-A program that `adder check` accepts means what the same text means in Python 3.15. This page therefore describes what is
+A program that `sibon check` accepts means what the same text means in Python 3.15. This page therefore describes what is
 left out, what is added, and what has to be proved.
 
 ## Modules
 
-The first line of an Adder module is `# adder: 2027`. Files without that line are ordinary Python and are not checked.
+The first line of a Sibon module is `# sibon: 2027`. Files without that line are ordinary Python and are not checked.
 
 The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. An
-Adder module can import:
+Sibon module can import:
 
-- names from other Adder modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
-- `adder`, `adder.aio`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
+- names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
+- `sibon`, `sibon.aio`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
 
 All other libraries are imported inside the body of a `@trusted` function.
 
@@ -56,10 +56,10 @@ determine the type: `xs: list[int] = []`. A name keeps one type. Conditions are 
 ### Records and objects
 
 ```python
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass, field, replace
 
-from adder import SPEC, ensures, invariant, mutating, old, requires
+from sibon import SPEC, ensures, invariant, mutating, old, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,11 +102,11 @@ There is no inheritance. Use a union.
 ### Enums, unions and `match`
 
 ```python
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 from enum import Enum
 
-from adder import SPEC, ensures, requires
+from sibon import SPEC, ensures, requires
 
 
 class Unit(Enum):
@@ -146,10 +146,10 @@ A `match` covers every case; a missing one is an error. `isinstance(x, C)` and `
 ### Generic functions and classes
 
 ```python
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
 
-from adder import SPEC, done, ensures, invariant
+from sibon import SPEC, done, ensures, invariant
 
 
 def count_if[T](xs: list[T], keep: Callable[[T], bool]) -> int:
@@ -170,10 +170,10 @@ A type parameter stands for any immutable type without `None`. `T: Hashable` all
 type `T`. The function is proved once, for all types.
 
 ```python
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass, field
 
-from adder import SPEC, ensures, invariant, mutating, old
+from sibon import SPEC, ensures, invariant, mutating, old
 
 
 @dataclass(slots=True)
@@ -234,7 +234,7 @@ expressions, comprehensions, comparison chains in one direction, f-strings of `s
 There is no other builtin function or method.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
-  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `adder`.
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`. `tuple`: `count index`.
 - `dict`: `clear copy get items keys pop setdefault update values`, and `|`.
@@ -248,8 +248,8 @@ There is no other builtin function or method.
 A function raises only what its contract declares. Everything else that could be raised needs a proof that it is not.
 
 ```python
-# adder: 2027
-from adder import SPEC, ensures, raises
+# sibon: 2027
+from sibon import SPEC, ensures, raises
 
 
 class Unknown(Exception):
@@ -284,10 +284,10 @@ A function reaches the world outside only through a parameter whose class is a c
 has to implement; its methods have a contract and no body.
 
 ```python
-# adder: 2027
+# sibon: 2027
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, ensures, mutating, raises, requires
+from sibon import SPEC, Capability, Mut, ensures, mutating, raises, requires
 
 
 class Down(Exception):
@@ -332,10 +332,10 @@ parameter since the function started, in their order, with the ones that raised 
 Each has `args`, `ok`, and the `result`, which is `None` if the call raised.
 
 ```python
-# adder: 2027
+# sibon: 2027
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, calls, done, ensures, invariant, mutating, raises
+from sibon import SPEC, Capability, Mut, calls, done, ensures, invariant, mutating, raises
 
 
 class Unavailable(Exception):
@@ -372,17 +372,17 @@ def notify(mail: Mut[Mail], to: str, attempts: int) -> bool:
 - To prove that one thing happens before another, write `assert` between them: `assert len(calls(log.write)) == 1`.
 - The calls of functions that run together in `gather` are in an unknown order after the ones before it.
 
-The host is ordinary Python: any object with these methods. `guarded` from `adder.guard` also checks its answers against
+The host is ordinary Python: any object with these methods. `guarded` from `sibon.guard` also checks its answers against
 the contract.
 
 ## Async
 
 ```python
-# adder: 2027
+# sibon: 2027
 from typing import Protocol
 
-from adder import SPEC, Capability, ensures, raises
-from adder.aio import gather, gather_all
+from sibon import SPEC, Capability, ensures, raises
+from sibon.aio import gather, gather_all
 
 
 class Down(Exception):
@@ -451,8 +451,8 @@ A value of type `T` has no measure, because a generic function is proved once fo
 An expression that several clauses use can get a name above them:
 
 ```python
-# adder: 2027
-from adder import SPEC, Mut, ensures, old, raises
+# sibon: 2027
+from sibon import SPEC, Mut, ensures, old, raises
 
 
 def drop_last(xs: Mut[list[int]]) -> int:
@@ -475,8 +475,8 @@ Other `if SPEC:` blocks help the checker: `assert P` proves `P` and then uses it
 ensures, and new variables can hold ghost values. `assume(P)` is not proved. The checker counts it as an assumption.
 
 ```python
-# adder: 2027
-from adder import SPEC, ensures, ghost, invariant, lemma, requires
+# sibon: 2027
+from sibon import SPEC, ensures, ghost, invariant, lemma, requires
 
 
 @ghost
@@ -518,7 +518,7 @@ the proof; calling itself is the induction step.
 | `trusted` | the contract is an assumption |
 | `unsupported` | the verifier does not cover a construct |
 
-For `unproved` and `unknown`, `adder check --level L3 --suggest` looks for clauses that are missing: invariants and measures of
+For `unproved` and `unknown`, `sibon check --level L3 --suggest` looks for clauses that are missing: invariants and measures of
 the loops, and postconditions of the functions that are called.
 
 ```
@@ -529,7 +529,7 @@ search.py:12:1: add to this loop: invariant(wanted not in xs[:i])
 
 It guesses from the text of the loop and of the contract, and prints only what it has proved, so it never changes a verdict.
 
-The solver's answers are kept in `~/.cache/adder` (or `ADDER_CACHE_DIR`), and a question that was answered before is not asked
+The solver's answers are kept in `~/.cache/sibon` (or `SIBON_CACHE_DIR`), and a question that was answered before is not asked
 again. The key is the whole question with the version of Z3, so a change of the code, of the checker or of Z3 asks again.
 Whoever can write to that file can make a function look proved. Use `--no-cache` where that matters, such as in CI.
 
@@ -538,8 +538,8 @@ Whoever can write to that file can make a function look proved. Use `--no-cache`
 ## Ordinary Python on either side
 
 ```python
-# adder: 2027
-from adder import SPEC, ensures, raises, trusted
+# sibon: 2027
+from sibon import SPEC, ensures, raises, trusted
 
 
 @trusted
@@ -556,8 +556,8 @@ def read_amount(text: str) -> int:
 
 The body of a `@trusted` function is any Python. Its contract is an assumption: the call ends, has no visible effects,
 gives equal results for equal arguments, and raises nothing but the declared exceptions. Parameters and result are
-immutable values. `adder test --run-trusted` tests the contract against the real body.
+immutable values. `sibon test --run-trusted` tests the contract against the real body.
 
-Ordinary Python imports an Adder module like any other. `guarded(f)` from `adder.guard` checks the types and the
+Ordinary Python imports a Sibon module like any other. `guarded(f)` from `sibon.guard` checks the types and the
 `requires` clauses of every call, and raises `BrokenContract` instead of making a call that no proof covers. For an async
 function it does so when the coroutine starts to run. Functions that are passed as arguments are not checked.

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.source import SourceFile
+from sibon.tool.source import SourceFile
 from fuzz_proofs import functions_of, queries
 
 CONFORMANCE = Path(__file__).parents[2] / "conformance"

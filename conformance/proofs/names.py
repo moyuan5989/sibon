@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """`NewType` and `Literal`."""
 from dataclasses import dataclass
 from typing import Literal, NewType
 
-from adder import SPEC, Mut, ensures, invariant, raises, requires
+from sibon import SPEC, Mut, ensures, invariant, raises, requires
 
 UserId = NewType("UserId", int)
 Email = NewType("Email", str)

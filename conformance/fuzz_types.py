@@ -2,7 +2,7 @@
 
     python conformance/fuzz_types.py [--seed N] [--seconds N] [--programs N]
 
-Mutants of the seed programs that pass `adder check` are run on random arguments of the declared types. A
+Mutants of the seed programs that pass `sibon check` are run on random arguments of the declared types. A
 TypeError, NameError or AttributeError, or a result outside the declared type, is a hole in the
 typing rules. Accepted programs have no access to files, the network or the interpreter.
 Each runs in a forked process with a limit on its processor time.
@@ -27,11 +27,11 @@ from pathlib import Path
 from types import FrameType, ModuleType
 from typing import Any, cast
 
-from adder.tool.source import SourceFile
-from adder.tool.surface.subset import check_source
-from adder.tool.types.check import TypedModule, check_types
-from adder.tool.types.symbols import Function, Module
-from adder.tool.types.ty import (
+from sibon.tool.source import SourceFile
+from sibon.tool.surface.subset import check_source
+from sibon.tool.types.check import TypedModule, check_types
+from sibon.tool.types.symbols import Function, Module
+from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, Choice, DictOf, ListOf, MapView, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
 )
 
@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = (TypeError, NameError, AttributeError)
 CALL_SECONDS = 0.1
 PROGRAM_SECONDS = 1.0
-EDITION = "# adder: 2027\n"
+EDITION = "# sibon: 2027\n"
 
 
 type Report = tuple[int, str | None]        # the number of calls, and the first failure

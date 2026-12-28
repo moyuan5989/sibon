@@ -1,0 +1,307 @@
+# Writing Sibon (edition 2027)
+
+Sibon is Python with fewer constructs and a precise meaning. A module whose first line is
+`# sibon: 2027` is checked by `sibon`; everything else is ordinary Python. Sibon code runs
+unchanged on CPython 3.15.
+
+`sibon check` covers syntax, types and ownership: passing means "well-formed", not "verified".
+`sibon check --level L3` also proves the contracts. `U001` marks a part of the language that this version
+does not have; the message says what to write instead.
+
+## The loop
+
+1. Write the signature and the contract first, in an `if SPEC:` block at the top of the function.
+2. Run `sibon check FILE`. Fix one diagnostic at a time, the first one first.
+3. Run `sibon fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
+4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
+5. Repeat until `sibon check` exits 0.
+6. Run `sibon test FILE`: it calls every function with small and random arguments, and checks contracts,
+   invariants and measures. Fix what it finds before you try to prove anything.
+7. Run `sibon check --level L3 --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
+
+| verdict | meaning | what to do |
+|---|---|---|
+| `proved` | holds for all arguments, if the functions it names are proved too | nothing |
+| `refuted` | the call that is shown fails when it is run | change the code, the invariant or the contract that is wrong |
+| `unproved` | not proved, and no call was found that fails | run again with `--suggest`; then strengthen an invariant or a callee's contract, or add a lemma |
+| `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
+| `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
+| `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `sibon test --run-trusted`, if you may run the body |
+| `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, comparing lists of records that contain dictionaries | rewrite it, or report it; it is not verified |
+
+`--json` prints one JSON object per line: `sibon.diag/1` (rule code, span, message, rewrite, autofix edits),
+`sibon.verdict/1`, `sibon.goal/1` (with the counterexample), `sibon.suggestion/1` and, from `sibon test`, `sibon.test/1`.
+
+`sibon check --level L3 --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
+prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
+minute, and "goals are still open" means that you have to find the rest.
+
+When a goal stays open, look for these first:
+
+- A caller knows only the contract of a function, not its body. A function that returns a dictionary has to say which keys
+  it has, in both directions, as well as which values.
+- A loop that changes a dictionary needs an invariant that the old keys are still there.
+- An invariant about a dictionary is easier over its keys (`for k in d`, with `d.get(k, 0)`) than over `d.items()`.
+- Write what does not change in terms of `old(...)`, also inside comprehensions, and not in terms of the new value.
+- After a change of an object, its invariants are proved in the order of the text, and each can use the ones above it. But each
+  has to be defined for every object: write `0 <= self.i < len(self.xs) and self.xs[self.i] == 0` in one method.
+- A sum over something that does not occur is 0 only by induction: use a lemma that takes one element off the end.
+
+## Integrity
+
+- Do not weaken a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
+  you were asked to. If you cannot meet a contract, say which one and why.
+- `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.
+
+## Ordinary Python on either side
+
+Call a library in the body of a `@trusted` function. The body is any Python; the contract is what proofs rely on:
+
+```python
+@trusted
+def read_amount(text: str) -> int:
+    if SPEC:                                   # first statement, also here
+        ensures(lambda r: r >= 0)
+        raises(ValueError)
+    import json
+    ...
+```
+
+- The contract assumes that the call ends, has no visible effects, gives equal results for equal arguments, and
+  raises nothing but the declared exceptions. A clock, a random number or a file that changes breaks it.
+- Parameters and result are values: tuples and frozen dataclasses, not lists or dicts (`S427`).
+- Promise little. A contract that is too weak leaves a goal open; one that is too strong makes proofs false.
+- `sibon check` and `sibon test` do not run the body: they invent results that the contract allows, and a failure
+  shows them. `sibon test --run-trusted` runs the body, without a sandbox.
+
+Ordinary Python imports a Sibon module and calls it. Nothing checks `requires` there, so wrap the function:
+`split = guarded(payout.split)`, with `guarded` from `sibon.guard`. It raises `BrokenContract` instead of calling the
+function with arguments that the proof does not cover.
+
+## Capabilities and async
+
+Input and output go through a parameter whose class is a capability. The host implements it in ordinary Python.
+
+```python
+from typing import Protocol
+
+from sibon import SPEC, Capability, ensures, raises
+from sibon.aio import gather, gather_all
+
+
+class Down(Exception):
+    pass
+
+
+class Http(Capability, Protocol):
+    async def get(self, url: str) -> str:      # contract and `raise NotImplementedError`, nothing else
+        if SPEC:
+            raises(Down)
+        raise NotImplementedError
+
+
+async def size(http: Http, url: str) -> int:
+    if SPEC:
+        raises(Down)
+        ensures(lambda n: n >= 0)
+    body = await http.get(url)
+    return len(body)
+
+
+async def sizes(http: Http, urls: list[str]) -> list[int]:
+    if SPEC:
+        raises(Down)
+        ensures(lambda r: len(r) == len(urls))
+    return await gather_all((size(http, u) for u in urls), limit=8)
+```
+
+- A call with an effect is a statement of its own: `t = clock.now()`, then use `t`. Two calls can give two answers.
+- A capability is only passed on: no field, no return value, no `Http | None`. A method with `@mutating` needs `Mut[Http]`.
+- `calls(http.get)` in `ensures`, `then=` and invariants is the tuple of calls so far, failed ones too; each has `.args` (a tuple),
+  `.ok` and `.result`. Say how often and with what a function calls the outside, and say it in `then=` too. A caller knows only what
+  the contract says. In a retry loop: `invariant(all(not c.ok for c in calls(http.get)))` and one about `len(calls(http.get))`.
+- Await a coroutine at once, or write it directly in `gather(f(x), g(y))` or `gather_all(f(x) for x in xs)`.
+- Arguments of the calls in `gather` cannot raise. Compute them in statements before it.
+- Two calls in one `gather` cannot share a value that one of them changes. In `gather_all`, return new values.
+- Keep decisions in ordinary functions and call them from the async ones. They are easier to prove and to test.
+
+## Where specifications go
+
+```python
+from sibon import SPEC, decreases, ensures, invariant, requires
+
+def lower_bound(xs: tuple[int, ...], target: int) -> int:
+    if SPEC:                                   # contract block: first statement of the function
+        requires(all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs))))
+        ensures(lambda r: 0 <= r <= len(xs))
+    lo, hi = 0, len(xs)
+    while lo < hi:
+        if SPEC:                               # loop block: first statement of the loop body
+            invariant(0 <= lo <= hi <= len(xs))
+            decreases(hi - lo)
+        mid = (lo + hi) // 2
+        if xs[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+```
+
+- Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
+- Loop block: `invariant`, `decreases`. A `for` loop needs no `decreases`.
+- A recursive function needs `decreases` only if its arguments do not get smaller: subtrees, `xs[1:]` and `n - 1` are recognized. `decreases(x)` also takes a tree, a list or a text, and then counts its parts.
+- In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
+  round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no
+  value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.
+  It is a tuple, or a `str` if the loop goes through a text.
+- Proof steps can follow the clauses in the same block. No clause may come after a proof step.
+- `paid = [o for o in orders if o.paid]` above the clauses of a block names an expression for them, in the state that each
+  clause speaks about. Use a name that means nothing else in the function or the module.
+- Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
+  `assume`, lemma calls. It may not return, raise, break, await or assign a
+  variable the executable code uses.
+- That two sequences have the same elements often needs a split: after `assert xs == xs[:i] + (xs[i], xs[i + 1]) + xs[i + 2:]`
+  the checker proves `sorted(xs[:i] + (xs[i + 1], xs[i]) + xs[i + 2:]) == sorted(xs)`.
+- A `@ghost` function is a definition for specifications, `@invariant` methods and proofs: executable code cannot call it. If a contract
+  uses one, write the computation yourself and prove that it agrees.
+- `SPEC` is only ever written as `if SPEC:`, with no `else`.
+
+## Types in short
+
+- Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, data
+  classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field.
+- `@dataclass(frozen=True, slots=True)` is a value: change it with `replace(p, x=1)`. `@dataclass(slots=True)` can be
+  changed, has one owner like a list, and can have mutable fields: `items: list[int] = field(default_factory=list)`.
+- A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
+  for every object: callers get it for free, and every change must keep it. A `@mutating` method can break it for a
+  while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
+- `def last[T](xs: list[T]) -> T | None` works for every immutable type without None. Code can store, copy and compare
+  a `T`, and nothing else; take a `Callable[[T], int]` for the rest.
+- `class Stack[T]:` with `@dataclass` works in the same way. Make one with `Stack[int]()`; `Stack` alone is enough where the
+  arguments or an annotation say what `T` is. `isinstance(x, Stack)`, not `Stack[int]`.
+- Parameters only: `Mut[list[T]]` (changed for the caller), `Own[list[T]]` (handed over), `Sequence[T]` and
+  `Mapping[K, V]` (read-only), `Callable[[A], R]`.
+- Conditions are `bool`: write `len(xs) > 0`, `n != 0`, `x is not None`.
+- `bool` is not a number: write `int(flag)`.
+- A call that changes an argument is a statement of its own, a whole `return` value, or the whole right
+  side of an assignment: `x = xs.pop()`, never `xs.pop() + 1`.
+- `ys = xs` hands the list over: `xs` cannot be used afterwards. A second copy is `clone(xs)`.
+- `row = grid[i]` and loop variables are read-only views. Change an element through its full path:
+  `grid[i].append(x)`. Do not change a container while you loop over it or hold a view of it.
+- A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
+
+## Operations
+
+There is no other builtin function or method. A call that can fail needs a proof that it does not, a handler, or `raises`.
+
+- Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `sibon`.
+- `list`: `append clear copy count extend index insert pop remove reverse sort`. `tuple`: `count index`.
+- `dict`: `clear copy get items keys pop setdefault update values`, and `|`.
+- `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
+  symmetric_difference union` and `| & - ^ <=`. Loop over `sorted(s)`: the order of a set does not exist.
+- `str`: `count endswith find index isalnum isalpha isdigit islower isspace isupper join lower lstrip removeprefix
+  removesuffix replace rfind rstrip split startswith strip upper`, slices, and f-strings of `str` and `int`.
+- `//` and `%`, never `/`: there are no floating-point numbers. `& | ^ << >> ~` work on `int`.
+
+## Habits to drop
+
+Generated from the checker's rule table (`sibon rules --markdown`); do not edit by hand.
+
+<!-- rules:begin -->
+| code | class | rule | write instead | autofix |
+|---|---|---|---|---|
+| X001 | X | the file does not parse as Python | fix the syntax error |  |
+| X002 | X | unknown edition | use `# sibon: 2027` as the first line |  |
+| X003 | X | the code is nested too deeply to check | split the expression or the function; a long `elif` chain can be a `match` or a dictionary |  |
+| S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and immutable constants at top level |  |
+| S102 | S | import of a module outside the whitelist | import only Sibon modules, sibon, typing, dataclasses, enum, collections.abc, annotated_types; import a library in the body of a `@trusted` function; reach the outside world through a capability parameter |  |
+| S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  |
+| S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  |
+| S105 | S | dynamic feature | eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; use isinstance, match or explicit fields |  |
+| S106 | S | double-underscore name | rename it; names starting with `__` cannot appear |  |
+| S107 | S | ambient authority | use trace(...) for debugging output, or take a capability parameter | yes |
+| S108 | S | `SPEC` used outside `if SPEC:` | import SPEC from sibon under its own name and use it only as `if SPEC:` without `else` |  |
+| S109 | S | a name of the language is shadowed | choose another name |  |
+| S110 | S | `global`, `nonlocal` or `del` | pass state as a Mut parameter; let a name go out of scope instead of deleting it |  |
+| S111 | S | `is` compares identity | use `==`; `is` is only for `None` | yes |
+| S112 | S | lambda outside an argument position | write the lambda directly as a call argument, or use a named top-level function |  |
+| S113 | S | default argument is not an immutable constant | use a constant such as `()` or `None`, and create the value inside the function | yes |
+| S114 | S | `[x] * n` with a mutable element shares one object n times | `[x for _ in range(n)]` | yes |
+| S115 | S | iterator or view object stored | use enumerate, zip, reversed, .items(), .keys() and .values() directly in a for, a comprehension or a consuming call |  |
+| S116 | S | generator expression outside an allowed consumer | pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; or use a list comprehension |  |
+| S117 | S | handler catches a broad or abort-class exception | name the specific exception classes; MemoryError, OverflowError, RecursionError, KeyboardInterrupt, SystemExit and cancellation cannot be caught |  |
+| S118 | S | builtin exception that user code may not raise | define your own exception class, or return `T \| None`; only ValueError, KeyError, IndexError and ZeroDivisionError may be raised |  |
+| S119 | S | `except*` | catch the specific exception with `except` |  |
+| S120 | S | `finally` changes control flow | move the return, break, continue, raise or await after the try statement |  |
+| S121 | S | bare `raise` outside an except block | raise a specific exception |  |
+| S122 | S | string formatting that reads attributes or depends on the version | use an f-string with plain `{name}` fields of type str or int |  |
+| S123 | S | specification clause in the wrong place | contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own |  |
+| S124 | S | ghost code affects execution | proof blocks may not return, break, continue, raise, await or assign executable variables |  |
+| S125 | S | ghost variable name is not fresh | give the ghost variable a name not used by executable code, globals or builtins |  |
+| S126 | S | name bound by for, except, with or case is used outside its block | use a fresh name for each such binding and do not use it after the block |  |
+| S127 | S | `case NAME:` captures instead of comparing | write the qualified constant, such as `case Color.RED:` | yes |
+| S128 | S | type not in the 2027 edition | use int, bool, str, tuple, frozenset, dataclasses, Enum, list, dict, set |  |
+| S129 | S | class form not in the subset | use @dataclass(slots=True) or @dataclass(frozen=True, slots=True) with no other option, Enum, Exception, Protocol or (Capability, Protocol); no class attributes | yes |
+| S130 | S | `await` in expression position | `await` may only be a statement, the whole return value, or the whole right side of a plain assignment; split the statement | yes |
+| S131 | S | coroutine object stored or dropped | await the call directly, or write it directly in gather(...) or gather_all(...) |  |
+| S132 | S | asyncio API | use sibon.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep | yes |
+| S133 | S | malformed gather or gather_all | gather takes 2 to 6 calls; gather_all takes one generator expression of calls and limit >= 1 |  |
+| S134 | S | lambda in a gather_all generator captures the generator's variable | pass the value as an ordinary argument instead of capturing it |  |
+| S138 | S | decorator not in the subset | use only dataclass, mutating, invariant, ghost, lemma, opaque, transparent and trusted |  |
+| S139 | S | `Mut` parameter or `@mutating` self is rebound | the caller would not see the new object; use `xs.clear()` then `xs.extend(...)` | yes |
+| S140 | S | wrong name for an expression in a contract | a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else |  |
+| C201 | C | `== None` | `is None` | yes |
+| C202 | C | `zip` without `strict=True` | `zip(a, b, strict=True)` | yes |
+| C203 | C | `for`/`while` with `else` | use a flag variable or a helper function |  |
+| C204 | C | chained assignment `a = b = x` | assign each name separately |  |
+| C205 | C | slice assignment | build a new list, or use explicit index writes |  |
+| C206 | C | comparison chain in mixed directions | chain only < and <=, or only > and >=; split the rest with `and` |  |
+| C207 | C | assignment expression `:=` | assign in a separate statement |  |
+| U001 | U | in the language, but not in this version of the checker | write it as the message says, or keep this part in an ordinary Python module |  |
+| S401 | S | undefined name | define or import the name; `_` can only be assigned | yes |
+| S402 | S | name may be used before it has a value | assign it on every path that reaches this point |  |
+| S403 | S | a name has one type and one definition | use a different name |  |
+| S404 | S | missing or malformed annotation | annotate every parameter, result and field: int, bool, str, None, tuple[T, ...], tuple[A, B], list[T], dict[K, V], a data class, or a union of these |  |
+| S405 | S | union members cannot be told apart at run time | wrap the alternatives in frozen dataclasses |  |
+| S406 | S | parameter-only type used elsewhere | Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a Sequence with tuple(xs) to keep it |  |
+| S407 | S | dictionary key, set element or field of a frozen class with a mutable type | use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen |  |
+| C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` | yes |
+| C409 | C | value computed and not used | remove it, or assign it to `_` |  |
+| S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes |
+| S411 | S | `==` or `in` between values that are not comparable | compare values of one type; compare Sequences with `tuple(a) == tuple(b)` |  |
+| S412 | S | ordering is not defined on this type | compare or sort by a key of type int, str or a fixed tuple of them |  |
+| C413 | C | condition is not `bool` | write `len(xs) > 0`, `n != 0` or `x is not None` | yes |
+| S414 | S | operation not in the subset | use an operation that the type has |  |
+| S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  |
+| S416 | S | procedure called inside an expression | give the call a statement of its own: `y = xs.pop()` |  |
+| S417 | S | function used as a value | pass it directly as an argument; if it can fail, call it in a lambda |  |
+| S418 | S | recursion through a function value | call the function directly and give it a `decreases` measure |  |
+| S419 | S | operator not defined on these types | convert first; `int(flag)` turns a bool into 0 or 1 | yes |
+| S420 | S | `match` does not cover every case | add the missing case |  |
+| S421 | S | a path ends without returning a value | end every path with `return` or `raise` |  |
+| S422 | S | not an exception that can be raised, caught or declared | define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError |  |
+| S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  |
+| S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over; an invariant can name the `i` of `for i in range(...)` and `for i, x in enumerate(...)`, but no other loop variable |  |
+| S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  |
+| S426 | S | statement that can never run | delete it; in a branch that the types exclude, write `assert_never(x)` |  |
+| S427 | S | a `@trusted` function shares something mutable with its caller | pass and return values: `tuple[T, ...]` instead of a list, a frozen dataclass or a tuple of pairs instead of a dict |  |
+| S428 | S | the contract of a `@trusted` function can call the function itself | state the contract without it: an assumption about itself can contradict itself |  |
+| S429 | S | the result would depend on the order of a set | loop over `sorted(s)`. For elements without an order, sort the keys, such as `sorted({x.name for x in s})`, or keep a tuple. `sum`, `all`, `any`, `len`, `min`, `max`, `sorted` and set comprehensions take a set directly, without `key=` | yes |
+| S501 | S | value used after it was handed over | `clone(xs)` before the hand-over, or use the value first |  |
+| S502 | S | value changed while something still refers to it | finish the loop or the use of the view first; loop over `tuple(xs)` to change `xs` |  |
+| S503 | S | one call changes or takes over an argument and also receives it elsewhere | pass `clone(xs)` for one of them, or split the call |  |
+| S504 | S | borrowed value returned, stored or handed over | return `clone(xs)`, or take an `Own[...]` parameter |  |
+| S505 | S | change through a read-only name | take a `Mut[...]` parameter; for an element, write the full path, such as `grid[i].append(x)` |  |
+| S506 | S | element taken out of its container by plain assignment | `xs.pop(i)`, `xs[i], xs[j] = xs[j], xs[i]` with plain indices, or `clone(xs[i])` |  |
+| S507 | S | name owns its value on one path and borrows it on another | use two names |  |
+| S508 | S | name bound to a temporary pair that refers to a mutable value | unpack it: `for k, v in d.items():` |  |
+| D301 | D | generators and `yield` | build and return a list or tuple |  |
+| D302 | D | nested function or class definition | define it at module top level |  |
+| D303 | D | map, filter, iter, next | use a comprehension or a for loop |  |
+| D304 | D | inheritance or `super()` | use a closed union `type T = A \| B` or a Protocol |  |
+| D305 | D | slice with a step | use a comprehension over indices |  |
+| D306 | D | `async for`, async comprehensions and async generators | use gather_all, or await calls one at a time |  |
+| D307 | D | floating point | use integers (for money, integer cents) and `//` |  |
+| D308 | D | `*args`, `**kwargs` and star unpacking | pass a tuple or a dataclass |  |
+<!-- rules:end -->

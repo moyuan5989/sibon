@@ -3,17 +3,17 @@ from __future__ import annotations
 
 import pytest
 
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
 
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass, field
 from typing import Annotated, NewType, Protocol
 
 from annotated_types import Ge
 
-from adder import SPEC, Capability, Mut, decreases, ensures, ghost, invariant, lemma, mutating, old, requires
+from sibon import SPEC, Capability, Mut, decreases, ensures, ghost, invariant, lemma, mutating, old, requires
 
 UserId = NewType("UserId", int)
 

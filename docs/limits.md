@@ -1,6 +1,6 @@
 # Known limits of version 0.2
 
-A limit here means that something is not provable, not available or slow. If Adder says `proved` for something that is
+A limit here means that something is not provable, not available or slow. If Sibon says `proved` for something that is
 false, or a checked program behaves differently in CPython, that is a bug: please report it.
 
 ## Not in this version
@@ -38,7 +38,7 @@ There are no floating-point numbers, generators, nested functions, inheritance o
 
 ## Not supported by the verifier
 
-These pass `adder check`, and `--level L3` reports them as `unsupported`.
+These pass `sibon check`, and `--level L3` reports them as `unsupported`.
 
 - `list.remove` and `list.index`.
 - A refined type inside `Callable[...]`.
@@ -50,7 +50,7 @@ write `all(x >= 0 for x in xs)` in the contract.
 
 ## Capabilities and async
 
-- The contract of a capability is an assumption, also the claim that every call ends. `adder check` lists the functions that
+- The contract of a capability is an assumption, also the claim that every call ends. `sibon check` lists the functions that
   rely on it. `guarded` checks the answers of a host, but not how long they take.
 - A capability has no state in a proof. That a read gives what was written before cannot be said.
 - `calls(c.m)` says what a function asked for, not what happened in the world: a call can fail after its effect.
@@ -67,7 +67,7 @@ write `all(x >= 0 for x in xs)` in the contract.
 
 ## Running
 
-- `adder test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
+- `sibon test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
 - `guarded` checks all arguments, so it takes time proportional to their size.
 - `--suggest` finds the usual invariants of simple loops. It rarely finds everything for nested loops, does not look into
   imported modules, and takes up to about half a minute for a function.

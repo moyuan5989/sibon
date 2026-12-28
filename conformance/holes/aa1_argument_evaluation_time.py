@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AA1
 # title: when are the children's arguments evaluated?
 # cause: effect-order
@@ -10,8 +10,8 @@
 # model: the same, under the 4.9 order
 from typing import Protocol
 
-from adder import SPEC, Capability, raises
-from adder.aio import gather_all
+from sibon import SPEC, Capability, raises
+from sibon.aio import gather_all
 
 
 class Http(Capability, Protocol):

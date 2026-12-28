@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Enumerations: every function is proved."""
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from adder import SPEC, ensures, implies, invariant, requires
+from sibon import SPEC, ensures, implies, invariant, requires
 
 
 class Light(Enum):

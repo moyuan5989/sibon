@@ -5,18 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.cli import main
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove, run_contracts
-from adder.tool.vc.verify import Report
+from sibon.tool.cli import main
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove, run_contracts
+from sibon.tool.vc.verify import Report
 from fuzz_proofs import false_claim
 
 ROOT = Path(__file__).resolve().parents[2]
 PAYOUT = ROOT / "examples" / "interop" / "payout.py"
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
-from adder import SPEC, assume, ensures, raises, requires, trusted
+from sibon import SPEC, assume, ensures, raises, requires, trusted
 
 
 @dataclass(eq=False)

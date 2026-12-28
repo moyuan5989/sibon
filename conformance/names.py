@@ -11,10 +11,10 @@ from collections.abc import Callable
 
 NAMES = ("a", "b", "c", "N")
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
 from dataclasses import dataclass
-from adder import Mut, Own
+from sibon import Mut, Own
 
 
 def apply(f: Callable[[int], int], n: int) -> int:

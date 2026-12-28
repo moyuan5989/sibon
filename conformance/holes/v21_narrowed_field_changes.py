@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V21
 # title: `requires` narrows a field, the function changes it, and `ensures` still uses the narrow type
 # cause: flow-state
@@ -10,7 +10,7 @@
 # model: 3
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, ensures, requires
+from sibon import SPEC, Mut, ensures, requires
 
 
 @dataclass(slots=True)

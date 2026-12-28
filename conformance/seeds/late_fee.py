@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def late_fee(days_late: int, amount: int) -> int:
     if days_late <= 3:
         return 0

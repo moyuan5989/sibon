@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V22
 # title: a class invariant with a quantifier captures the index of the results of `gather_all`
 # cause: name-binding
@@ -10,8 +10,8 @@
 # model: 5
 from dataclasses import dataclass
 
-from adder import SPEC, ensures, invariant
-from adder.aio import gather_all
+from sibon import SPEC, ensures, invariant
+from sibon.aio import gather_all
 
 
 @dataclass(frozen=True, slots=True)

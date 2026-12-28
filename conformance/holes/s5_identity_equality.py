@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: SC5
 # title: a record without a generated __eq__ compares by identity
 # cause: representation

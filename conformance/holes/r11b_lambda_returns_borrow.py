@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R11b
 # title: a lambda returns a row of a captured list
 # cause: non-name-reference

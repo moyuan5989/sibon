@@ -1,5 +1,5 @@
 """Substitution below quantifiers."""
-from adder.tool.vc.terms import INT, eq, quantify, substitute, var, variables
+from sibon.tool.vc.terms import INT, eq, quantify, substitute, var, variables
 
 x, y, k = var("x", INT), var("y", INT), var("k", INT)
 

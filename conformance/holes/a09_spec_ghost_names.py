@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A9
 # title: a name assigned in a dead spec block is still a CPython local
 # cause: name-binding
@@ -8,7 +8,7 @@
 # run: mean((1, 2, 3))
 # cpython: raises UnboundLocalError
 # model: 2
-from adder import SPEC, requires
+from sibon import SPEC, requires
 
 
 def total(xs: tuple[int, ...]) -> int:

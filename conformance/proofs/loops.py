@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Loops whose invariants name the loop counter, and sorting: every function is proved."""
-from adder import SPEC, Mut, decreases, done, ensures, implies, invariant, lemma, old, requires
+from sibon import SPEC, Mut, decreases, done, ensures, implies, invariant, lemma, old, requires
 
 
 def distance(a: int, b: int) -> int:

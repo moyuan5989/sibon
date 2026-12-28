@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V14
 # title: a child that raises is assumed to have a result
 # cause: invariant
@@ -8,8 +8,8 @@
 # run: f()
 # cpython: 1
 # model: 0
-from adder import SPEC, ensures, Mut, raises, invariant
-from adder.aio import gather
+from sibon import SPEC, ensures, Mut, raises, invariant
+from sibon.aio import gather
 from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)

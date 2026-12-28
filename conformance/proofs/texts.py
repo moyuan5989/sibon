@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Texts: every function is proved."""
-from adder import SPEC, ensures, invariant, requires
+from sibon import SPEC, ensures, invariant, requires
 
 
 def padded(text: str, width: int) -> str:

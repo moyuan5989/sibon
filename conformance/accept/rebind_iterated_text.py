@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: rebind-iterated-text
 # title: an immutable value can be rebound while a loop iterates over it
 # run: main()

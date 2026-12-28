@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Functions as values: every function is proved."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, decreases, done, ensures, invariant, raises, requires
+from sibon import SPEC, Mut, decreases, done, ensures, invariant, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

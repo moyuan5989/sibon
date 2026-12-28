@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """Records, texts and sorting by a key."""
 from dataclasses import dataclass
 
-from adder import SPEC, ensures, raises
+from sibon import SPEC, ensures, raises
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R6b
 # title: a builtin that can fail is passed as a function value
 # cause: outside-model

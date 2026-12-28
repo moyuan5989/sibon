@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V23
 # title: an equation about a variable of one function is a fact in the next function
 # cause: flow-state
@@ -8,7 +8,7 @@
 # run: fee(0, 0, 1)
 # cpython: 1
 # model: 0
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 def next_page(page: int) -> int:

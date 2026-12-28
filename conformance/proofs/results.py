@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Class invariants with quantifiers, for each of the results of `gather_all`."""
 from dataclasses import dataclass
 
-from adder import SPEC, ensures, invariant, requires
-from adder.aio import gather_all
+from sibon import SPEC, ensures, invariant, requires
+from sibon.aio import gather_all
 
 
 @dataclass(frozen=True, slots=True)

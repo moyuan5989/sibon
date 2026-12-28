@@ -5,14 +5,14 @@ import textwrap
 
 import pytest
 
-from adder.tool.cli import fix_text
-from adder.tool.rules import RULES
-from adder.tool.source import SourceFile
-from adder.tool.stages import check
-from adder.tool.surface.subset import check_source
+from sibon.tool.cli import fix_text
+from sibon.tool.rules import RULES
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check
+from sibon.tool.surface.subset import check_source
 
 PRELUDE = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -20,11 +20,11 @@ from typing import Annotated, Literal, NewType, Protocol, assert_never
 
 from annotated_types import Ge, MinLen
 
-from adder import (
+from sibon import (
     SPEC, Capability, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires, trace,
     trusted,
 )
-from adder.aio import gather, gather_all
+from sibon.aio import gather, gather_all
 
 
 class Clock(Capability, Protocol):
@@ -395,10 +395,10 @@ PAIRS: list[tuple[str, str, str]] = [
 @pytest.mark.parametrize("body", [
     "@dataclass(frozen=True, slots=True)\nclass R:\n    x: int",
     "def f(xs: Mut[list[int]]) -> None:\n    xs.append(1)",
-    "from adder import requires\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x",
+    "from sibon import requires\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x",
 ])
 def test_vocabulary_must_be_imported(body: str) -> None:
-    found = [d.message for d in check(SourceFile("t.py", f"# adder: 2027\n{body}\n")) if d.code == "S401"]
+    found = [d.message for d in check(SourceFile("t.py", f"# sibon: 2027\n{body}\n")) if d.code == "S401"]
     assert len(found) == 1 and "add `from " in found[0], found
 
 
@@ -506,7 +506,7 @@ FIXES: list[tuple[str, str, str]] = [
 ]
 
 
-MISSING_IMPORT = "# adder: 2027\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x\n"
+MISSING_IMPORT = "# sibon: 2027\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n    return x\n"
 
 
 @pytest.mark.parametrize(("body", "line"), [(b, line) for _, b, line in FIXES], ids=[label for label, _, _ in FIXES])
@@ -519,7 +519,7 @@ def test_fix(body: str, line: str) -> None:
 
 def test_fix_of_a_missing_import() -> None:
     fixed, applied = fix_text(SourceFile("t.py", MISSING_IMPORT))
-    assert len(applied) == 2 and fixed.startswith("# adder: 2027\nfrom adder import SPEC, requires\n")
+    assert len(applied) == 2 and fixed.startswith("# sibon: 2027\nfrom sibon import SPEC, requires\n")
     assert check(SourceFile("t.py", fixed)) == []
 
 
@@ -613,19 +613,19 @@ def test_names_and_literals(code: str, rejected: str, accepted: str) -> None:
 
 
 def test_an_import_comes_before_its_use() -> None:
-    src = SourceFile("t.py", '# adder: 2027\nKey = NewType("Key", int)\nfrom typing import NewType\n')
+    src = SourceFile("t.py", '# sibon: 2027\nKey = NewType("Key", int)\nfrom typing import NewType\n')
     assert [d.code for d in check(src)] == ["S402"]
 
 
 def test_an_undefined_name_is_reported_once() -> None:
-    found = check(SourceFile("f.py", "# adder: 2027\ndef f(xs: list[int]) -> list[int]:\n    return clone(xs)\n"))
-    assert [(d.code, d.message) for d in found] == [("S401", "`clone` is not defined; add `from adder import clone`")]
+    found = check(SourceFile("f.py", "# sibon: 2027\ndef f(xs: list[int]) -> list[int]:\n    return clone(xs)\n"))
+    assert [(d.code, d.message) for d in found] == [("S401", "`clone` is not defined; add `from sibon import clone`")]
 
 
 @pytest.mark.parametrize(("factory", "codes"), [("list", []), ("list[int]", []), ("list[str]", ["S404"]), ("lambda: [1]", ["S404"])])
 def test_a_factory_is_a_class_or_the_type_of_the_field(factory: str, codes: list[str]) -> None:
     text = f"""\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass, field
 
 

@@ -1,18 +1,18 @@
-# adder: 2027
+# sibon: 2027
 # id: AH1
 # title: a generator handed to gather_all is consumed late when gather_all is a child
 # cause: non-name-reference
 # stage: async
 # expect: accept
-# fix: adder.aio.gather_all consumes its iterable at the call
+# fix: sibon.aio.gather_all consumes its iterable at the call
 # run: grid(http, ("a", "b", "c"), ("1", "2"))
 # cpython: [['a1', 'a2'], ['b1', 'b2'], ['c1', 'c2']]
 # history: the old aio gave [['c1', 'c2']] three times, with no request for x = a
 # model: [['a1', 'a2'], ['b1', 'b2'], ['c1', 'c2']]
 from typing import Protocol
 
-from adder import Capability
-from adder.aio import gather_all
+from sibon import Capability
+from sibon.aio import gather_all
 
 
 class Http(Capability, Protocol):

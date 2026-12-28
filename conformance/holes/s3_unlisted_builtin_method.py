@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: SC3
 # title: a builtin method outside the whitelist raises an unmodelled exception
 # cause: builtin-table

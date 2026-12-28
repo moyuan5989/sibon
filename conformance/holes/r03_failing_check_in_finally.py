@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R3
 # title: a failing operation in `finally` replaces an abort
 # cause: abort-replaced
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: (2, 1)
 # model: a violated obligation
-from adder import SPEC, decreases, ensures, requires
+from sibon import SPEC, decreases, ensures, requires
 
 
 def depth(n: int) -> int:

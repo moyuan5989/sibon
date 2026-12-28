@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 """Orders, and how much of the stock they hold."""
 from dataclasses import dataclass
 from enum import Enum
@@ -6,7 +6,7 @@ from typing import Annotated
 
 from annotated_types import Ge, Gt
 
-from adder import SPEC, ensures, invariant, requires
+from sibon import SPEC, ensures, invariant, requires
 
 type Count = Annotated[int, Ge(0)]
 

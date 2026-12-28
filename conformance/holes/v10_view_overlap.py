@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V10
 # title: a view of an element overlaps a changed element with an unknown index
 # cause: representation
@@ -8,7 +8,7 @@
 # run: f()
 # cpython: 1
 # model: 0
-from adder import SPEC, Mut, ensures
+from sibon import SPEC, Mut, ensures
 
 
 def fill(xs: Mut[list[int]], ys: list[int]) -> int:

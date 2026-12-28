@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V3
 # title: a loop variable takes the name of a `Mut` parameter
 # cause: name-binding
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: [7]
 # model: 2
-from adder import Mut
+from sibon import Mut
 
 
 def g(xs: Mut[list[int]], n: int) -> int:

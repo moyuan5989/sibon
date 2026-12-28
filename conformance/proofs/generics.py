@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Generic functions: proved once, used for many types."""
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, done, ensures, invariant, lemma, old, raises, requires
+from sibon import SPEC, Mut, done, ensures, invariant, lemma, old, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

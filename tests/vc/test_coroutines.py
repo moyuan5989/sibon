@@ -1,19 +1,19 @@
 """Capabilities, async functions and `gather`: wrong programs are refuted by a run. The correct ones are in `conformance/proofs`."""
 import pytest
 
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
 
 HEADER = '''\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 
 from annotated_types import Ge
 
-from adder import SPEC, Capability, Mut, decreases, ensures, mutating, old, raises, requires
-from adder.aio import gather, gather_all
+from sibon import SPEC, Capability, Mut, decreases, ensures, mutating, old, raises, requires
+from sibon.aio import gather, gather_all
 
 
 class Down(Exception):

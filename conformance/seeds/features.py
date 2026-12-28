@@ -1,11 +1,11 @@
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Annotated, assert_never
 
 from annotated_types import Ge, MinLen
 
-from adder import (
+from sibon import (
     SPEC, Mut, Own, clone, decreases, done, ensures, implies, invariant, lemma, old, raises, requires, trace,
 )
 

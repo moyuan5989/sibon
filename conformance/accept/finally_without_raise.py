@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 # id: fix-H3
 # title: a finally block that cannot raise; aborts propagate
 # run: probe(10)
 # cpython: 2
 # model: 2
-from adder import SPEC, decreases, ensures, requires
+from sibon import SPEC, decreases, ensures, requires
 
 
 def depth(n: int) -> int:

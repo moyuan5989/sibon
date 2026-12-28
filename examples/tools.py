@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 """An agent tool. Its only authority is what its parameters hand it: here, one HTTP capability."""
 from typing import Annotated, Protocol
 
 from annotated_types import Ge
 
-from adder import SPEC, Capability, ensures, raises, requires
+from sibon import SPEC, Capability, ensures, raises, requires
 
 
 class HttpError(Exception):
@@ -23,7 +23,7 @@ class Http(Capability, Protocol):
         if SPEC:
             requires(url.startswith("https://"))
             raises(HttpError)
-        raise NotImplementedError               # a declaration: implementations live outside Adder
+        raise NotImplementedError               # a declaration: implementations live outside Sibon
 
 
 def is_sku(text: str) -> bool:

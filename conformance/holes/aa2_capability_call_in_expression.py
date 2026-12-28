@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AA2
 # title: plain capability methods called in expression position
 # cause: effect-order
@@ -9,7 +9,7 @@
 # model: the call sequence is an observable, so it must be fixed
 from typing import Protocol
 
-from adder import SPEC, Capability, ensures
+from sibon import SPEC, Capability, ensures
 
 
 class Audit(Capability, Protocol):

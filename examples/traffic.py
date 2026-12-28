@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """Enumerations: `match` has to name every member, and the checker says which one is missing."""
 from enum import Enum
 
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 class Light(Enum):

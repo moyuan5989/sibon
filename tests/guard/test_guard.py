@@ -14,21 +14,21 @@ from typing import Any
 
 import pytest
 
-from adder import clone
-from adder.guard import BrokenContract, guarded
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from sibon import clone
+from sibon.guard import BrokenContract, guarded
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, clone, done, ensures, ghost, implies, invariant, mutating, requires
+from sibon import SPEC, Mut, Own, clone, done, ensures, ghost, implies, invariant, mutating, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,13 +224,13 @@ def test_what_a_function_takes_over_is_copied(module: Any) -> None:
 
 
 @pytest.mark.parametrize("function", [len, subprocess.run, lambda: 0])
-def test_only_functions_of_adder_modules(function: Any) -> None:
-    with pytest.raises(TypeError, match="is not a function of an Adder module"):
+def test_only_functions_of_sibon_modules(function: Any) -> None:
+    with pytest.raises(TypeError, match="is not a function of a Sibon module"):
         guarded(function)
 
 
 def test_the_solver_is_not_loaded() -> None:
-    code = "import sys, adder.guard; print('z3' in sys.modules)"
+    code = "import sys, sibon.guard; print('z3' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout == "False\n"
 
 
@@ -271,7 +271,7 @@ def test_a_type_parameter_stands_for_one_type(module: Any) -> None:
 
 def test_a_type_parameter_in_fields_and_in_self(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "boxes_t.py").write_text("""\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 
 
@@ -305,12 +305,12 @@ def same[T](a: T, b: T) -> bool:
 # --- capabilities -------------------------------------------------------------------------------------------------------
 
 HOST = """\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, ensures, mutating, raises, requires
-from adder.aio import gather
+from sibon import SPEC, Capability, Mut, ensures, mutating, raises, requires
+from sibon.aio import gather
 
 
 class Down(Exception):
@@ -507,8 +507,8 @@ def test_the_defaults_are_the_ones_of_the_declaration(host: ModuleType) -> None:
 def test_an_invariant_with_specification_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One module defines them, another one has the class, and ordinary Python calls it."""
     (tmp_path / "limits_a.py").write_text("""\
-# adder: 2027
-from adder import ghost, implies
+# sibon: 2027
+from sibon import ghost, implies
 
 
 @ghost
@@ -516,10 +516,10 @@ def fits(n: int, parts: int) -> bool:
     return implies(parts > 0, n // parts >= 1)
 """)
     (tmp_path / "boxes_a.py").write_text("""\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 
-from adder import SPEC, implies, invariant, requires
+from sibon import SPEC, implies, invariant, requires
 from limits_a import fits
 
 
@@ -551,10 +551,10 @@ def size(b: Box) -> int:
 
 def test_generic_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "pairs_a.py").write_text("""\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass, field
 
-from adder import Mut, invariant
+from sibon import Mut, invariant
 
 
 @dataclass(slots=True)
@@ -586,10 +586,10 @@ def put[U](b: Mut[Bag[U]], x: U) -> None:
 
 
 NESTED = '''\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 
-from adder import SPEC, done, ghost, implies, invariant, requires
+from sibon import SPEC, done, ghost, implies, invariant, requires
 
 
 @ghost

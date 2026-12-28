@@ -58,8 +58,8 @@ def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
 
 def test_a_broken_promise_of_an_inner_call_excuses_the_outer_one() -> None:
     text = """\
-# adder: 2027
-from adder import SPEC, decreases, ensures
+# sibon: 2027
+from sibon import SPEC, decreases, ensures
 
 
 def halves(n: int) -> int:

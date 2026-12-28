@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AA3
 # title: a @mutating method implements a plain Protocol method
 # cause: non-name-reference
@@ -11,8 +11,8 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from adder import SPEC, Capability, Own, ensures, mutating, old
-from adder.aio import gather_all
+from sibon import SPEC, Capability, Own, ensures, mutating, old
+from sibon.aio import gather_all
 
 
 class Http(Capability, Protocol):

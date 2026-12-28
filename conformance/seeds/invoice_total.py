@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def invoice_total(lines: list[tuple[int, int]], discount_pct: int) -> int:
     if not 0 <= discount_pct <= 100:
         raise ValueError('discount')

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H6
 # title: frozendict as a set element or dict key is unordered in hashing
 # cause: representation

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: narrowing-after-update
 # title: `+=` and `case int() as n` keep what is known of an optional number
 # run: main()

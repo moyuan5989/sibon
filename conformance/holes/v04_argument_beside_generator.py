@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V4
 # title: an argument next to a generator expression changes what it iterates over
 # cause: effect-order
@@ -8,7 +8,7 @@
 # run: f([1, 2, 3])
 # cpython: 3
 # model: 9
-from adder import Own
+from sibon import Own
 
 
 def drain(xs: Own[list[int]]) -> int:

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: SC4
 # title: string repetition overflows although the count fits a machine word
 # cause: builtin-table

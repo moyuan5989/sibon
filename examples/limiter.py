@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """An object that changes. Its invariant holds whenever anybody else can see it."""
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, ensures, invariant, mutating, old, requires
+from sibon import SPEC, Mut, ensures, invariant, mutating, old, requires
 
 
 @dataclass(slots=True)

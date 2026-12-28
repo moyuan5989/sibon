@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Quantified facts that the solver finds only with suitable patterns: every function is proved."""
-from adder import SPEC, Mut, decreases, ensures, ghost, invariant, lemma, old, requires
+from sibon import SPEC, Mut, decreases, ensures, ghost, invariant, lemma, old, requires
 
 
 @ghost

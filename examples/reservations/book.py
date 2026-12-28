@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """The book: what is on the shelves, what is set aside, and for which orders."""
 from dataclasses import dataclass, field, replace
 
-from adder import SPEC, clone, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires
 from reservations.model import Count, Line, Order, State, amount
+from sibon import SPEC, clone, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires
 
 
 class Conflict(Exception):

@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Contracts about the calls of capabilities."""
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, calls, decreases, done, ensures, implies, invariant, mutating, old, raises, requires
-from adder.aio import gather, gather_all
+from sibon import SPEC, Capability, Mut, calls, decreases, done, ensures, implies, invariant, mutating, old, raises, requires
+from sibon.aio import gather, gather_all
 
 
 class Down(Exception):

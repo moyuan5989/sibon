@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def can(roles: list[str], action: str) -> bool:
     if 'banned' in roles:
         return False

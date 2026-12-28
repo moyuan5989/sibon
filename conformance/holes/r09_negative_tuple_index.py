@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R9
 # title: `t[1]` and `t[-1]` count as different positions
 # cause: representation
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: 33
 # model: 22
-from adder import Mut
+from sibon import Mut
 
 
 def both(a: Mut[list[int]], b: Mut[list[int]]) -> int:

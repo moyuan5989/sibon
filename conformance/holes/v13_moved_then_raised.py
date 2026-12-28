@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V13
 # title: a call takes a value over, raises, and the handler reads the value
 # cause: flow-state
@@ -8,8 +8,8 @@
 # run: f()
 # cpython: 1
 # model: 0
-from adder import SPEC, ensures, Own, raises
-from adder.aio import gather
+from sibon import SPEC, ensures, Own, raises
+from sibon.aio import gather
 
 async def take(pair: Own[tuple[list[int], int]]) -> list[int]:
     if SPEC:

@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .mypy_cache/
 .pytest_cache/
-.adder-cache/
+.sibon-cache/
 build/
 dist/
 *.egg-info/

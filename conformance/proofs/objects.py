@@ -1,11 +1,11 @@
-# adder: 2027
+# sibon: 2027
 """Mutable data classes, their methods, and class invariants."""
 from dataclasses import dataclass, field, replace
 from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
+from sibon import SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
 
 type Nat = Annotated[int, Ge(0)]
 

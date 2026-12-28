@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H7
 # title: integers of 2**63 or more as a count or position raise OverflowError
 # cause: builtin-table
@@ -8,7 +8,7 @@
 # run: repeat((), 2**63)
 # cpython: raises OverflowError
 # model: ()
-from adder import SPEC, Mut, ensures, raises, requires
+from sibon import SPEC, Mut, ensures, raises, requires
 
 
 def repeat(xs: tuple[int, ...], n: int) -> tuple[int, ...]:

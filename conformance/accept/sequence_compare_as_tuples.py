@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: fix-H2
 # title: compare read-only sequences as tuples
 # run: caller()

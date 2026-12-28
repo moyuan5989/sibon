@@ -1,7 +1,7 @@
-# adder: 2027
+# sibon: 2027
 """Read JSON with the standard library, and prove what happens to the money.
 
-`read_request` calls a library, so it is trusted: its contract is an assumption, which `adder test --run-trusted` tests.
+`read_request` calls a library, so it is trusted: its contract is an assumption, which `sibon test --run-trusted` tests.
 `split` is proved. `main.py` is ordinary Python that calls both.
 """
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ from typing import Annotated
 
 from annotated_types import Ge, MinLen
 
-from adder import SPEC, done, ensures, invariant, raises, requires, trusted
+from sibon import SPEC, done, ensures, invariant, raises, requires, trusted
 
 EXAMPLE = '{"cents": 5, "shares": {"a": 1, "b": 2}}'
 

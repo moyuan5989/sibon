@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Generic data classes: proved once, used for many types."""
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
-from adder import SPEC, Mut, clone, decreases, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
+from sibon import SPEC, Mut, clone, decreases, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

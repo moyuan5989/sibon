@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H9
 # title: O5 written as i != j admits grid[1] and grid[-1]
 # cause: non-name-reference
@@ -8,7 +8,7 @@
 # run: caller()
 # cpython: 1
 # model: 0
-from adder import SPEC, Mut, ensures, requires
+from sibon import SPEC, Mut, ensures, requires
 
 
 def set_both(a: Mut[list[int]], b: Mut[list[int]]) -> None:

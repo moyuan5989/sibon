@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def admit(limit: int, requests: list[tuple[str, int]]) -> list[bool]:
     used: dict[str, int] = {}
     out: list[bool] = []

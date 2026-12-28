@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V19
 # title: the default of an exception field means a member of the class
 # cause: name-binding
@@ -9,7 +9,7 @@
 # cpython: 2
 # model: 1
 from dataclasses import dataclass
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 from typing import Literal
 
 N = 1

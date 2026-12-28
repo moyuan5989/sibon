@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def iban_ok(iban: str) -> bool:
     s = iban.replace(' ', '')
     letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'

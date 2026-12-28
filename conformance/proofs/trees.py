@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Recursive data: every function is proved."""
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from adder import SPEC, decreases, ensures, invariant, lemma, requires
+from sibon import SPEC, decreases, ensures, invariant, lemma, requires
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Ownership: every mutable value has exactly one name. Under that rule CPython's reference
 semantics and the checker's value semantics give the same answers."""
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, Own, done, ensures, invariant, mutating, old, requires
+from sibon import SPEC, Mut, Own, done, ensures, invariant, mutating, old, requires
 
 
 def extend(dst: Mut[list[int]], src: list[int]) -> None:

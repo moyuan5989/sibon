@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: recursive-record
 # title: a match on a record that contains itself
 # run: main()

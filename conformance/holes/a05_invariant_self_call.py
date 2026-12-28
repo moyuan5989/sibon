@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A5
 # title: a @mutating method calls a method of self while the invariant is broken
 # cause: invariant
@@ -10,7 +10,7 @@
 # model: 50 (the invariant capacity >= 1 is assumed inside percent)
 from dataclasses import dataclass
 
-from adder import invariant, mutating
+from sibon import invariant, mutating
 
 
 @dataclass(slots=True)

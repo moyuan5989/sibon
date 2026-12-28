@@ -6,15 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.cli import main
-from adder.tool.guess import tidy
-from adder.tool.source import SourceFile
-from adder.tool.stages import advise, check, prove
-from adder.tool.suggest import Advice
+from sibon.tool.cli import main
+from sibon.tool.guess import tidy
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import advise, check, prove
+from sibon.tool.suggest import Advice
 
 HEADER = """\
-# adder: 2027
-from adder import SPEC, Mut, ensures, old, requires
+# sibon: 2027
+from sibon import SPEC, Mut, ensures, old, requires
 
 
 """
@@ -193,7 +193,7 @@ def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert main(["check", "--level", "L3", "--suggest", str(file)]) == 1
     assert f"{file}:9:1: add to this loop: invariant(t == sum(done(xs)))\n    the checker proves this, and with it f\n" in capsys.readouterr().out
     assert main(["check", "--level", "L3", "--suggest", "--json", str(file)]) == 1
-    (record,) = [r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["schema"] == "adder.suggestion/1"]
+    (record,) = [r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["schema"] == "sibon.suggestion/1"]
     assert (record["for"], record["line"], record["clause"], record["open_after"]) == ("total.f", 9, "invariant(t == sum(done(xs)))", 0)
     assert main(["check", "--suggest", str(file)]) == 2
 

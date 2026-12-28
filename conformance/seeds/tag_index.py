@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Labels of issues: sets, frozen sets and an enumeration."""
 from dataclasses import dataclass
 from enum import Enum
 
-from adder import SPEC, Mut, Own, clone, done, ensures, invariant, raises
+from sibon import SPEC, Mut, Own, clone, done, ensures, invariant, raises
 
 
 class State(Enum):

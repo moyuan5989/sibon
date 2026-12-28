@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V12
 # title: the target of a generator hides the variable that its iterable reads
 # cause: name-binding
@@ -8,8 +8,8 @@
 # run: f()
 # cpython: [2]
 # model: [1]
-from adder import SPEC, Mut, ensures
-from adder.aio import gather, gather_all
+from sibon import SPEC, Mut, ensures
+from sibon.aio import gather, gather_all
 
 async def put(xs: Mut[list[int]]) -> None:
     xs.append(1)

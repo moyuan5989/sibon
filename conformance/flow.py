@@ -8,8 +8,8 @@ from __future__ import annotations
 import random
 
 HEADER = """\
-# adder: 2027
-from adder import Own
+# sibon: 2027
+from sibon import Own
 
 
 def check(n: int) -> int:

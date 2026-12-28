@@ -3,8 +3,8 @@
     python conformance/fuzz_values.py [--generate KIND] [--seed N] [--seconds N] [--programs N] [--without CODE]
 
 Mutants of the seed programs, or generated programs about ownership (programs.py), names (names.py) or
-control flow (flow.py), that pass every stage of `adder check` are lowered to BIR and interpreted with immutable
-values (adder/tool/bir/model.py). CPython must give the same result or exception and the same final
+control flow (flow.py), that pass every stage of `sibon check` are lowered to BIR and interpreted with immutable
+values (sibon/tool/bir/model.py). CPython must give the same result or exception and the same final
 arguments, and no mutable object may be reachable twice from them. Calls that break an obligation of the
 verifier are skipped. `--without` ignores a rule of the borrow stage, which should produce failures.
 """
@@ -28,17 +28,17 @@ import flow
 import names
 import programs
 
-from adder.tool.bir.borrow import check_borrows
-from adder.tool.bir.ir import FunctionBody
-from adder.tool.bir.lower import lower_module
-from adder.tool.bir.model import (
+from sibon.tool.bir.borrow import check_borrows
+from sibon.tool.bir.ir import FunctionBody
+from sibon.tool.bir.lower import lower_module
+from sibon.tool.bir.model import (
     DictValue, FunctionValue, Interpreter, ListValue, OutOfFuel, Raised, RecordValue, SetValue, Value, Violated,
 )
-from adder.tool.source import SourceFile
-from adder.tool.surface.subset import check_source
-from adder.tool.types.check import check_types
-from adder.tool.types.symbols import Function, Module
-from adder.tool.types.ty import Fn, Member
+from sibon.tool.source import SourceFile
+from sibon.tool.surface.subset import check_source
+from sibon.tool.types.check import check_types
+from sibon.tool.types.symbols import Function, Module
+from sibon.tool.types.ty import Fn, Member
 
 GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
 FUEL = 5_000

@@ -32,19 +32,19 @@ from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from adder.tool.replay.failure import Claim, Failure  # noqa: E402
-from adder.tool.replay.instrument import FUNCTIONS  # noqa: E402
-from adder.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
-from adder.tool.replay.triage import recursive_callees  # noqa: E402
-from adder.tool.replay.values import Values  # noqa: E402
-from adder.tool.source import SourceFile  # noqa: E402
-from adder.tool.stages import check, deep_recursion  # noqa: E402
-from adder.tool.surface.blocks import FunctionNode  # noqa: E402
-from adder.tool.types.check import check_types  # noqa: E402
-from adder.tool.types.ty import is_value  # noqa: E402
-from adder.tool.vc import execute, module, state, verify  # noqa: E402
-from adder.tool.vc.solver import query  # noqa: E402
-from adder.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
+from sibon.tool.replay.failure import Claim, Failure  # noqa: E402
+from sibon.tool.replay.instrument import FUNCTIONS  # noqa: E402
+from sibon.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
+from sibon.tool.replay.triage import recursive_callees  # noqa: E402
+from sibon.tool.replay.values import Values  # noqa: E402
+from sibon.tool.source import SourceFile  # noqa: E402
+from sibon.tool.stages import check, deep_recursion  # noqa: E402
+from sibon.tool.surface.blocks import FunctionNode  # noqa: E402
+from sibon.tool.types.check import check_types  # noqa: E402
+from sibon.tool.types.ty import is_value  # noqa: E402
+from sibon.tool.vc import execute, module, state, verify  # noqa: E402
+from sibon.tool.vc.solver import query  # noqa: E402
+from sibon.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
 import families  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
@@ -278,7 +278,7 @@ def mutant(rng: random.Random) -> tuple[str, str]:
     name, function = rng.choice(functions_of(tree))
     for _ in range(rng.choice((1, 1, 2, 3))):
         Mutator(function, rng).change()
-    return name, "# adder: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+    return name, "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
 
 
 def generated(kind: str, rng: random.Random) -> tuple[str, str]:
@@ -300,8 +300,8 @@ def trusting(name: str, text: str, rng: random.Random) -> str:
         return ""
     for fn in rng.sample(found, rng.randint(1, len(found))):
         fn.node.decorator_list.append(ast.Name("trusted", ast.Load()))
-    tree.body.insert(int(ast.get_docstring(tree) is not None), ast.ImportFrom("adder", [ast.alias("trusted")], 0))
-    return "# adder: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+    tree.body.insert(int(ast.get_docstring(tree) is not None), ast.ImportFrom("sibon", [ast.alias("trusted")], 0))
+    return "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
 
 
 def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:

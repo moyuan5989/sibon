@@ -14,9 +14,9 @@ INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY = (
 MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL)
 
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable
-from adder import Mut, Own, clone
+from sibon import Mut, Own, clone
 
 
 def grow(xs: Mut[list[int]], n: int) -> int:

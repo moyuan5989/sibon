@@ -1,11 +1,11 @@
-# adder: 2027
+# sibon: 2027
 """Structured async. The prover reads `gather` sequentially: evaluate every child's arguments,
 run the children one after another, each to its own exit, then merge the exits. Tasks cannot
 share mutable state, so given the same capability answers no schedule can change a result."""
 from typing import Protocol
 
-from adder import SPEC, Capability, Mut, ensures, old, raises, requires
-from adder.aio import gather, gather_all
+from sibon import SPEC, Capability, Mut, ensures, old, raises, requires
+from sibon.aio import gather, gather_all
 
 
 class HttpError(Exception):

@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """A state machine as a closed union of records; illegal transitions are declared exceptions."""
 from dataclasses import dataclass
 from typing import assert_never
 
-from adder import SPEC, ensures, raises, requires
+from sibon import SPEC, ensures, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

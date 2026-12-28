@@ -1,18 +1,18 @@
-# adder: 2027
+# sibon: 2027
 # id: AH4
 # title: gather_all's limit has no domain
 # cause: builtin-table
 # stage: verify
 # expect: unproved
-# fix: limit >= 1 is a proof obligation; adder.aio raises ValueError at the call
+# fix: limit >= 1 is a proof obligation; sibon.aio raises ValueError at the call
 # run: total_len(http, ("https://a/", "https://b/"), 0)
 # cpython: raises ValueError
 # history: with the old aio, width 0 never returned and width -1 raised ValueError from Semaphore
 # model: 30 for every width
 from typing import Protocol
 
-from adder import SPEC, Capability, ensures
-from adder.aio import gather_all
+from sibon import SPEC, Capability, ensures
+from sibon.aio import gather_all
 
 
 class Http(Capability, Protocol):

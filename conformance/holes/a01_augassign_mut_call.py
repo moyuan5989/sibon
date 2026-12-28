@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A1
 # title: augmented assignment stores into a container its right-side call replaced
 # cause: non-name-reference
@@ -10,7 +10,7 @@
 # model: [6] in Python's order, [1] with the call hoisted
 from dataclasses import dataclass
 
-from adder import mutating
+from sibon import mutating
 
 
 @dataclass(slots=True)

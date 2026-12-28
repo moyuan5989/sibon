@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R11
 # title: a lambda hands over a captured list each time it is called
 # cause: non-name-reference
@@ -10,7 +10,7 @@
 # model: 22
 from collections.abc import Callable
 
-from adder import Own
+from sibon import Own
 
 
 def drain(xs: Own[list[int]]) -> int:

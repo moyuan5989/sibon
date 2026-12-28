@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H3
 # title: raise in finally replaces an in-flight RecursionError
 # cause: abort-replaced
@@ -8,7 +8,7 @@
 # run: (probe(10), probe(5000))
 # cpython: (2, 1)
 # model: (2, 2)
-from adder import SPEC, decreases, ensures, requires
+from sibon import SPEC, decreases, ensures, requires
 
 
 class Retry(Exception):

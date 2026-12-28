@@ -11,10 +11,10 @@ import random
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from adder.tool.vc.module import Context
-from adder.tool.vc.sizes import varies
-from adder.tool.vc.terms import BOOL, INT, Term, value_of
-from adder.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT
+from sibon.tool.vc.module import Context
+from sibon.tool.vc.sizes import varies
+from sibon.tool.vc.terms import BOOL, INT, Term, value_of
+from sibon.tool.vc.theory import CODE_POINTS, DIGIT_LIMIT, TEXT
 
 type Value = int | tuple[Value, ...] | frozenset[Value] | str              # a string is the name of a constructor
 type Function = Callable[..., Value]

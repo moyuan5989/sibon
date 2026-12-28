@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 # id: write-back-order
 # title: a result assigned to the argument itself is stored after the write-back
 # run: main()
 # cpython: [7]
 # model: [7]
-from adder import Mut
+from sibon import Mut
 
 
 def grow(xs: Mut[list[int]]) -> list[int]:

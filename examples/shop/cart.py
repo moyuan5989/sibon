@@ -1,12 +1,12 @@
-# adder: 2027
+# sibon: 2027
 """A module that uses the contracts of another one."""
 from dataclasses import dataclass
 from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, done, ensures, invariant
 from shop.money import Cents, Percent, share
+from sibon import SPEC, done, ensures, invariant
 
 
 @dataclass(frozen=True, slots=True)

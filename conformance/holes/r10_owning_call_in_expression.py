@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R10
 # title: a call that takes ownership changes an operand already evaluated
 # cause: effect-order
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: (2, 0, 2, [1, 9, 1, 9])
 # model: (22, 1, 5, [1, 1, 9])
-from adder import Own
+from sibon import Own
 
 
 def drain(xs: Own[list[int]]) -> int:

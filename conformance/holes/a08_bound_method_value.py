@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A8
 # title: a bound method of a mutable value is kept as a value
 # cause: non-name-reference

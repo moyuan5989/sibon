@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.cli import main
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove, run_contracts
-from adder.tool.surface.link import load_imports, packed, unpacked
+from sibon.tool.cli import main
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove, run_contracts
+from sibon.tool.surface.link import load_imports, packed, unpacked
 
 MONEY = """\
 from typing import Annotated
 from annotated_types import Ge
-from adder import SPEC, ensures, requires
+from sibon import SPEC, ensures, requires
 
 type Cents = Annotated[int, Ge(0)]
 LIMIT = 100
@@ -43,7 +43,7 @@ def project(tmp_path: Path) -> Path:
 def write(root: Path, name: str, text: str) -> SourceFile:
     file = root / name
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"# adder: 2027\n{text}", encoding="utf-8")
+    file.write_text(f"# sibon: 2027\n{text}", encoding="utf-8")
     return SourceFile(str(file), file.read_text(encoding="utf-8"))
 
 
@@ -62,7 +62,7 @@ def verdicts(src: SourceFile) -> dict[str, str]:
 ])
 def test_contracts_of_imported_functions(project: Path, line: str) -> None:
     src = write(project, "shop/cart.py", f"""{line}
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 def twice(a: Cents) -> Cents:
@@ -84,7 +84,7 @@ def _more(n: int) -> int:
 def fee(add: int) -> int:
     return plus(LIMIT, max(_more(add), 0))
 """)
-    src = write(project, "shop/order.py", """from adder import SPEC, ensures
+    src = write(project, "shop/order.py", """from sibon import SPEC, ensures
 from shop.fee import fee
 from shop.money import reduced as add
 
@@ -151,9 +151,9 @@ def price(items: tuple[Item, ...], name: str) -> int:
         if item.name == name:
             return item.price
     raise Missing
-""".replace("from dataclasses", "from adder import SPEC, raises\nfrom dataclasses", 1))
+""".replace("from dataclasses", "from sibon import SPEC, raises\nfrom dataclasses", 1))
     src = write(project, "shop/main.py", """from shop.item import Item, Missing, price
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 def lookup(items: tuple[Item, ...], name: str) -> int:
@@ -213,7 +213,7 @@ def test_the_command_line_reports_every_mistake_once(project: Path, capsys: pyte
 
 
 def test_a_generic_function_of_another_module(project: Path) -> None:
-    write(project, "shop/lists.py", """from adder import SPEC, ensures
+    write(project, "shop/lists.py", """from sibon import SPEC, ensures
 
 
 def last[T](xs: list[T], other: T) -> T:
@@ -221,7 +221,7 @@ def last[T](xs: list[T], other: T) -> T:
         ensures(lambda r: r == (xs[-1] if len(xs) > 0 else other))
     return xs[-1] if len(xs) > 0 else other
 """)
-    src = write(project, "shop/use.py", """from adder import SPEC, ensures
+    src = write(project, "shop/use.py", """from sibon import SPEC, ensures
 from shop.lists import last
 
 

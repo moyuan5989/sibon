@@ -17,12 +17,12 @@ from typing import Any
 
 import pytest
 
-from adder.tool.replay.contract import Contract
-from adder.tool.replay.instrument import functions
-from adder.tool.replay.trusted import StandIns
-from adder.tool.replay.values import Values, conforms, is_capability
-from adder.tool.source import SourceFile
-from adder.tool.surface.blocks import parse
+from sibon.tool.replay.contract import Contract
+from sibon.tool.replay.instrument import functions
+from sibon.tool.replay.trusted import StandIns
+from sibon.tool.replay.values import Values, conforms, is_capability
+from sibon.tool.source import SourceFile
+from sibon.tool.surface.blocks import parse
 
 PATH = Path(__file__).resolve().parents[2] / "conformance" / "proofs" / "coroutines.py"
 SRC = SourceFile(str(PATH), PATH.read_text())

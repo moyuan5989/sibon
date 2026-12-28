@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R5
 # title: `in` on a dictionary hashes a mutable left operand
 # cause: builtin-table

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def approved(amount: int, approvals: list[tuple[str, str]]) -> bool:
     rank = {'manager': 1, 'director': 2, 'cfo': 3}
     best: dict[str, int] = {}

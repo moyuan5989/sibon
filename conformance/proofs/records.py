@@ -1,11 +1,11 @@
-# adder: 2027
+# sibon: 2027
 """Records, unions, exceptions and text: every function is proved."""
 from dataclasses import dataclass, replace
 from typing import Annotated, assert_never
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, ensures, implies, invariant, old, raises, requires
+from sibon import SPEC, Mut, ensures, implies, invariant, old, raises, requires
 
 
 @dataclass(frozen=True, slots=True)

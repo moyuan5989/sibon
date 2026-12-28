@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from adder.tool.cli import main
-from adder.tool.vc import cache, solver
+from sibon.tool.cli import main
+from sibon.tool.vc import cache, solver
 
 PROGRAM = '''\
-# adder: 2027
-from adder import SPEC, ensures
+# sibon: 2027
+from sibon import SPEC, ensures
 
 
 def double(n: int) -> int:
@@ -118,6 +118,6 @@ def test_the_same_question_is_asked_once(asked: list[str]) -> None:
 
 def test_the_place_can_be_chosen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    assert cache.directory() == Path(os.environ["ADDER_CACHE_DIR"])
-    monkeypatch.delenv("ADDER_CACHE_DIR")
-    assert cache.directory() == tmp_path / "adder"
+    assert cache.directory() == Path(os.environ["SIBON_CACHE_DIR"])
+    monkeypatch.delenv("SIBON_CACHE_DIR")
+    assert cache.directory() == tmp_path / "sibon"

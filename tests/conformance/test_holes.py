@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from adder.tool.rules import RULES
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
-from adder.tool.surface.subset import check_source
+from sibon.tool.rules import RULES
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
+from sibon.tool.surface.subset import check_source
 
 ROOT = Path(__file__).resolve().parents[2]
 HOLES = ROOT / "conformance" / "holes"
@@ -174,7 +174,7 @@ class FakeHttp:
 
 
 def execute(entry: Entry) -> ModuleType:
-    name = f"_adder_witness_{entry.path.parent.name}_{entry.path.stem}"
+    name = f"_sibon_witness_{entry.path.parent.name}_{entry.path.stem}"
     spec = importlib.util.spec_from_file_location(name, entry.path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

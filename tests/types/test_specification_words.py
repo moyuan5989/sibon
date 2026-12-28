@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import pytest
 
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, prove
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
 
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, done, ensures, ghost, implies, invariant, old, requires
+from sibon import SPEC, Mut, done, ensures, ghost, implies, invariant, old, requires
 
 
 @ghost

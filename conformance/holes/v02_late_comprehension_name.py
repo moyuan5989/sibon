@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V2
 # title: a clause reads a name that a later clause binds
 # cause: name-binding

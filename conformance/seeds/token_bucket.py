@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 from dataclasses import dataclass
-from adder import invariant, mutating
+from sibon import invariant, mutating
 
 @dataclass(slots=True)
 class Bucket:

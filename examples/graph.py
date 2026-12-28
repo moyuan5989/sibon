@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Reachability in a directed graph."""
-from adder import SPEC, decreases, ensures, invariant, requires
+from sibon import SPEC, decreases, ensures, invariant, requires
 
 
 def reachable(edges: dict[int, tuple[int, ...]], start: int) -> set[int]:

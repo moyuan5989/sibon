@@ -8,22 +8,22 @@ from typing import Annotated, Any
 import pytest
 from annotated_types import Ge
 
-from adder import Mut
-from adder.tool.cli import main
-from adder.tool.replay import triage
-from adder.tool.replay.program import OutOfSteps, Program, Skipped
-from adder.tool.replay.triage import Outcome
-from adder.tool.replay.values import Values, conforms
-from adder.tool.source import SourceFile
-from adder.tool.stages import check, run_contracts
+from sibon import Mut
+from sibon.tool.cli import main
+from sibon.tool.replay import triage
+from sibon.tool.replay.program import OutOfSteps, Program, Skipped
+from sibon.tool.replay.triage import Outcome
+from sibon.tool.replay.values import Values, conforms
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, run_contracts
 
 HEADER = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated
 from annotated_types import Ge
-from adder import SPEC, Mut, assume, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
+from sibon import SPEC, Mut, assume, decreases, done, ensures, ghost, implies, invariant, lemma, old, raises, requires
 
 
 """
@@ -107,7 +107,7 @@ class Range:
         self.hi = 9
         return k
 """
-    header = "from adder import mutating\n"
+    header = "from sibon import mutating\n"
     assert failures(header + text.replace("{change}", ""), "Range.reset") == []
     assert {kind for kind, _, _ in failures(header + text.replace("{change}", "\n            self.lo = 5"), "Range.reset")} == {"class invariant"}
 
@@ -299,7 +299,7 @@ def test_a_negative_exponent() -> None:
 
 
 def test_arguments_that_the_contract_excludes_are_not_tried() -> None:
-    text = "from adder import SPEC, requires\ndef f(n: int) -> int:\n    if SPEC:\n        requires(n > 0)\n    return 1 // n\n"
+    text = "from sibon import SPEC, requires\ndef f(n: int) -> int:\n    if SPEC:\n        requires(n > 0)\n    return 1 // n\n"
     program = Program(SourceFile("program.py", text), "f")
     assert program.run([1]) == []
     with pytest.raises(Skipped):
@@ -310,7 +310,7 @@ def test_arguments_that_the_contract_excludes_are_not_tried() -> None:
 
 def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     path = tmp_path / "bad.py"
-    path.write_text("# adder: 2027\ndef f(d: dict[str, int], k: str) -> int:\n    return d[k]\n\n\ndef g(n: int) -> int:\n    return n\n")
+    path.write_text("# sibon: 2027\ndef f(d: dict[str, int], k: str) -> int:\n    return d[k]\n\n\ndef g(n: int) -> int:\n    return n\n")
     assert main(["test", str(path)]) == 1
     assert capsys.readouterr().out == f"{path}:3:12: no KeyError\n    f({{}}, ''): raises KeyError('')\n"
     assert main(["test", "--fn", "g", str(path)]) == 0

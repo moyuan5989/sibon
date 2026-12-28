@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def allowed(limit: int, window: int, times: list[int]) -> list[bool]:
     kept: list[int] = []
     out: list[bool] = []

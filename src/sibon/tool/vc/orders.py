@@ -1,0 +1,98 @@
+"""Functions as values, and what is sorted or chosen by a key.
+
+A function value is total, has no effects, and gives equal results for equal arguments (rule S417 and the obligations
+of a lambda see to it), so it can be a term. `apply` says what it returns.
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+
+from sibon.tool.types.ty import Fn, Ty
+from sibon.tool.vc.terms import INT, Term, and_, captures, eq, implies, not_, num, or_, quantify, substitute, var
+from sibon.tool.vc.theory import TEXT, Theory
+from sibon.tool.vc.values import Val, Values
+
+
+@dataclass(frozen=True, slots=True)
+class Function:
+    """What `function.N` returns, for its parameters and the values that it captures."""
+    params: tuple[Term, ...]
+    captured: tuple[Term, ...]
+    result: Term
+
+
+class Functions:
+    def __init__(self, values: Values) -> None:
+        self.values = values
+        self.theory: Theory = values.theory
+        self.made: dict[str, Function] = {}
+        self._names: dict[tuple[str, tuple[Term, ...], Term], str] = {}
+
+    def apply(self, function: Val, args: Sequence[Val]) -> Val:
+        assert isinstance(function.ty, Fn)
+        given = [self.values.coerce(a, t).term for a, t in zip(args, function.ty.params, strict=True)]
+        return Val(self.theory.on("apply", function.term, *given), function.ty.result)
+
+    def make(self, params: Sequence[Term], result: Term, ty: Fn) -> Val:
+        """The function that maps `params` to `result`. Functions with the same body are the same function."""
+        theory = self.theory
+        sort = theory.sort(ty)
+        captured = {t: var(f"c.{i}", t.sort) for i, t in enumerate(captures((result,), params))}
+        own = {t: var(f"a.{i}", t.sort) for i, t in enumerate(params)}
+        body = substitute(result, captured | own)
+        key = sort, tuple(captured.values()), body
+        name = self._names.get(key)
+        if name is None:
+            name = self._names[key] = f"function.{len(self._names)}"
+            self.made[name] = Function(tuple(own.values()), tuple(captured.values()), body)
+            theory.declare(name, [t.sort for t in captured], sort)
+            applied = theory.on("apply", theory.call(name, *captured.values()), *own.values())
+            theory.axiom(f"result {name}", [*captured.values(), *own.values()], eq(applied, body), applied)
+        return Val(theory.call(name, *captured), ty)
+
+    def _less(self, key: Val, a: Term, b: Term, element: Ty) -> Term:
+        return self.values.less(self.apply(key, [Val(a, element)]), self.apply(key, [Val(b, element)]), True)
+
+    def sorted(self, s: Term, key: Val, descending: bool) -> Term:
+        """`sorted(s, key=key)`. Nothing is said about the order of elements with equal keys."""
+        theory = self.theory
+        assert isinstance(key.ty, Fn) and s.sort != TEXT
+        name = f"sorted_{'down' if descending else 'up'}.{key.term.sort}"
+        if name not in theory.functions:
+            theory.declare(name, (key.term.sort, s.sort), s.sort)
+            f, t, i, j = var("f", key.term.sort), var("s", s.sort), var("i", INT), var("j", INT)
+            x = var("x", theory.elements[s.sort])
+            whole, by = theory.call(name, f, t), replace(key, term=f)
+            theory.permuted(name, [f], t, whole, x)
+            low, high = theory.at(whole, i), theory.at(whole, j)
+            first, second = (low, high) if descending else (high, low)
+            theory.axiom(f"order_{name}", [f, t, i, j], implies(and_((num(0) <= i, i <= j, j < theory.length(t))),
+                                                                not_(self._less(by, first, second, key.ty.params[0]))), (low, high))
+        return theory.call(name, key.term, s)
+
+    def extremum(self, which: str, s: Term, key: Val) -> Term:
+        """`min(s, key=key)` or `max(s, key=key)` for a sequence that is not empty: the first of the best elements."""
+        theory = self.theory
+        assert isinstance(key.ty, Fn) and s.sort != TEXT
+        name = f"{which}_by.{key.term.sort}"
+        if name not in theory.functions:
+            theory.declare(name, (key.term.sort, s.sort), theory.elements[s.sort])
+            f, t, i, j = var("f", key.term.sort), var("s", s.sort), var("i", INT), var("j", INT)
+            best, by, element = theory.call(name, f, t), replace(key, term=f), key.ty.params[0]
+
+            def better(a: Term, b: Term) -> Term:
+                return self._less(by, a, b, element) if which == "min" else self._less(by, b, a, element)
+
+            there, earlier = theory.at(t, i), theory.at(t, j)
+            inside = and_((num(0) <= i, i < theory.length(t)))
+            before = quantify("forall", [j], implies(and_((num(0) <= j, j < i)), better(best, earlier)), [(earlier,)])
+            first = quantify("exists", [i], and_((inside, eq(there, best), before)), [(there,)])
+            theory.axiom(f"element_{name}", [f, t], or_((eq(theory.length(t), num(0)), first)), best)
+            theory.axiom(f"bound_{name}", [f, t, i], implies(inside, not_(better(there, best))), (best, there))
+        return theory.call(name, key.term, s)
+
+    def identity(self, ty: Ty) -> Val:
+        x = var("a.0", self.theory.sort(ty))
+        return self.make([x], x, Fn((ty,), ty))

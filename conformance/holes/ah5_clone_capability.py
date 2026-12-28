@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: AH5
 # title: clone duplicates a @mutating capability
 # cause: representation
@@ -9,8 +9,8 @@
 # model: (b'abcd', b'abcd')
 from typing import Protocol
 
-from adder import Capability, Mut, Own, clone, mutating
-from adder.aio import gather
+from sibon import Capability, Mut, Own, clone, mutating
+from sibon.aio import gather
 
 
 class Reader(Capability, Protocol):

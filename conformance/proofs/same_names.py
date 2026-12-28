@@ -1,6 +1,6 @@
-# adder: 2027
+# sibon: 2027
 """Functions that use the same names, and in which the same equations hold under different conditions."""
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 def next_page(page: int) -> int:

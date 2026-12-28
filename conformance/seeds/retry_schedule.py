@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def retry_delays(attempts: int, base_ms: int, cap_ms: int) -> list[int]:
     if attempts < 0 or base_ms <= 0 or cap_ms < base_ms:
         raise ValueError('bad')

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: V9
 # title: a condition on one member of a union is taken for all of them
 # cause: representation
@@ -12,7 +12,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 def least(x: int | Annotated[int, Ge(5)]) -> int:

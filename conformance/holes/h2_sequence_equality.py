@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: H2
 # title: == on two Sequence parameters compares a list with a tuple
 # cause: representation

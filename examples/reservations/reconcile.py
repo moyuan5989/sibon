@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Comparing the book with what somebody has counted on the shelves."""
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, done, ensures, invariant, old
 from reservations.book import Book
+from sibon import SPEC, Mut, done, ensures, invariant, old
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: SC1
 # title: an argument lambda captures a variable passed as Mut in the same call
 # cause: non-name-reference
@@ -10,7 +10,7 @@
 # model: 5
 from collections.abc import Callable
 
-from adder import Mut
+from sibon import Mut
 
 
 def apply(xs: Mut[list[int]], f: Callable[[int], int]) -> int:

@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from adder.guard import BrokenContract, guarded
-from adder.tool.cli import main
+from sibon.guard import BrokenContract, guarded
+from sibon.tool.cli import main
 
 ROOT = Path(__file__).parents[2]
 PAGES = [ROOT / name for name in ("README.md", "README.zh.md", "CHANGELOG.md", "docs/reference.md", "docs/limits.md", "docs/soundness.md",
@@ -29,12 +29,12 @@ def test_quick_start(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     source.write_text(module)
     assert main(["check", "--level", "L3", "seats.py"]) == 1
     shown = capsys.readouterr()
-    assert first == "$ adder check --level L3 seats.py\n" + shown.err + shown.out
+    assert first == "$ sibon check --level L3 seats.py\n" + shown.err + shown.out
 
     source.write_text(module.replace("return people // per_row + 1", change))
     assert main(["check", "--level", "L3", "seats.py"]) == 0
     shown = capsys.readouterr()
-    assert second == "$ adder check --level L3 seats.py\n" + shown.err + shown.out
+    assert second == "$ sibon check --level L3 seats.py\n" + shown.err + shown.out
 
     monkeypatch.syspath_prepend(str(tmp_path))  # pyright: ignore[reportUnknownMemberType]
     from seats import rows_needed  # type: ignore[import-not-found]  # pyright: ignore

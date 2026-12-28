@@ -12,14 +12,14 @@ from fuzz_types import on_alarm, seeds
 from fuzz_values import Program, accept, from_value, run
 from test_holes import ACCEPT_ENTRIES, HOLE_ENTRIES, Entry, execute, expected
 
-from adder.tool.bir.model import Interpreter, Raised, Value, Violated
-from adder.tool.rules import RULES
+from sibon.tool.bir.model import Interpreter, Raised, Value, Violated
+from sibon.tool.rules import RULES
 
 BORROW = frozenset(code for code, rule in RULES.items() if rule.stage == "borrow")
 
 HEADER = """\
-# adder: 2027
-from adder import Mut, Own
+# sibon: 2027
+from sibon import Mut, Own
 
 
 def push(xs: Mut[list[int]], ys: list[int]) -> None:

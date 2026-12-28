@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: SC2
 # title: __exit__ raises and replaces an in-flight RecursionError
 # cause: abort-replaced
@@ -8,7 +8,7 @@
 # run: (probe(10), probe(5000))
 # cpython: (10, -1)
 # model: (10, abort)
-from adder import SPEC, decreases, requires
+from sibon import SPEC, decreases, requires
 
 
 class Guard:

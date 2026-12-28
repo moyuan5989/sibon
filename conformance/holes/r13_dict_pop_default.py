@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: R13
 # title: the default of `dict.pop` stays usable
 # cause: non-name-reference
@@ -8,7 +8,7 @@
 # run: main()
 # cpython: 2
 # model: 1
-from adder import Own
+from sibon import Own
 
 
 def main() -> int:

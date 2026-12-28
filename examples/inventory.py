@@ -1,9 +1,9 @@
-# adder: 2027
+# sibon: 2027
 """Warehouse stock with reservations."""
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
+from sibon import SPEC, Mut, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
 
 
 class OutOfStock(Exception):

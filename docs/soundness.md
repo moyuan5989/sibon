@@ -7,14 +7,14 @@ This page lists the assumptions behind that, how the checker is tested, and wher
 
 - **The checker and Z3 are correct.** Neither is verified. The checker does not produce proofs that another program could
   check.
-- **Contracts of `@trusted` functions and of capabilities are true.** `adder check` lists each one and what relies on it.
+- **Contracts of `@trusted` functions and of capabilities are true.** `sibon check` lists each one and what relies on it.
 - **Every `assume(...)` is true.** These are listed too.
-- **Arguments have the declared types, and `requires` holds.** Calls in Adder are checked. Calls from ordinary Python are
+- **Arguments have the declared types, and `requires` holds.** Calls in Sibon are checked. Calls from ordinary Python are
   not, unless they go through `guarded`.
-- **Nobody changes Adder's objects from outside**, with `setattr` or from another thread for example.
+- **Nobody changes Sibon's objects from outside**, with `setattr` or from another thread for example.
 - **There is enough memory and stack.** A proved function can still end with `MemoryError` or `RecursionError`, and with
   `OverflowError` for a sequence repeated more than 2**63 times.
-- **The cache is yours.** `~/.cache/adder` holds the solver's answers, and whoever can write to it can make a function look
+- **The cache is yours.** `~/.cache/sibon` holds the solver's answers, and whoever can write to it can make a function look
   proved. Run CI with `--no-cache`.
 
 A proof shows that the code meets its contract. Whether the contract says what you want is for you to read.

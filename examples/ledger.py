@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 """Owned mutable state: in-place updates at run time, value semantics in proofs."""
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, ensures, invariant, lemma, mutating, old, raises, requires
+from sibon import SPEC, Mut, ensures, invariant, lemma, mutating, old, raises, requires
 
 
 def total(balances: Mapping[str, int]) -> int:

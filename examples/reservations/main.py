@@ -1,11 +1,11 @@
 """The host: ordinary Python that owns the connection to the warehouse. Run it with `python -m reservations.main`."""
 import random
 
-from adder.guard import guarded
 from reservations.book import Book
 from reservations.dispatch import Unavailable, ship
 from reservations.model import Line
 from reservations.reconcile import reconcile
+from sibon.guard import guarded
 
 
 class Warehouse:

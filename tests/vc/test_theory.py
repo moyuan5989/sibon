@@ -3,20 +3,20 @@ import random
 
 import pytest
 
-from adder.tool.source import SourceFile
-from adder.tool.types.check import check_types
-from adder.tool.vc.module import Context
-from adder.tool.vc.theory import Axiom
-from adder.tool.vc.verify import obligations
+from sibon.tool.source import SourceFile
+from sibon.tool.types.check import check_types
+from sibon.tool.vc.module import Context
+from sibon.tool.vc.theory import Axiom
+from sibon.tool.vc.verify import obligations
 from logic import INTEGERS, Model
 
 # One use of everything that declares axioms.
 PROGRAM = '''\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from adder import SPEC, decreases, requires
+from sibon import SPEC, decreases, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +148,7 @@ def test_axiom(axiom: Axiom) -> None:
 def test_a_function_is_not_assumed_in_its_own_proof() -> None:
     """Also if it leads back to itself only through another function."""
     src = SourceFile("program.py", """\
-# adder: 2027
+# sibon: 2027
 def even(n: int) -> bool:
     return n == 0 or odd(n - 1)
 

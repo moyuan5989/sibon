@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def apply_ops(quota: int, ops: list[tuple[str, str, int]]) -> tuple[int, list[str]]:
     files: dict[str, int] = {}
     for op, name, size in ops:

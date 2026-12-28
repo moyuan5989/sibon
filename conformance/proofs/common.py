@@ -1,10 +1,10 @@
-# adder: 2027
+# sibon: 2027
 """Constructs of everyday programs: every function is proved."""
 from typing import Annotated
 
 from annotated_types import Ge, MinLen
 
-from adder import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires
+from sibon import SPEC, Mut, decreases, ensures, implies, invariant, old, raises, requires
 
 type Cents = Annotated[int, Ge(0)]
 

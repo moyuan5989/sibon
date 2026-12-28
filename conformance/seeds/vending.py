@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def vend(price: int, coins: list[int]) -> tuple[bool, int]:
     paid = 0
     for c in coins:

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 def parse_duration(text: str) -> int:
     if text == '':
         raise ValueError('empty')

@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A2
 # title: the iterated variable is moved and rebound inside its own loop
 # cause: non-name-reference
@@ -8,7 +8,7 @@
 # run: count([1, 2, 3])
 # cpython: 8
 # model: 3
-from adder import Own
+from sibon import Own
 
 
 def grow(xs: Own[list[int]]) -> list[int]:

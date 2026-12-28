@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: fix-AH2
 # title: pass the generator's variable as a parameter instead of capturing it
 # run: histogram(http, "https://abba/", ("a", "b", "t"))
@@ -6,8 +6,8 @@
 # model: [2, 3, 2]
 from typing import Protocol
 
-from adder import Capability
-from adder.aio import gather_all
+from sibon import Capability
+from sibon.aio import gather_all
 
 
 class Http(Capability, Protocol):

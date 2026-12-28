@@ -1,8 +1,8 @@
-# adder: 2027
+# sibon: 2027
 """Recursive data. A function that calls itself for a part of its argument needs no measure."""
 from dataclasses import dataclass
 
-from adder import SPEC, ensures
+from sibon import SPEC, ensures
 
 
 @dataclass(frozen=True, slots=True)

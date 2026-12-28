@@ -5,22 +5,22 @@ import textwrap
 
 import pytest
 
-from adder.tool.bir import ir
-from adder.tool.bir.borrow import Disjoint, check_borrows, overlap
-from adder.tool.bir.lower import lower_module
-from adder.tool.rules import RULES
-from adder.tool.source import SourceFile
-from adder.tool.stages import check
-from adder.tool.surface.subset import check_source
-from adder.tool.types.check import check_types
+from sibon.tool.bir import ir
+from sibon.tool.bir.borrow import Disjoint, check_borrows, overlap
+from sibon.tool.bir.lower import lower_module
+from sibon.tool.rules import RULES
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check
+from sibon.tool.surface.subset import check_source
+from sibon.tool.types.check import check_types
 
 PRELUDE = """\
-# adder: 2027
+# sibon: 2027
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from adder import SPEC, Mut, Own, clone, invariant, mutating, old, raises
-from adder.aio import gather, gather_all
+from sibon import SPEC, Mut, Own, clone, invariant, mutating, old, raises
+from sibon.aio import gather, gather_all
 
 
 @dataclass(slots=True)

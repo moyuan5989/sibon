@@ -1,4 +1,4 @@
-# adder: 2027
+# sibon: 2027
 # id: A7
 # title: a view is passed together with its root as Mut
 # cause: non-name-reference
@@ -10,7 +10,7 @@
 # model: 3
 from dataclasses import dataclass
 
-from adder import Mut
+from sibon import Mut
 
 
 @dataclass(slots=True)
