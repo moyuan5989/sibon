@@ -86,8 +86,8 @@ def promises(fn: FunctionNode) -> list[tuple[str | None, ast.expr]]:
     """What a function ensures, in parts, each with the name that it gives the result."""
     found: list[tuple[str | None, ast.expr]] = []
     for clause in clauses(fn, "ensures"):
-        if isinstance(clause, ast.Lambda) and clause.args.args:
-            found += [(clause.args.args[0].arg, part) for part in conjuncts(clause.body)]
+        if isinstance(clause, ast.Lambda) and (args := clause.args.posonlyargs + clause.args.args):
+            found += [(args[0].arg, part) for part in conjuncts(clause.body)]
         else:
             found += [(None, part) for part in conjuncts(clause)]
     return found

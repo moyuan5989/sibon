@@ -131,8 +131,8 @@ def _method_problems(cls: Class, method: FunctionNode) -> Iterator[Problem]:
         yield method, "`@abstractmethod` is the last decorator, directly above `def`"
     if cls.abstract and not all(_constant(d) for d in [*method.args.defaults, *method.args.kw_defaults]):
         yield method, f"`{cls.node.name}` is abstract, so a default of `{method.name}` must be a constant"
-    if "classmethod" in decorators and method.args.args:
-        itself = method.args.args[0].arg
+    if "classmethod" in decorators and (positional := method.args.posonlyargs + method.args.args):
+        itself = positional[0].arg
         for node in ast.walk(method):
             tested = [node.cls] if isinstance(node, ast.MatchClass) else \
                 node.args[1:] if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance" else []

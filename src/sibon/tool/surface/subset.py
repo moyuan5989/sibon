@@ -1158,8 +1158,9 @@ class SubsetChecker:
             ann = arg.annotation
             if isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "Mut":
                 protected.add(arg.arg)
-        if any(_decorator_name(d) == "mutating" for d in fn.decorator_list) and fn.args.args:
-            protected.add(fn.args.args[0].arg)
+        positional = fn.args.posonlyargs + fn.args.args
+        if any(_decorator_name(d) == "mutating" for d in fn.decorator_list) and positional:
+            protected.add(positional[0].arg)
         if not protected:
             return
         for node in nodes:
