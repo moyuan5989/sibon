@@ -40,6 +40,7 @@ There are no floating-point numbers, generators, nested functions, inheritance o
 
 These pass `adder check`, and `--level L3` reports them as `unsupported`.
 
+- `list.remove` and `list.index`.
 - A refined type inside `Callable[...]`.
 - `==` between values that contain dictionaries inside other containers.
 - An invariant or a refined field in a class that contains itself.
@@ -66,9 +67,7 @@ write `all(x >= 0 for x in xs)` in the contract.
 
 ## Running
 
-- The cache of the solver's answers is trusted. `adder check --level L3 --no-cache` does without it.
 - `adder test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
 - `guarded` checks all arguments, so it takes time proportional to their size.
-- Proofs are not cached. A module is verified again each time.
 - `--suggest` finds the usual invariants of simple loops. It rarely finds everything for nested loops, does not look into
   imported modules, and takes up to about half a minute for a function.
