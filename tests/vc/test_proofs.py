@@ -490,6 +490,37 @@ def test_where_a_method_must_restore_the_invariant() -> None:
         assert (found[name].verdict, open_goals(found[name])) == ("refuted", ["class invariant: Bucket.valid"])
 
 
+def test_the_line_of_an_invariant_that_a_call_breaks() -> None:
+    """It is that of the call, not that of the contract of the method."""
+    text = HEADER + """\
+@dataclass(slots=True)
+class Part:
+    hi: int
+
+    @mutating
+    def grow(self, k: int) -> None:
+        if SPEC:
+            ensures(self.hi == old(self.hi) + k)
+        self.hi += k
+
+
+@dataclass(slots=True)
+class Whole:
+    part: Part
+    size: int
+
+    @invariant
+    def measured(self) -> bool:
+        return self.size == self.part.hi
+
+
+def f(w: Mut[Whole]) -> None:
+    w.part.grow(1)
+"""
+    (found,) = reports(text)["f"].open
+    assert text.splitlines()[found.goal.span.line - 1] == "    w.part.grow(1)"
+
+
 def test_a_recursion_through_a_generic_function_needs_a_measure() -> None:
     found = reports(HEADER + """\
 def g[T](x: T) -> int:

@@ -1734,7 +1734,11 @@ class Executor:
             self.statement(stmt)
 
     def statement(self, stmt: ir.Statement) -> None:
-        self.where = stmt.span
+        outer, self.where = self.where, stmt.span
+        self._statement(stmt)
+        self.where = outer
+
+    def _statement(self, stmt: ir.Statement) -> None:
         match stmt:
             case ir.Let(target, value, span, ty):
                 result = self.evaluate(value, ty, span)
