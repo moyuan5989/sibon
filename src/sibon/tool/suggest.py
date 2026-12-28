@@ -210,15 +210,16 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         guesses = held
     if left >= len(report.open):
         return nothing
-    guesses.sort(key=lambda g: len(g.suggestion.clause))
     size = (len(guesses) + 1) // 2 if effort.short else 0       # leave out as many as possible, the long ones first
     while size and not late():
-        at = len(guesses)
-        while at > 0 and not late():
-            fewer = [*guesses[:max(0, at - size)], *guesses[at:]]
+        ordered = sorted(guesses, key=lambda g: len(g.suggestion.clause))
+        for at in range(len(ordered), 0, -size):
+            if late():
+                break
+            gone = {*map(id, ordered[max(0, at - size):at])}
+            fewer = [g for g in guesses if id(g) not in gone]   # in the same order: the solver can depend on it
             if fewer and proofs(fewer) == (left, fewer):
                 guesses = fewer
-            at -= size
         size //= 2
     return Advice(tuple(sorted((g.suggestion for g in guesses), key=lambda s: (s.line, s.clause))), left, _with(base, guesses)[0])
 

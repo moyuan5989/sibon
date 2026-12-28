@@ -219,6 +219,23 @@ def f(n: int) -> int:
 }
 
 
+@pytest.mark.parametrize("step", ["d.setdefault(len(w), []).append(w)", "if len(w) not in d:\n            d[len(w)] = []\n        d[len(w)].append(w)"])
+@pytest.mark.parametrize("claim", ["all(len(w) in r for w in words)", "r == {len(w): [v for v in words if len(v) == len(w)] for w in words}"])
+def test_grouping_needs_no_clauses(step: str, claim: str) -> None:
+    text = f"""\
+def f(words: list[str]) -> dict[int, list[str]]:
+    if SPEC:
+        ensures(lambda r: {claim})
+        ensures(lambda r: all(len(w) == k for k in r for w in r[k]))
+    d: dict[int, list[str]] = {{}}
+    for w in words:
+        {step}
+    return d
+"""
+    (report,) = prove(SourceFile("program.py", HEADER + text), ["f"])
+    assert report.verdict == "proved" and report.inferred
+
+
 @pytest.mark.parametrize("name", COUNTERS)
 def test_simple_loops_need_no_clauses(name: str) -> None:
     text, clauses = COUNTERS[name]
