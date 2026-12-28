@@ -1123,7 +1123,7 @@ class Expressions:
                     self._no_member(expr.func, base)
                 return UNKNOWN
             assert isinstance(method.result, TupleOf)
-            return method.result.elem
+            return method.result.elem if self.arguments(expr, 0, 0) else UNKNOWN
         assert isinstance(expr.func, ast.Name)
         name, args = expr.func.id, expr.args
         if name == "range":
@@ -1141,8 +1141,8 @@ class Expressions:
                 self.check(value, INT)
             return TupleFix((INT, self.iterable(args[0])))
         if name == "zip":
-            if len(args) < 2:
-                self.report("S415", expr, "`zip` takes at least two iterables")
+            if not self.arguments(expr, 2, max(2, len(args)), ("strict",)):
+                return UNKNOWN
             return TupleFix(tuple(self.iterable(a) for a in args)) if args else UNKNOWN
         if not self.arguments(expr, 1, 1):
             return UNKNOWN
@@ -1185,6 +1185,9 @@ class Expressions:
             self.report("S415", expr, f"`{name}` has no keyword argument `{unknown[0]}` in the subset")
             return False
         given = len(expr.args)
+        if given == high and "start" in (kw.arg for kw in expr.keywords):       # the only one that has a position too
+            self.report("S415", expr, f"`{name}` gets two values for `start`")
+            return False
         if low <= given <= high:
             return True
         count = str(low) if low == high else f"{low} to {high}"

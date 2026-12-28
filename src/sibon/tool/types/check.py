@@ -22,8 +22,8 @@ from sibon.tool.types.symbols import (
     Collector, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
 )
 from sibon.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
-    Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
+    Union, Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -1032,6 +1032,9 @@ class Checker(Expressions):
 
     def _class_pattern(self, node: ast.MatchClass, ty: Ty, names: dict[str, Ty]) -> Pattern:
         if not isinstance(ty, Record):
+            if (node.patterns or node.kwd_patterns) and not isinstance(plain(ty), (Prim, TupleOf, TupleFix, ListOf, DictOf, SetOf)):
+                self.report("S415", node, f"`{show(ty)}` has no parts to match; write `{show(ty)}()`, or `{show(ty)}() as x`")
+                return self._unknown_subject(node, names)
             # `case int(x):` binds the whole value.
             if len(node.patterns) > 1 or node.kwd_patterns:
                 self.report("S415", node, f"`{show(ty)}` has at most one part to match")
