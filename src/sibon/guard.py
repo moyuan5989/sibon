@@ -14,14 +14,14 @@ import functools
 import inspect
 import typing
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import fields, is_dataclass
+from dataclasses import is_dataclass
 from typing import Any
 
 from sibon import Mut, Own, clone
 from sibon.errors import BrokenContract
 from sibon.tool.replay.contract import Contract, shown
 from sibon.tool.replay.origin import Runnable, origin
-from sibon.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
+from sibon.tool.replay.values import broken, capability_of, confusable, conforms, field_hints, is_record, methods_of, type_arguments
 
 
 __all__ = ["BrokenContract", "guarded"]
@@ -122,6 +122,8 @@ def _contract(function: Callable[..., Any]) -> Contract:
     name = getattr(function, "__qualname__", repr(function))
     if inspect.ismethod(function):
         raise TypeError(f"guard the function of the class, and pass it the object: guarded({name})(...)")
+    if name.endswith(".__init__"):
+        raise TypeError(f"guard a function that makes the object: {name} has no object to check yet")
     found = origin(function)
     if found is None or name not in found.nodes:
         raise TypeError(f"{name} is not a function of a Sibon module")
@@ -176,10 +178,10 @@ def _shares(contract: Contract, values: Sequence[Any]) -> bool:
 def _mutable_parts(value: Any) -> Iterator[Any]:
     cls = typing.cast(Any, type(value))
     parts: Any = ()
-    if is_dataclass(cls):
-        if getattr(cls, "__dataclass_params__").frozen:
+    if is_record(cls):
+        if is_dataclass(cls) and getattr(cls, "__dataclass_params__").frozen:
             return
-        parts = [getattr(value, f.name) for f in fields(cls)]
+        parts = [getattr(value, name) for name in field_hints(cls)]
     elif cls in (list, dict, tuple):
         parts = value.values() if cls is dict else value
     elif cls is not set:

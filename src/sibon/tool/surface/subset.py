@@ -16,6 +16,7 @@ from importlib import import_module
 from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from sibon.tool.surface import fixes, formats
+from sibon.tool.surface.plain import init_of, problems_of
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
 from sibon.tool.surface.inherit import classes_of
 from sibon.tool.surface.names import (
@@ -668,7 +669,11 @@ class SubsetChecker:
         self._visit_function(node)
 
     def _visit_function(self, node: FunctionNode) -> None:
-        if node.name.startswith("__") and not (node.name in SPECIAL_METHODS and isinstance(self.parent.get(node), ast.ClassDef)):
+        owner = self.parent.get(node)
+        special = isinstance(owner, ast.ClassDef) and (node.name in SPECIAL_METHODS or node is init_of(owner))
+        if node.name == "__init__" and isinstance(owner, ast.ClassDef) and not special:
+            self.report("S106", node, "a data class or a class with a base has no `__init__` of its own")
+        elif node.name.startswith("__") and not special:
             self.report("S106", node, f"`{node.name}`: a class can define only {', '.join(sorted(SPECIAL_METHODS))}")
         self._check_definition_place(node)
         self._check_decorators(node)
@@ -711,8 +716,11 @@ class SubsetChecker:
             return isinstance(value, ast.Constant) and value.value is True
 
         if bases == []:
-            if dataclass_dec is None:
-                self.report("S129", node, f"plain class `{node.name}`; use `@dataclass` or `@dataclass(frozen=True)`")
+            if init_of(node) is not None:
+                for place, message in problems_of(node):
+                    self.report("S129", place, message)
+            elif dataclass_dec is None:
+                self.report("S129", node, f"`{node.name}` has no `__init__`; use `@dataclass` or `@dataclass(frozen=True)`")
             self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
             self._check_class_body(node, enum=False)
         elif len(bases) == 1 and self._is_exception(node, bases[0]):

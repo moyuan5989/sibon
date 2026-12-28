@@ -5,13 +5,14 @@ Programs are well typed by construction. Whether they obey the ownership rules i
 from __future__ import annotations
 
 import random
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY = (
+INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY, CRATE = (
     "int", "list[int]", "list[list[int]]", "dict[int, list[int]]", "tuple[list[int], list[int]]", "tuple[list[int], int]",
-    "tuple[int, list[int]]")
-MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL)
+    "tuple[int, list[int]]", "Crate")
+MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL, CRATE)
 
 HEADER = """\
 # sibon: 2027
@@ -49,6 +50,22 @@ def add_row(grid: Mut[list[list[int]]], row: Own[list[int]]) -> None:
 
 def apply(f: Callable[[int], int], n: int) -> int:
     return f(n) + f(n + 1)
+
+
+class Crate:
+    def __init__(self, row: Own[list[int]], other: list[int], n: int = 0) -> None:
+        if n > 2:
+            row.append(n)
+        self.row = row
+        self.other = clone(other)
+        self.row.extend(self.other)
+        self.n = len(self.row)
+
+
+def fill(c: Mut[Crate], n: int) -> int:
+    c.row.append(n)
+    c.n += 1
+    return c.n
 """
 
 
@@ -66,6 +83,7 @@ HELPERS = (
     Signature("keep", (("own", ROW),), GRID),
     Signature("total", (("ro", GRID),), INT),
     Signature("add_row", (("mut", GRID), ("own", ROW)), "None"),
+    Signature("fill", (("mut", CRATE), ("ro", INT)), INT),
 )
 
 
@@ -99,6 +117,7 @@ class Generator:
         if ty == ROW:
             found += [f"{g}[{self.index()}]" for g in self.names(GRID) + self.names(TABLE)]
             found += [f"{p}[{self.rng.choice(('0', '1', '-1'))}]" for p in self.names(PAIR)]
+            found += [f"{c}.{self.rng.choice(('row', 'other'))}" for c in self.names(CRATE)]
             found += [f"{c}[0]" for c in self.names(CELL)] + [f"{e}[1]" for e in self.names(ENTRY)]
         return found
 
@@ -110,7 +129,7 @@ class Generator:
         """An existing value to change, usually one that this function may change."""
         found = self.places(ty)
         if self.rng.random() < 0.9:
-            found = [p for p in found if p.partition("[")[0] not in self.readonly]
+            found = [p for p in found if re.split(r"[.\[]", p)[0] not in self.readonly]
         if found:
             return self.rng.choice(found)
         name = self.name()
@@ -177,6 +196,8 @@ class Generator:
                         lambda: f"{{{self.number(2)}: {part(ROW)}, 0: {part(ROW)}}}"]
         elif ty == PAIR:
             options += [lambda: f"({part(ROW)}, {part(ROW)})"]
+        elif ty == CRATE:
+            options += [lambda: f"Crate({part(ROW)}, {self.place(ROW)}{rng.choice(('', ', ' + self.number(1)))})"]
         else:
             options += [lambda: f"({part(ROW)}, {self.number(1)})"]
         return rng.choice(options)()
@@ -189,7 +210,7 @@ class Generator:
             if rng.random() < 0.1:
                 return f"({rng.choice(places)} if {self.condition()} else {self.value(ty, depth + 1)})"
             place = rng.choice(places)
-            borrowed = "[" in place or place in self.readonly
+            borrowed = "[" in place or "." in place or place in self.readonly
             return f"clone({place})" if borrowed and rng.random() < 0.8 else place
         return self.new(ty, depth)
 

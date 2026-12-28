@@ -13,6 +13,8 @@
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.
+- A class can have an `__init__` with a contract instead of `@dataclass`. It has to give every field a value, and `==` is
+  rejected for its objects.
 - A class can have a base class, abstract or not, in the same module, and override its methods. Calls through the base are
   proved for every subclass.
 - An exception class can have another one as its base, such as `class ConfigError(ValueError)`.

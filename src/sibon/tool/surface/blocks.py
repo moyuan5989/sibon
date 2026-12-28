@@ -20,13 +20,14 @@ def parse(src: SourceFile) -> ast.Module:
     return parse_program(src)[0]
 
 
-def parse_program(src: SourceFile) -> tuple[ast.Module, list[tuple[ast.AST, str]]]:
+def parse_program(src: SourceFile, objects: bool = True) -> tuple[ast.Module, list[tuple[ast.AST, str]]]:
     """The file, in which no block has both clauses and proof steps, and no clause uses a name for an expression.
 
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
     own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
-    The second result is what is wrong with the base classes of the whole program.
+    The second result is what is wrong with the base classes of the whole program. `objects`: `__init__` methods return the object.
     """
+    from sibon.tool.surface import plain
     from sibon.tool.surface.inherit import flatten                 # it uses this module
 
     tree = parse_and_check(src)[0]
@@ -37,6 +38,8 @@ def parse_program(src: SourceFile) -> tuple[ast.Module, list[tuple[ast.AST, str]
         _import_words(tree)
         for method in simpler.lengths:
             _natural(method)
+    if objects:
+        plain.convert(tree)
     return tree, problems
 
 

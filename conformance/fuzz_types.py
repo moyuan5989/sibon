@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+import dataclasses
 import json
 import os
 import random
@@ -56,6 +57,15 @@ def on_alarm(_signal: int, _frame: FrameType | None) -> None:
 
 # --- values ---------------------------------------------------------------------------------------
 
+def new_object(cls: Any, fields: Mapping[str, Any]) -> Any:
+    """An object with these fields. The `__init__` of a class that is not a data class has other parameters."""
+    if dataclasses.is_dataclass(cls) or issubclass(cls, Exception):
+        return cls(*fields.values())
+    made = object.__new__(cls)
+    vars(made).update(fields)
+    return made
+
+
 def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, depth: int = 0) -> Any:
     """A random run-time value of type `ty`."""
     def sub(t: Ty) -> Any:
@@ -80,7 +90,7 @@ def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, 
         case Choice(name):
             return rng.choice([*getattr(namespace, name)])
         case Record(name):
-            return getattr(namespace, name)(*(sub(f.ty) for f in module.records[name].fields))
+            return new_object(getattr(namespace, name), {f.name: sub(f.ty) for f in module.records[name].fields})
         case Union(parts):
             # Deep inside a recursive type, prefer the members that end it.
             simple = [p for p in parts if not isinstance(p, Record) or len(module.records[p.name].fields) < 2]

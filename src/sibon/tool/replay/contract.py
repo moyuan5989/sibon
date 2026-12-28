@@ -110,7 +110,7 @@ class Contract:
     def shown(self, args: Sequence[Any]) -> str:
         count = len(args) - len(self.keywords)
         parts = [*map(literal, args[:count]), *(f"{k}={literal(v)}" for k, v in zip(self.keywords, args[count:], strict=True))]
-        return f"{self.name}({', '.join(parts)})"
+        return f"{self.name.removesuffix('.__init__')}({', '.join(parts)})"
 
     def brief(self, args: Sequence[Any]) -> str:
         return shorten(self.shown(args))

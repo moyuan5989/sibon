@@ -13,6 +13,7 @@ from sibon.tool.diag import Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, contract_block
 from sibon.tool.surface.fixes import ensure_import
+from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY, exceptions
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
@@ -164,6 +165,11 @@ class RecordInfo:
     @property
     def abstract(self) -> bool:
         return bool(self.node.bases)
+
+    @property
+    def plain(self) -> bool:
+        """Whether it has an `__init__` of its own, and so none of the methods that `@dataclass` makes."""
+        return any(isinstance(d, ast.Name) and d.id == NEW for d in self.node.decorator_list)
 
     @property
     def ty(self) -> Record:
@@ -446,7 +452,7 @@ class Collector:
                 case _:
                     pass
         for node in nodes:
-            if isinstance(node, ast.Name) and node.id not in bound:
+            if isinstance(node, ast.Name) and node.id not in bound and node.id != NEW:
                 home = next((m for m, names in VOCABULARY.items() if node.id in names), None)
                 advice = f"; add `from {home} import {node.id}`" if home is not None else ""
                 fix = Fix(f"import `{node.id}`", tuple(ensure_import(self.src, self.tree, home, node.id))) if home is not None else None
@@ -655,6 +661,8 @@ class Collector:
             return options.get("default")
         if isinstance(factory, ast.Subscript) and self.value_type(factory) == ty:
             factory = factory.value
+        if isinstance(factory, ast.Attribute) and factory.attr == "__init__":
+            return ast.copy_location(ast.Call(factory, [], []), call)
         if not isinstance(factory, ast.Name):
             self.report("S404", factory, "a `default_factory` is the name of a class, such as `list`, or the type of the field")
             return ast.copy_location(ast.Constant(None), call)

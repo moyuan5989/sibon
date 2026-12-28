@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from types import ModuleType
 from typing import Any, cast
 
-from fuzz_types import CALL_SECONDS, Report, TooSlow, arguments, call_functions, fuzz, generate, mutants, report, seeds
+from fuzz_types import CALL_SECONDS, Report, TooSlow, arguments, call_functions, fuzz, generate, mutants, new_object, report, seeds
 import flow
 import names
 import programs
@@ -87,7 +87,7 @@ def to_value(value: Any, module: Module) -> Value:
         return DictValue(dict(zip(each(entries), each(entries.values()), strict=True)))
     name = type(value).__name__
     fields = (module.exceptions[name].fields or () if isinstance(value, Exception) and name in module.exceptions
-              else dataclasses.fields(value) if dataclasses.is_dataclass(value) else ())
+              else module.records[name].fields if name in module.records else ())
     return RecordValue(name, tuple((f.name, to_value(getattr(value, f.name), module)) for f in fields))
 
 
@@ -120,6 +120,9 @@ def mutable_objects(value: Any) -> Iterator[int]:
         parts = cast(dict[Any, Any], value).values()
     elif dataclasses.is_dataclass(value):
         parts = [getattr(value, f.name) for f in dataclasses.fields(value)]
+    elif type(value).__init__ is not object.__init__ and hasattr(value, "__dict__") and not isinstance(value, Exception | enum.Enum):
+        yield id(value)
+        parts = vars(value).values()
     for part in parts:
         yield from mutable_objects(part)
 
@@ -146,7 +149,7 @@ def from_value(value: Value, namespace: ModuleType) -> Any:
         case Member(choice, name):
             return getattr(namespace, choice)[name]
         case RecordValue(name, fields):
-            return getattr(namespace, name)(*(from_value(v, namespace) for _, v in fields))
+            return new_object(getattr(namespace, name), {f: from_value(v, namespace) for f, v in fields})
         case tuple():
             return tuple(from_value(v, namespace) for v in value)
         case _:

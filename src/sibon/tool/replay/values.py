@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import annotated_types
 
+from sibon.tool.surface.plain import NEW
+
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
@@ -75,8 +77,42 @@ def _resolved(hint: Any) -> Any:
             return type(None) if hint is None else hint
 
 
+def data_class(cls: Any) -> Any:
+    """A class with an `__init__` of its own, for the runs of the checker. `%new` makes an object from the values of its fields.
+
+    Programs do not compare such objects, but the checker does.
+    """
+    made: Any = typing.cast(Any, dataclasses.dataclass(init=False))(cls)
+    names = [f.name for f in dataclasses.fields(made)]
+
+    def new(*parts: Any) -> Any:
+        value: Any = object.__new__(made)
+        for name, part in zip(names, parts, strict=True):
+            setattr(value, name, part)
+        value.__post_init__()
+        return value
+
+    setattr(made, NEW, staticmethod(new))
+    return made
+
+
+def maker(record: Any) -> Callable[..., Any]:
+    """What makes an object of a class from the values of its fields."""
+    return typing.cast(Callable[..., Any], getattr(record, NEW, record))
+
+
+@cache
+def is_record(cls: Any) -> bool:
+    """Whether a class is a data class, or a class of a Sibon module with an `__init__` of its own."""
+    from sibon.tool.replay.origin import fields_of
+    return isinstance(cls, type) and (hasattr(cls, "__dataclass_fields__") or fields_of(typing.cast(Any, cls)) is not None)
+
+
 @cache
 def field_hints(record: type) -> dict[str, Any]:
+    from sibon.tool.replay.origin import fields_of
+    if (found := fields_of(record)) is not None:
+        return found
     hints = typing.get_type_hints(record, include_extras=True)
     return {f.name: hints[f.name] for f in dataclasses.fields(record)}
 
@@ -85,7 +121,7 @@ def field_hints(record: type) -> dict[str, Any]:
 def record_of(hint: Any) -> tuple[type, dict[str, Any]] | None:
     """The dataclass that an annotation such as `Pair` or `Pair[int, str]` names, and the annotations of its fields."""
     cls: Any = typing.get_origin(hint) or hint
-    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls):
+    if not is_record(cls):
         return None
     given = dict(zip(cls.__type_params__, typing.get_args(hint)))
     return cls, {n: with_arguments(h, given) for n, h in field_hints(cls).items()}
@@ -123,10 +159,10 @@ def broken(value: Any, whole: bool = True) -> tuple[str, str] | None:
 
     `whole`: also the invariants of the value itself.
     """
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        record = type(value)
+    record = typing.cast(Any, type(value))
+    if is_record(record):
         for name, hint in field_hints(record).items():
-            part = getattr(value, name)
+            part = getattr(value, name, None)
             found = broken(part) or (("refinement", f"{name}:") if not conforms(part, hint) else None)
             if found is not None:
                 return found
@@ -238,7 +274,7 @@ def _fields_conform(record: Any) -> Callable[[Any], bool]:
     found = record_of(record)
     assert found is not None
     cls, hints = found
-    return lambda v: _exactly(v, cls) and all(conforms(getattr(v, n), h) for n, h in hints.items())
+    return lambda v: _exactly(v, cls) and all(hasattr(v, n) and conforms(getattr(v, n), h) for n, h in hints.items())
 
 
 def _holds(value: Any, bound: Any) -> bool:
@@ -315,7 +351,7 @@ class Values:
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             record, hints = _record(args[0])
-            yield from (record(*parts) for parts in self.together(list(hints.values()), size - 1) if size > 0)
+            yield from (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1) if size > 0)
         elif origin is typing.Annotated:
             yield from (v for v in self.of_size(args[0], size) if conforms(v, hint))
         elif origin is typing.Literal:
@@ -340,7 +376,7 @@ class Values:
         elif record_of(hint) is not None:
             if size > 0:                                        # a record costs one, so that recursive records end
                 record, hints = _record(hint)
-                objects = (record(*parts) for parts in self.together(list(hints.values()), size - 1))
+                objects = (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1))
                 own = invariants(record)
                 yield from (v for v in objects if all(_satisfied(i, v) for i in own)) if own else objects
         elif isinstance(hint, enum.EnumType):
@@ -413,7 +449,7 @@ class Values:
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             record, hints = _record(args[0])
-            return record(*(self.random(h, rng, depth + 1) for h in hints.values()))
+            return maker(record)(*(self.random(h, rng, depth + 1) for h in hints.values()))
         if origin is typing.Annotated:
             first = self.random(args[0], rng, depth + 1)
             tries = (self.random(args[0], rng, depth + 1) for _ in range(20))
@@ -425,13 +461,13 @@ class Values:
         if record_of(hint) is not None:
             record, hints = _record(hint)
             own = invariants(record)
-            made: Any = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
+            made: Any = maker(record)(*(self.random(h, rng, depth + 1) for h in hints.values()))
             for _ in range(TRIES):
                 if all(_satisfied(i, made) for i in own):
                     return made
                 if self.parts > PARTS:
                     break
-                made = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
+                made = maker(record)(*(self.random(h, rng, depth + 1) for h in hints.values()))
             return copy.deepcopy(rng.choice(self._smallest(hint) or (made,)))     # two of them must not share anything
         size = 0 if depth > DEPTH or enough else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
         if origin is Callable:

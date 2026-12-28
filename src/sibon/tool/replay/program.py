@@ -23,10 +23,11 @@ from sibon.tool.replay.contract import Arguments, Clause, Contract, shorten, sho
 from sibon.tool.replay.failure import Claim, Failure, contains
 from sibon.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Values, broken, capability_of, conforms, field_hints, weight
+from sibon.tool.replay.values import Values, broken, capability_of, conforms, data_class, field_hints, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import parse
 from sibon.tool.surface.names import ERRORS
+from sibon.tool.surface.plain import NEW
 
 RUN_STEPS = 100_000
 LARGEST_EXPONENT = 100_000
@@ -444,6 +445,7 @@ class Program:
         sys.modules[module.__name__] = module                   # where dataclasses look up their annotations
         self.namespace = module.__dict__
         self.namespace[MONITOR] = self.monitor
+        self.namespace[NEW] = data_class
         self.codes: frozenset[CodeType] = frozenset()           # nothing is checked while the module is imported
         exec(compile(ast.fix_missing_locations(tree), src.path, "exec"), self.namespace)
         for name_, value in [*self.namespace.items()]:

@@ -87,8 +87,8 @@ _ALL: tuple[Rule, ...] = (
     Rule("S128", "S", "type not in the 2027 edition",
          "use int, bool, str, tuple, frozenset, dataclasses, Enum, list, dict, set"),
     Rule("S129", "S", "class form not in the subset",
-         "use @dataclass or @dataclass(frozen=True), with no other option than slots=True, Enum, Exception, "
-         "Protocol or (Capability, Protocol); no class attributes"),
+         "use a class whose `__init__` gives every field a value, @dataclass or @dataclass(frozen=True) with no other option than "
+         "slots=True, Enum, Exception, Protocol or (Capability, Protocol); no class attributes"),
     Rule("S130", "S", "`await` in expression position",
          "`await` may only be a statement, the whole return value, or the whole right side of a plain "
          "assignment; split the statement", autofix=True),

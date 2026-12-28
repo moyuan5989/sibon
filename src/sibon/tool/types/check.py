@@ -1119,6 +1119,8 @@ class Checker(Expressions):
             return self.pattern(node.patterns[0], ty, names) if node.patterns else WILD
         fields = self.module.records[ty.name].fields
         parts: dict[str, Pattern] = {}
+        if node.patterns and self.module.records[ty.name].plain:
+            self.report("S415", node, f"`{ty.name}` has an `__init__`, so its fields have no order; name them: `{ty.name}(x=...)`")
         if len(node.patterns) > len(fields):
             self.report("S415", node, f"`{ty.name}` has {len(fields)} fields, not {len(node.patterns)}")
         given = [*zip((f.name for f in fields), node.patterns),

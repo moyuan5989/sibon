@@ -164,6 +164,9 @@ def _inherit(cls: Class) -> Iterator[Problem]:
                 yield method, f"`{method.name}` must be the same kind of method as in {name}"
             elif old is not None and base.contract_of(method.name) is not None and _parameters(old) != _parameters(method):
                 yield method, f"the contract of `{base.node.name}.{method.name}` applies here too, so the parameters must have the same names"
+    for init in (m for m in (cls.methods.get("__init__"), *own) if m is not None and m.name == "__init__" and (base is not None or cls.abc)):
+        yield init if init in own else node, "a class with an `__init__` has no base and no subclasses yet; use `@dataclass` for all of them"
+        break
     if fields and _data(node) is None and (base is not None or cls.abc):
         yield node, f"`{node.name}` declares fields, so it needs `@dataclass`"
     cls.fields += fields

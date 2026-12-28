@@ -12,6 +12,7 @@ from sibon.tool.diag import Edit, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface import formats
 from sibon.tool.surface.inherit import is_family
+from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -86,6 +87,7 @@ class Expressions:
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
+        self.complete: set[ast.Call] = set()                        # calls that make the object at the end of an `__init__`
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
         self.instances: list[tuple[ast.AST, Function, list[Message]]] = []      # calls, and instances to check
@@ -504,7 +506,7 @@ class Expressions:
         elif isinstance(base, Record) and any(f.name == expr.attr for f in self.module.records[base.name].fields):
             self.report("S414", expr, f"`{expr.attr}` is a field of `{show(base)}`, not a method")
         else:
-            known = sorted(self.module.records[base.name].methods) + [f.name for f in self.module.records[base.name].fields] \
+            known = sorted({*self.module.records[base.name].methods} - {"__init__"}) + [f.name for f in self.module.records[base.name].fields] \
                 if isinstance(base, Record) else [*sorted(self.module.enums[base.name].methods), "name", "value"] \
                 if isinstance(base, Choice) else [*table.methods(base)]
             listed = f"; it has {', '.join(known)}" if known else ""
@@ -864,12 +866,36 @@ class Expressions:
                 ty = self.infer(one)
                 if any(isinstance(m, (ListOf, DictOf, SetOf, TupleOf, TupleFix)) for m in members(ty)):
                     self.check(other, ty)
+                    self._identity(node, ty)
                     return
                 self._comparable(node, ty, self.infer(other))
                 return
         self._comparable(node, self.infer(left), self.infer(right))
 
+    def _without_equality(self, ty: Ty, known: frozenset[str] = frozenset()) -> str | None:
+        """The class in a type that has no `__eq__`: Python would compare which object it is, and not what is in it."""
+        match ty:
+            case Record(name=name) if name not in known:
+                info = self.module.records[name]
+                parts: Iterable[Ty] = [f.ty for f in info.fields]
+                return name if info.plain else next(filter(None, (self._without_equality(p, known | {name}) for p in parts)), None)
+            case ListOf(elem) | TupleOf(elem) | SetOf(elem) | SeqView(elem) | DictOf(_, elem) | MapView(_, elem):
+                return self._without_equality(elem, known)
+            case TupleFix(parts) | Union(parts):
+                return next(filter(None, (self._without_equality(p, known) for p in parts)), None)
+            case _:
+                return None
+
+    def _identity(self, node: ast.expr, ty: Ty) -> bool:
+        name = self._without_equality(ty)
+        if name is not None:
+            self.report("S411", node, f"`{name}` has an `__init__` and no equality: `==` would only say whether it is the same object; "
+                                      f"compare the fields, or use `@dataclass`")
+        return name is not None
+
     def _comparable(self, node: ast.expr, left: Ty, right: Ty) -> None:
+        if NONE not in (left, right) and (self._identity(node, left) or self._identity(node, right)):
+            return
         if not has_equality(left) or not has_equality(right):
             advice = "; compare copies, such as `tuple(a) == tuple(b)`" \
                 if isinstance(left, SeqView) or isinstance(right, SeqView) else ""
@@ -903,6 +929,8 @@ class Expressions:
         if elem == STR and text and not isinstance(left, Unknown) and plain(left) != STR:
             advice = "; test `is not None` first" if NONE in members(left) else ""
             self.report("S411", node, f"`in` on a `str` looks for a `str`, not `{show(left)}`{advice}")
+        elif (name := self._without_equality(left)) is not None:
+            self.report("S411", node, f"`{name}` has an `__init__` and no equality, so `in` would look for the same object")
         elif not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
             self.report("S411", node, f"`{show(left)}` can never be an element of a container of `{show(elem)}`")
         elif hashed and not is_value(left):
@@ -1374,6 +1402,7 @@ class Expressions:
                 self.bind_arguments(expr, info.name, [replace(f, ty=substitute(f.ty, unknown)) for f in info.fields])
                 return UNKNOWN
             info = self.module.records[ty.name]
+        assert not info.plain or expr in self.complete, "only the end of `__init__` makes the object"
         self.bind_arguments(expr, info.ty.cls, info.fields, field_defaults(info.node))
         return info.ty
 
@@ -1434,6 +1463,8 @@ class Expressions:
                 self.calls.setdefault(self.function_name, set()).add(name)
             elif name in self.module.records and name not in seen:
                 seen.add(name)
+                if self.module.records[name].plain:
+                    self.calls.setdefault(self.function_name, set()).add(f"{name}.__init__")
                 self._calls_in(field_defaults(self.module.records[name].node).values(), seen)
 
     def _argument(self, arg: ast.expr, param: ParamInfo) -> None:
@@ -1606,6 +1637,14 @@ class Expressions:
         return info.methods.get(func.attr) if info is not None else None
 
     def _method_call(self, expr: ast.Call, func: ast.Attribute, statement: bool) -> Ty:
+        if func.attr == NEW:                                       # the end of an `__init__`
+            missing = [a.id for a in expr.args if isinstance(a, ast.Name) and a.id not in self.state.assigned]
+            if missing:
+                self.report("S402", expr, f"`{missing[0]}` may have no value when `__init__` ends here")
+                return UNKNOWN
+            self.meant[expr] = made = ast.copy_location(ast.Call(func.value, expr.args, []), expr)
+            self.complete.add(made)
+            return self.infer(made)
         named = self._class_method(func)
         if named is not None and named.static:
             return self.call_function(expr, named, statement)
@@ -1640,6 +1679,8 @@ class Expressions:
             if not self.is_place(func.value) and not self.ghost:
                 self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable or "
                                           f"an element of one")
+        if func.attr in ("index", "count", "remove") and (name := self._without_equality(base)) is not None:
+            self.report("S411", expr, f"`{name}` has an `__init__` and no equality, so `{func.attr}` would look for the same object")
         if method.copies and func.attr == "get" and not table.copy_is_safe(base):
             self._shares(expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
                                f"test `in` first and use the index form")
@@ -1955,6 +1996,8 @@ class Expressions:
                 self.report("S410", expr.args[0], f"`replace` needs a record, not `{show(ty)}`")
             return UNKNOWN
         info: RecordInfo = self.module.records[ty.name]
+        if info.plain:
+            self.report("S410", expr.args[0], f"`replace` needs a data class, and `{ty.name}` has an `__init__`")
         for kw in expr.keywords:
             field = info.field_type(kw.arg or "")
             if field is None:

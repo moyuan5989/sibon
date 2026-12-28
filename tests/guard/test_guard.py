@@ -702,3 +702,59 @@ def test_invariants_can_use_other_invariants_and_have_proof_steps(tmp_path: Path
         width(nested.Pair(nested.Row(()), nested.Row((1,))))
     with pytest.raises(BrokenContract, match=r"Row\.bounded"):
         width(nested.Pair(nested.Row((1, 2, 3, 4)), nested.Row(())))
+
+
+PLAIN = """\
+# sibon: 2027
+from sibon import SPEC, Mut, ensures, invariant, requires
+
+
+class Meter:
+    def __init__(self, limit: int) -> None:
+        if SPEC:
+            requires(limit >= 0)
+        self.limit = limit
+        self.marks: list[int] = []
+
+    @invariant
+    def within(self) -> bool:
+        return len(self.marks) <= self.limit
+
+
+def join(a: Mut[Meter], b: Meter) -> int:
+    if SPEC:
+        requires(a.limit > 0)
+    a.marks = []
+    return b.limit
+"""
+
+
+def test_objects_of_a_class_with_init(tmp_path: Path) -> None:
+    path = tmp_path / "plain_meters.py"
+    path.write_text(PLAIN)
+    spec = importlib.util.spec_from_file_location("plain_meters", path)
+    assert spec is not None and spec.loader is not None
+    module: Any = importlib.util.module_from_spec(spec)
+    sys.modules["plain_meters"] = module
+    try:
+        spec.loader.exec_module(module)
+        join, a, b = guarded(module.join), module.Meter(1), module.Meter(2)
+        assert join(a, b) == 2
+        with pytest.raises(BrokenContract, match="reachable in two ways"):
+            join(a, a)
+        b.marks = a.marks
+        with pytest.raises(BrokenContract, match="reachable in two ways"):
+            join(a, b)
+        b.marks = [1, 2, 3]
+        with pytest.raises(BrokenContract, match="Meter.within"):
+            join(a, b)
+        b.marks = ["x"]
+        with pytest.raises(BrokenContract, match="`b` does not have the type"):
+            join(a, b)
+        del b.marks
+        with pytest.raises(BrokenContract, match="`b` "):
+            join(a, b)
+        with pytest.raises(TypeError, match="guard a function that makes the object"):
+            guarded(module.Meter.__init__)
+    finally:
+        del sys.modules["plain_meters"]

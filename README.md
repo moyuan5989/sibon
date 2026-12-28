@@ -87,7 +87,7 @@ in [`examples/reservations`](examples/reservations). To call a library, wrap it 
 
 ## The language
 
-Sibon supports integers, strings, the built-in containers, data classes with invariants, enums, `match`, exceptions and
+Sibon supports integers, strings, the built-in containers, classes with invariants, enums, `match`, exceptions and
 generics. You can pass functions as arguments, use `gather` with `async` functions, and split a package into modules.
 
 There are no floats, generators or `*args`.

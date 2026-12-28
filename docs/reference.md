@@ -33,7 +33,7 @@ All other libraries are imported inside the body of a `@trusted` function.
 | `list[T]`, `dict[K, V]`, `set[K]` | mutable containers |
 | `frozenset[K]` | immutable set |
 | a frozen data class | an immutable record |
-| a data class that is not frozen | an object with one owner |
+| a data class that is not frozen, a class with an `__init__` | an object with one owner |
 | a class with base `Enum` | its members |
 | `A \| B`, `A \| None` | one of several types that differ at run time; also written `Union[A, B]` and `Optional[A]` |
 | `Annotated[int, Ge(0)]` | the values that also satisfy the condition (`Ge`, `Gt`, `Le`, `Lt`, `MinLen`, `MaxLen`) |
@@ -104,6 +104,38 @@ It is part of the specification: it can use `@ghost` functions, and executable c
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
 end.
+
+A class can also have an `__init__` instead of `@dataclass`. The fields are what it assigns:
+
+```python
+# sibon: 2027
+from sibon import SPEC, ensures, invariant, raises
+
+
+class Account:
+    def __init__(self, owner: str, balance: int = 0) -> None:
+        if SPEC:
+            raises(ValueError, balance < 0)
+            ensures(self.owner == owner and self.balance == balance)
+        if balance < 0:
+            raise ValueError("negative balance")
+        self.owner = owner
+        self.balance = balance
+        self.history: list[int] = []
+
+    @invariant
+    def solvent(self) -> bool:
+        return self.balance >= 0
+```
+
+- Every way through `__init__` has to give every field a value. The invariants have to hold at its end.
+- A field needs an annotation, there or in the body of the class, unless its value shows the type: a parameter, a literal, a
+  comparison, `len(...)`, `int(...)`, `str(...)`, `Account(...)`, or a `clone(...)` of a parameter.
+- Until `__init__` ends there is no object: it can use the fields that have a value, but not call a method or pass `self` on.
+- Callers know only the contract, as for every function. Its `ensures` is about `self`, and `old(self.x)` has no meaning.
+- Python would compare such objects by identity, so `==`, `in`, `list.index` and `replace` are rejected for them and for
+  everything that contains them. Compare the fields, or use `@dataclass`.
+- Such a class has no base, no subclasses and no type parameters.
 
 A `@property` is a method that takes only `self` and changes nothing. A `@classmethod` or a `@staticmethod` is called with the
 class: `Queue.of(3)`. `Self` from `typing` is the class itself. These decorators go above the others.

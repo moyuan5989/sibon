@@ -12,7 +12,8 @@ from typing import Any, cast
 
 from sibon.tool.replay.instrument import Formula, decorated, functions
 from sibon.tool.source import SourceFile
-from sibon.tool.surface.blocks import FunctionNode, is_spec_block, parse
+from sibon.tool.surface.blocks import FunctionNode, is_spec_block, parse_program
+from sibon.tool.surface.plain import field_types, init_of
 
 _METHOD = "_sibon_method"
 
@@ -44,7 +45,7 @@ class Origin:
     src: SourceFile
     nodes: dict[str, FunctionNode]
     namespace: dict[str, Any]
-    type_params: dict[str, list[ast.type_param]]                # of the classes
+    classes: dict[str, ast.ClassDef]
 
 
 @cache
@@ -56,7 +57,7 @@ def origin(function: Callable[..., Any]) -> Origin | None:
     src = SourceFile(module.__file__ or module.__name__, "".join(findsource(function)[0]))
     if src.edition is None:
         return None
-    tree = parse(src)
+    tree = parse_program(src, objects=False)[0]                  # ordinary Python calls the class
     namespace = dict(module.__dict__)
     for name, value in module.__dict__.items():
         if isfunction(value) and value.__module__ != module.__name__ and (other := origin(value)) is not None \
@@ -65,7 +66,18 @@ def origin(function: Callable[..., Any]) -> Origin | None:
     namespace[_METHOD] = _method
     ghosts = [Runnable([], {}).visit(copy.deepcopy(n)) for n in tree.body if isinstance(n, ast.FunctionDef) and decorated(n, "ghost")]
     exec(compile(ast.fix_missing_locations(ast.Module(ghosts, [])), src.path, "exec"), namespace)
-    return Origin(src, functions(tree), namespace, {c.name: c.type_params for c in tree.body if isinstance(c, ast.ClassDef)})
+    return Origin(src, functions(tree), namespace, {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)})
+
+
+@cache
+def fields_of(cls: Any) -> dict[str, Any] | None:
+    """The annotations of the fields of a class with an `__init__` of its own, as ordinary Python has it."""
+    init: Any = cls.__dict__.get("__init__")
+    found = origin(init) if init is not None and not hasattr(cls, "__dataclass_fields__") else None
+    node = found.classes.get(cls.__name__) if found is not None else None
+    if found is None or node is None or init_of(node) is None:
+        return None
+    return {n: eval(ast.unparse(t), found.namespace) for n, t in field_types(node).items()}
 
 
 @cache
@@ -76,7 +88,7 @@ def runnable(invariant: Callable[[Any], bool]) -> Callable[[Any], bool]:
         return invariant
     node = copy.deepcopy(found.nodes[invariant.__qualname__])
     node.decorator_list = []
-    node.type_params = found.type_params.get(invariant.__qualname__.partition(".")[0], [])
+    node.type_params = found.classes[invariant.__qualname__.partition(".")[0]].type_params
     defined: dict[str, Any] = {}
     body = ast.fix_missing_locations(ast.Module([Runnable([], {}).visit(node)], []))
     exec(compile(body, found.src.path, "exec"), found.namespace, defined)

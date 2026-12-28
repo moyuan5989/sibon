@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from sibon.tool.replay.contract import Clause, literal, shown
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped, Stop
-from sibon.tool.replay.values import NoValues, Values, capability_of, conforms
+from sibon.tool.replay.values import NoValues, Values, capability_of, conforms, maker
 
 OTHERS = 60                                     # outcomes to try after a run
 STEPS = 20_000                                  # to evaluate the contract for one of them
@@ -48,7 +48,8 @@ def near(value: Any) -> Iterator[Any]:
             yield from (value | {other} for other in near(item))
     elif dataclasses.is_dataclass(value):
         for field in dataclasses.fields(value):
-            yield from (dataclasses.replace(cast(Any, value), **{field.name: other}) for other in near(getattr(value, field.name)))
+            for other in near(getattr(value, field.name)):
+                yield maker(type(value))(*(other if f is field else getattr(value, f.name) for f in dataclasses.fields(value)))
 
 
 class Loose:
