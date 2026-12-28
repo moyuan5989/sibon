@@ -658,11 +658,42 @@ def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], t
     good = "# sibon: 2027\nfrom sibon import SPEC, ensures\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n + 1\n"
     base.write_text(good)
     user.write_text("# sibon: 2027\nfrom base import f\ndef g(n: int) -> int:\n    return f(n)\n")
-    assert run(capsys, str(user)) == (0, f"{user}:3:1: g is proved if these functions are: f\n")
+    assert run(capsys, str(user)) == (0, "")
+    assert run(capsys, "--fn", "g", str(user)) == (0, f"{user}:3:1: g is proved if these functions are: f\n")
     assert run(capsys, str(tmp_path)) == (0, "")
     base.write_text(good.replace("n + 1", "n"))
     code, out = run(capsys, str(tmp_path))
     assert code == 1 and out.endswith(f"{user}:3:1: g is proved if these functions are: f\n")
+    code, alone = run(capsys, str(user))
+    assert code == 1 and sorted(alone.splitlines()) == sorted(out.splitlines())
+
+
+def test_only_what_a_module_needs_from_its_imports(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    head = "# sibon: 2027\nfrom sibon import SPEC, ensures\n"
+    (tmp_path / "far.py").write_text(head + "def h(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n\n")
+    (tmp_path / "near.py").write_text("# sibon: 2027\nfrom far import h\ndef g(n: int) -> int:\n    return h(n)\n"
+                                      "def other(n: int) -> int:\n    return 1 // n\n")
+    user = tmp_path / "user.py"
+    user.write_text("# sibon: 2027\nfrom near import g\ndef f(n: int) -> int:\n    return g(n)\n")
+    code, out = run(capsys, str(user))
+    assert code == 1 and "refuted h/postcondition#1" in out and "other" not in out
+    user.write_text("# sibon: 2027\nfrom near import other\ndef f(n: int) -> int:\n    return n\n")
+    assert run(capsys, str(user)) == (0, "")                                # nothing relies on `other`
+    (tmp_path / "far.py").write_text("# sibon: 2027\nfrom typing import Annotated\nfrom annotated_types import Ge\n"
+                                     "LIMIT: Annotated[int, Ge(0)] = -1\ndef h(n: int) -> int:\n    return n\n")
+    code, out = run(capsys, str(user))
+    assert code == 1 and "far.py:4:" in out                                 # but every constant has the type that it says
+
+
+def test_files_that_are_not_checked(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    plain, good = tmp_path / "plain.py", tmp_path / "good.py"
+    plain.write_text("def f(n): return n\n")
+    good.write_text("# sibon: 2027\ndef f(n: int) -> int:\n    return n\n")
+    for command in (["check"], ["check", "--level", "L3", "--json"], ["test", "--json"], ["fix"]):
+        assert main([*command, str(plain)]) == 2                            # success would say that it is checked
+        assert "plain.py: not a Sibon module" in capsys.readouterr().err
+        assert main([*command, str(plain), str(good)]) == 0
+        assert "plain.py: not a Sibon module" in capsys.readouterr().err
 
 
 def test_directories(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

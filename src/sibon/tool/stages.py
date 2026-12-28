@@ -62,6 +62,20 @@ def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
         return refute(src, typed, verify(src, typed, only))
 
 
+def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> list[Report]:
+    """Verify only the functions that are defined at these lines of a file, and perhaps its constants and defaults."""
+    with deep_recursion():
+        linked = load_imports(src)[0]
+        typed = check_types(linked)
+        only = {n for n, fn in typed.module.written.items() if linked.owns(fn.node) and linked.span(fn.node).line in lines}
+        return refute(linked, typed, verify(linked, typed, only | {MODULE} if constants else only))
+
+
+def imported(src: SourceFile) -> list[str]:
+    """The files of the modules that a module imports, directly or through others."""
+    return [part.path for part in parts(load_imports(src)[0])[1:]]
+
+
 def advise(src: SourceFile, reports: Sequence[Report]) -> dict[str, Advice]:
     """Clauses that are missing in the functions that are not proved, although no run breaks a goal."""
     def verified(src: SourceFile, only: Sequence[str]) -> list[Report]:

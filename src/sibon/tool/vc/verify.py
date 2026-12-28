@@ -66,7 +66,7 @@ class Report:
 
 
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
-    found = [_module_obligations(context)] if only is None else []
+    found = [_module_obligations(context)] if only is None or MODULE in only else []
     for name, fn in context.functions.items():
         if fn.origin is None and context.src.owns(fn.node) and (only is None or name in only):
             found.append(_function_obligations(context, fn))

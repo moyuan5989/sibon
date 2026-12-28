@@ -21,7 +21,7 @@ from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.stages import advise, check, prove, run_contracts
+from sibon.tool.stages import advise, check, imported, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
@@ -43,16 +43,12 @@ def iter_files(paths: Sequence[str]) -> Iterator[tuple[Path, bool]]:
             yield path, True
 
 
-def nothing_found(paths: Sequence[str]) -> bool:
-    """Whether to complain that no Sibon module was found. A file that was named got a message of its own."""
-    if not any(Path(p).is_dir() for p in paths):
-        return False
-    print(f"no Sibon module (first line `# sibon: 2027`) in {', '.join(paths)}", file=sys.stderr)
-    return True
-
-
 class Unreadable(Exception):
     """A file that cannot be read as UTF-8 text."""
+
+
+class NothingToDo(Exception):
+    """No file is a Sibon module. That must not look like success."""
 
 
 def load(path: Path) -> SourceFile:
@@ -60,6 +56,20 @@ def load(path: Path) -> SourceFile:
         return SourceFile(str(path), path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise Unreadable(f"{path}: {error}") from None
+
+
+def modules(paths: Sequence[str]) -> Iterator[tuple[Path, SourceFile]]:
+    """The Sibon modules among the files. Says which of the files that were named are not."""
+    found = False
+    for path, explicit in iter_files(paths):
+        src = load(path)
+        if src.edition is not None:
+            found = True
+            yield path, src
+        elif explicit:
+            print(f"{path}: not a Sibon module (no `# sibon: 2027` first line); skipped", file=sys.stderr)
+    if not found:
+        raise NothingToDo(f"no Sibon module (first line `# sibon: 2027`) in {', '.join(paths)}")
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -77,14 +87,9 @@ def _check(args: argparse.Namespace) -> int:
     all_diags: list[Diagnostic] = []
     reports: list[tuple[Path, Report]] = []
     advice: dict[tuple[Path, str], Advice] = {}
-    checked = 0
-    for path, explicit in iter_files(args.paths):
-        src = load(path)
-        if src.edition is None:
-            if explicit and not args.json:
-                print(f"{path}: not a Sibon module (no `# sibon: 2027` first line); skipped", file=sys.stderr)
-            continue
-        checked += 1
+    sources: list[SourceFile] = []
+    for path, src in modules(args.paths):
+        sources.append(src)
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.level == "L3" and not diags:
@@ -92,8 +97,9 @@ def _check(args: argparse.Namespace) -> int:
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}
-    if not checked and nothing_found(args.paths):
-        return 2
+    named = len(reports)
+    if args.level == "L3" and not args.fn and not all_diags:
+        reports += dependencies(sources, reports)
     reports = settled(reports)
     missing = set(args.fn or ()) - {r.function for _, r in reports}
     if args.level == "L3" and missing and not all_diags:
@@ -118,16 +124,47 @@ def _check(args: argparse.Namespace) -> int:
                 print(advice_text(path, report, each), end="")
             if report.verdict == "trusted":
                 print(trust_text(report, [r for p, r in reports if p == path]))
-        files = "file" if checked == 1 else "files"
-        summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {checked} {files}"
+        files = "file" if len(sources) == 1 else "files"
+        summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.level == "L3":
-            counts = Counter(r.verdict for _, r in reports)
-            print(f"{summary}; functions: {', '.join(f'{n} {v}' for v, n in counts.items()) or 'none'}", file=sys.stderr)
+            print(f"{summary}; functions: {counted(reports[:named])}"
+                  + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
         else:
             skipped = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
             print(f"{summary} ({skipped} not checked)", file=sys.stderr)
     verdicts = {r.verdict for _, r in reports} - ACCEPTED
-    return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else 0
+    conditional = not args.fn and any(r.relies_on for _, r in reports)      # `--fn` asks for one function, whatever the others are
+    return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else int(conditional)
+
+
+def counted(reports: Sequence[tuple[Path, Report]]) -> str:
+    counts = Counter(r.verdict for _, r in reports)
+    return ", ".join(f"{n} {v}" for v, n in counts.items()) or "none"
+
+
+def dependencies(sources: Sequence[SourceFile], reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
+    """What the proofs need from imported modules that are not checked themselves: the functions that they rely on, and
+    the constants of every module that is imported.
+    """
+    done = {Path(s.path).resolve() for s in sources}
+    waiting: dict[Path, set[int]] = {Path(file): set() for src in sources for file in imported(src)}
+    seen: dict[Path, set[int]] = {}
+    found: list[tuple[Path, Report]] = []
+    new = [*reports]
+    while True:
+        for _, report in new:
+            for span in report.defined_at:
+                waiting.setdefault(Path(span.file), set()).add(span.line)
+        new.clear()
+        for file, lines in waiting.items():
+            if file.resolve() not in done and (file not in seen or lines - seen[file]):
+                fresh = lines - seen.get(file, set())
+                new += [(file, r) for r in prove_lines(load(file), fresh, constants=file not in seen)
+                        if r.function != MODULE or r.verdict != "proved"]
+                seen.setdefault(file, set()).update(fresh)
+        if not new:
+            return found
+        found += new
 
 
 def settled(reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
@@ -201,18 +238,11 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
 def cmd_test(args: argparse.Namespace) -> int:
     diags: list[Diagnostic] = []
     outcomes: list[tuple[Path, str, Outcome]] = []
-    checked = 0
-    for path, _ in iter_files(args.paths):
-        src = load(path)
-        if src.edition is None:
-            continue
-        checked += 1
+    for path, src in modules(args.paths):
         found = check(src)
         diags += found
         if not found:
             outcomes += [(path, name, outcome) for name, outcome in run_contracts(src, args.fn, args.run_trusted).items()]
-    if not checked and nothing_found(args.paths):
-        return 2
     missing = set(args.fn or ()) - {name for _, name, _ in outcomes}
     if missing and not diags:
         print(f"no such function: {', '.join(sorted(missing))}", file=sys.stderr)
@@ -238,6 +268,8 @@ def summary(outcome: Outcome) -> str:
         parts.append(f"{outcome.unfinished} did not end")
     if outcome.unreached:
         parts.append(f"no run reached line{'s' if len(outcome.unreached) > 1 else ''} {', '.join(map(str, outcome.unreached))}")
+    if outcome.reason is not None:
+        parts.append(outcome.reason)
     return "; ".join(parts)
 
 
@@ -268,13 +300,8 @@ def fix_text(src: SourceFile, syntax_only: bool = False) -> tuple[str, list[str]
 
 
 def cmd_fix(args: argparse.Namespace) -> int:
-    if outcome.reason is not None:
-        parts.append(outcome.reason)
     changed = 0
-    for path, _ in iter_files(args.paths):
-        src = load(path)
-        if src.edition is None:
-            continue
+    for path, src in modules(args.paths):
         new_text, applied = fix_text(src)
         if new_text == src.text:
             continue
@@ -365,7 +392,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2 if exit_.code not in (0, None) else 0
     try:
         code: int = args.run(args)
-    except (Unreadable, SolverMissing) as error:
+    except (Unreadable, NothingToDo, SolverMissing) as error:
         print(error, file=sys.stderr)
         return 2
     return code
