@@ -107,6 +107,7 @@ class Executor:
         self.owner = fn.params[0] if fn is not None and own else None       # an object whose invariants can be broken here
         self.unfolding = unfolding or {}
         self.depth = 0
+        self.scope = f"{function}." if fn is not None and fn.invariant else ""      # invariants become parts of other formulas
 
     # --- the current state --------------------------------------------------------------------------------
 
@@ -258,7 +259,7 @@ class Executor:
             if isinstance(own.ty, Fn) and own.ty == Fn(tuple(params), result or own.ty.result):
                 return own
         self.depth += 1
-        names = [var(f"a@{self.depth}.{i}", self.theory.sort(p)) for i, p in enumerate(params)]
+        names = [var(f"a@{self.scope}{self.depth}.{i}", self.theory.sort(p)) for i, p in enumerate(params)]
         with self.aside(self.now, pure=True):
             returned = self.applied(arg, [Val(n, p) for n, p in zip(names, params, strict=True)])
         self.depth -= 1
@@ -726,7 +727,7 @@ class Executor:
         """The elements of an iterator, a variable for one of them, and what `make` gives for it."""
         raw = view.whole()
         self.depth += 1
-        x = var(f"x@{self.depth}", self.theory.elements[raw.sort])
+        x = var(f"x@{self.scope}{self.depth}", self.theory.elements[raw.sort])
         with self.aside(self.now, pure=True):
             condition, item = make(view.wrap(x))
         self.depth -= 1
@@ -749,10 +750,10 @@ class Executor:
             first, *others = rest
             self.block(first.before)
             self.depth += 1
-            k = var(f"k@{self.depth}", "Int")
+            k = var(f"k@{self.scope}{self.depth}", "Int")
             members_of = self.set_source(first.source)
             if members_of is not None:
-                k = var(f"k@{self.depth}", self.theory.sets[members_of.term.sort])
+                k = var(f"k@{self.scope}{self.depth}", self.theory.sets[members_of.term.sort])
             bound.append(k)
             if members_of is not None:
                 item = self.member(members_of, k)
@@ -1162,7 +1163,7 @@ class Executor:
         results = self.unknown("results", ListOf(fn.result))
         self.assume(eq(self.theory.length(results.term), count))
         self.depth += 1
-        k = var(f"k@{self.depth}", "Int")
+        k = var(f"k@{self.scope}{self.depth}", "Int")
         inside = and_((num(0) <= k, k < count))
         with self.aside(self.now.knowing(inside), pure=True):
             given, result = one(k), Val(self.theory.at(results.term, k), fn.result)
@@ -1346,7 +1347,7 @@ class Executor:
             return self.quantified(kind, found)
         view = self.view_of(found)
         self.depth += 1
-        k = var(f"k@{self.depth}", "Int")
+        k = var(f"k@{self.scope}{self.depth}", "Int")
         self.depth -= 1
         inside, body = and_((num(0) <= k, k < view.count)), view.item(k).term
         inner = implies(inside, body) if kind == "forall" else and_((inside, body))

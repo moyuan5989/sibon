@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from itertools import count
 from typing import Literal
 
 type Kind = Literal["app", "var", "forall", "exists"]
@@ -264,18 +265,32 @@ def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
 
 
 def substitute(term: Term, mapping: dict[Term, Term]) -> Term:
-    """Replace subterms. Bound names are unique in this package, so nothing can be captured."""
+    """Replace subterms. A quantifier whose variable is free in one of the new terms gets another variable."""
     done: dict[Term, Term] = {}
+    free = frozenset(v for new in mapping.values() for v in variables(new))
 
     def visit(t: Term) -> Term:
         if t in mapping or not t.args:
             return mapping.get(t, t)
+        if not free.isdisjoint(t.bound):
+            taken = free | frozenset(subterms([t]))
+            return visit(_renamed(t, {v: _unused(v, taken) for v in t.bound if v in free}))
         if t not in done:
             patterns = tuple(tuple(visit(p) for p in pattern) for pattern in t.patterns)
             done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, patterns)
         return done[t]
 
     return visit(term)
+
+
+def _renamed(t: Term, names: dict[Term, Term]) -> Term:
+    """A quantifier with other names for its variables."""
+    patterns = tuple(tuple(substitute(p, names) for p in pattern) for pattern in t.patterns)
+    return Term(t.op, (substitute(t.args[0], names),), t.sort, t.kind, tuple(names.get(v, v) for v in t.bound), patterns)
+
+
+def _unused(v: Term, taken: frozenset[Term]) -> Term:
+    return next(new for i in count(1) if (new := var(f"{v.op}.{i}", v.sort)) not in taken)
 
 
 def rewrite(term: Term, rule: Callable[[Term], Term | None]) -> Term:
