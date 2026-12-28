@@ -237,7 +237,7 @@ def _identifiers(body: Iterable[ast.stmt]) -> set[str]:
     return found
 
 
-type _Definition = tuple[int, str]
+type _Definition = tuple[int | str, str]            # the number of a module of the program, or the name of a library, and a name
 
 
 def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], int]) -> list[ast.stmt]:
@@ -249,12 +249,16 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
             if isinstance(stmt, ast.ImportFrom) and is_module_import(stmt):
                 origin = origins[number, stmt.module or "", stmt.level]
                 names |= {alias.asname or alias.name: (origin, alias.name) for alias in stmt.names}
+            elif isinstance(stmt, ast.ImportFrom):
+                names |= {alias.asname or alias.name: (stmt.module or "", alias.name) for alias in stmt.names}
         bound.append(names)
     final: dict[_Definition, str] = {}
+    imported: list[dict[str, str]] = [{} for _ in bodies]       # new names for what a module imports from a library
     taken = set[str]().union(*used)
     for number, body in enumerate(bodies):
-        for name in (n for stmt in body for n in _defined(stmt)):
-            definition = number, name
+        own = [n for stmt in body for n in _defined(stmt)]
+        for name in (*own, *(n for n, d in bound[number].items() if isinstance(d[0], str))):
+            definition = (number, name) if name in own else bound[number][name]
             chosen = name
             if number != 0 and any(name in used[m] and bound[m].get(name) != definition for m in range(len(bodies)) if m != number):
                 chosen, suffix = f"{name}_{number}", number
@@ -262,17 +266,24 @@ def _join(bodies: Sequence[list[ast.stmt]], origins: dict[tuple[int, str, int], 
                     suffix += 1
                     chosen = f"{name}_{suffix}"
                 taken.add(chosen)
-            final[definition] = chosen
+            if name in own:
+                final[definition] = chosen
+            else:
+                imported[number][name] = chosen
     joined: list[ast.stmt] = []
     vocabulary: set[tuple[str, str, str | None]] = set()
     for number in (*range(1, len(bodies)), 0):
-        renamer = _Renamer({n: final.get(d, d[1]) for n, d in bound[number].items()})
+        renamer = _Renamer({n: imported[number].get(n) or final.get(d, d[1]) for n, d in bound[number].items()})
         added: set[tuple[str, str, str | None]] = set()
         for stmt in bodies[number]:
             if isinstance(stmt, ast.ImportFrom):
                 if is_module_import(stmt):
                     continue
                 module = stmt.module or ""
+                for alias in stmt.names:
+                    local = alias.asname or alias.name
+                    if (chosen := imported[number].get(local, local)) != local:
+                        alias.asname = chosen
                 stmt.names = [a for a in stmt.names if (module, a.name, a.asname) not in vocabulary]
                 added |= {(module, a.name, a.asname) for a in stmt.names}
                 if not stmt.names:

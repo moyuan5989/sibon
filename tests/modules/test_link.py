@@ -237,3 +237,30 @@ def g(names: list[str]) -> str:
     return last(names, "none")
 """)
     assert verdicts(src) == {"f": "proved", "g": "proved"}
+
+
+def test_modules_that_give_the_same_name_to_different_imports(project: Path) -> None:
+    write(project, "shop/least.py", """from typing import Annotated
+from annotated_types import Ge as Bound
+from sibon import SPEC, ensures
+
+type Size = Annotated[int, Bound(3)]
+
+
+def size(x: Size) -> int:
+    if SPEC:
+        ensures(lambda r: r >= 3)
+    return x
+""")
+    src = write(project, "shop/most.py", """from typing import Annotated
+from annotated_types import Le as Bound
+from sibon import SPEC, ensures
+from shop.least import Size, size
+
+
+def f(x: Size, y: Annotated[int, Bound(3)]) -> bool:
+    if SPEC:
+        ensures(lambda r: r)
+    return y <= size(x)
+""")
+    assert verdicts(src) == {"f": "proved"}
