@@ -223,6 +223,11 @@ def test_what_a_function_takes_over_is_copied(module: Any) -> None:
     assert guarded(module.take)(xs) == [1, 0] and xs == [1]
 
 
+def test_a_method_of_an_object_is_not_a_function(module: Any) -> None:
+    with pytest.raises(TypeError, match=r"pass it the object: guarded\(Item\.half\)"):
+        guarded(module.Item(4).half)
+
+
 @pytest.mark.parametrize("function", [len, subprocess.run, lambda: 0])
 def test_only_functions_of_sibon_modules(function: Any) -> None:
     with pytest.raises(TypeError, match="is not a function of a Sibon module"):

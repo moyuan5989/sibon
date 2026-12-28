@@ -118,6 +118,8 @@ def _checked(capability: type) -> Callable[[Any], Any]:
 
 def _contract(function: Callable[..., Any]) -> Contract:
     name = getattr(function, "__qualname__", repr(function))
+    if inspect.ismethod(function):
+        raise TypeError(f"guard the function of the class, and pass it the object: guarded({name})(...)")
     found = origin(function)
     if found is None or name not in found.nodes:
         raise TypeError(f"{name} is not a function of a Sibon module")
