@@ -322,7 +322,9 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     names = verify.goal_names(goals)
     # A run does not show that the operands of a builtin method overlap, and the goals after that rely on it.
     hidden = any(o.goal.kind == "disjoint" and o.goal.text.partition("(")[0] not in typed.module.functions for o in own.open)
-    usable = own.verdict in ("unproved", "unknown") and not own.assumed and not hidden \
+    # The definition of a recursive function that does not end can be a contradiction, such as f(0) == f(0) + 1.
+    endless = bool(recursive_callees(typed, name)) and any(o.goal.kind == "termination" for o in own.open)
+    usable = own.verdict in ("unproved", "unknown") and not own.assumed and not hidden and not endless \
         and all(r.verdict in verify.ACCEPTED for r in reports if r is not own)
     return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
 
