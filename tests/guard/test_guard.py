@@ -384,6 +384,20 @@ class Button(Capability, Protocol):
         raise NotImplementedError
 
 
+class Lookup(Capability, Protocol):
+    def step(self) -> int:
+        if SPEC:
+            raises(LookupError)
+        raise NotImplementedError
+
+
+def lookup(source: Lookup) -> int:
+    try:
+        return source.step()
+    except LookupError:
+        return -1
+
+
 class Hidden(Capability, Protocol):
     @mutating
     def _step(self) -> int:
@@ -460,6 +474,13 @@ def test_arguments_can_change_before_a_coroutine_starts(host: ModuleType) -> Non
 def test_a_broken_answer_wins_over_exceptions_of_other_children(host: ModuleType) -> None:
     with pytest.raises(BrokenContract, match="returned -1"):
         asyncio.run(guarded(host.beside)(Device(-1)))
+
+
+def test_lookup_errors_from_a_host(host: ModuleType) -> None:
+    lookup = guarded(host.lookup)
+    assert lookup(Device(KeyError())) == lookup(Device(IndexError())) == -1
+    with pytest.raises(BrokenContract):
+        lookup(Device(TypeError()))
 
 
 def test_fields_of_a_host_exception_are_checked(host: ModuleType) -> None:

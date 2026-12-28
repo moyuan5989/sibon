@@ -388,3 +388,16 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert main(["test", "--json", "--fn", "f", str(path)]) == 1
     record = json.loads(capsys.readouterr().out)
     assert record["function"] == "bad.f" and record["failures"][0]["call"] == "f({}, '')"
+
+
+@pytest.mark.parametrize("handled", [False, True])
+def test_monitor_type_error_is_never_a_program_exception(monkeypatch: pytest.MonkeyPatch, handled: bool) -> None:
+    def broken(n: int) -> int:
+        raise TypeError("monitor")
+
+    body = "    return 2 ** n" if not handled else "    try:\n        return 2 ** n\n    except TypeError:\n        return 0"
+    text = HEADER + "def f(n: int) -> int:\n    if SPEC:\n        raises(TypeError)\n" + body + "\n"
+    program = Program(SourceFile("program.py", text), "f")
+    monkeypatch.setattr(program.monitor, "exponent", broken)
+    with pytest.raises(Skipped):
+        program.run([3])

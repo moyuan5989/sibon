@@ -13,7 +13,7 @@ from sibon.tool.diag import Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, contract_block
 from sibon.tool.surface.fixes import ensure_import
-from sibon.tool.surface.names import BUILTIN_NAMES, VOCABULARY
+from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, VOCABULARY
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
     TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
@@ -212,8 +212,7 @@ class ExceptionInfo:
     fields: tuple[ParamInfo, ...] | None    # None: takes at most a message
 
 
-BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None)
-                      for name in ("ValueError", "KeyError", "IndexError", "ZeroDivisionError")}
+BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None) for name in sorted(RAISABLE)}
 
 
 @dataclass

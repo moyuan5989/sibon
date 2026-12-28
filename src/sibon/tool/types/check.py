@@ -11,6 +11,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
 )
+from sibon.tool.surface.names import RAISABLE
 from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_none
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -778,8 +779,8 @@ class Checker(Expressions):
             info = self.module.exceptions.get(expr.id)
             if info is not None or expr.id in self.module.unsupported:
                 return info
-        self.report("S422", expr, f"`{self.text(expr)}` is not an exception class of this module or one of ValueError, "
-                                  f"KeyError, IndexError and ZeroDivisionError")
+        self.report("S422", expr, f"`{self.text(expr)}` is not an exception class of this module or one of "
+                                  f"{', '.join(sorted(RAISABLE))}")
         return None
 
     def _raise(self, stmt: ast.Raise) -> None:

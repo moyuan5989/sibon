@@ -206,8 +206,14 @@ There is no other builtin function or method. A call that can fail needs a proof
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
   symmetric_difference union` and `| & - ^ <=`. Loop over `sorted(s)`: the order of a set does not exist.
-- `str`: `count endswith find index isalnum isalpha isdigit islower isspace isupper join lower lstrip removeprefix
-  removesuffix replace rfind rstrip split startswith strip upper`, slices, and f-strings of `str` and `int`.
+- `str`: `capitalize casefold center count endswith find index isalnum isalpha isascii isdecimal isdigit isidentifier
+  islower isnumeric isspace isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex
+  rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
+  Searches take an optional start and end. `splitlines` takes no argument.
+- `xs[::-1]` is a reversed copy; no other slice has a step.
+- f-string fields can have a literal format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:x}"`, `f"{name:>10.5}"`. No `!r`, no `=`.
+- Builtin exceptions to raise: ValueError, TypeError, KeyError, IndexError, LookupError, ZeroDivisionError,
+  NotImplementedError and RuntimeError. `except LookupError` catches KeyError and IndexError. `except RuntimeError` is not allowed.
 - `//` and `%`, never `/`: there are no floating-point numbers. `& | ^ << >> ~` work on `int`.
 
 ## Habits to drop
@@ -237,7 +243,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S115 | S | iterator or view object stored | use enumerate, zip, reversed, .items(), .keys() and .values() directly in a for, a comprehension or a consuming call |  |
 | S116 | S | generator expression outside an allowed consumer | pass it directly to all, any, sum, min, max, tuple, list, set, frozenset, sorted, str.join or gather_all; or use a list comprehension |  |
 | S117 | S | handler catches a broad or abort-class exception | name the specific exception classes; MemoryError, OverflowError, RecursionError, KeyboardInterrupt, SystemExit and cancellation cannot be caught |  |
-| S118 | S | builtin exception that user code may not raise | define your own exception class, or return `T \| None`; only ValueError, KeyError, IndexError and ZeroDivisionError may be raised |  |
+| S118 | S | builtin exception that user code may not raise | define your own exception class, use an allowed builtin such as ValueError or TypeError, or return `T \| None` |  |
 | S119 | S | `except*` | catch the specific exception with `except` |  |
 | S120 | S | `finally` changes control flow | move the return, break, continue, raise or await after the try statement |  |
 | S121 | S | bare `raise` outside an except block | raise a specific exception |  |
@@ -287,7 +293,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S419 | S | operator not defined on these types | convert first; `int(flag)` turns a bool into 0 or 1 | yes |
 | S420 | S | `match` does not cover every case | add the missing case |  |
 | S421 | S | a path ends without returning a value | end every path with `return` or `raise` |  |
-| S422 | S | not an exception that can be raised, caught or declared | define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError |  |
+| S422 | S | not an exception that can be raised, caught or declared | define `class E(Exception)` in this module, or use an allowed builtin such as ValueError or LookupError |  |
 | S423 | S | `finally` calls a function that can raise | move the call out of `finally` |  |
 | S424 | S | misuse of a specification construct | specifications are pure; `old(...)` takes parameters, `done(...)` the expression the loop iterates over; an invariant can name the `i` of `for i in range(...)` and `for i, x in enumerate(...)`, but no other loop variable |  |
 | S425 | S | copy would share mutable elements | `clone(xs)`, or build each element again; for `d.get(k)`, test `k in d` and use `d[k]` |  |

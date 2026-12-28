@@ -18,7 +18,7 @@ from sibon.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from sibon.tool.surface import fixes
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
 from sibon.tool.surface.names import (
-    SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CONTRACT_CLAUSES,
+    SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
     IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
@@ -147,7 +147,6 @@ class SubsetChecker:
         self.module_imports: dict[str, str] = {}         # local name -> module, for `import m as n`
         self.async_functions: set[str] = set()
         self.enum_members: dict[str, list[str]] = {}     # member name -> enum classes that define it
-        self.protocol_classes: set[ast.ClassDef] = set()
         self.trusted: set[ast.AST] = set()
         self._collect_module()
 
@@ -243,8 +242,6 @@ class SubsetChecker:
                             for target in item.targets:
                                 if isinstance(target, ast.Name):
                                     self.enum_members.setdefault(target.id, []).append(stmt.name)
-                if "Protocol" in bases:
-                    self.protocol_classes.add(stmt)
             elif isinstance(stmt, ast.Assign):
                 for target in stmt.targets:
                     self.module_names.update((n.id, stmt) for n in _names_in_target(target))
@@ -552,7 +549,9 @@ class SubsetChecker:
             name = t.id if isinstance(t, ast.Name) else t.attr if isinstance(t, ast.Attribute) else None
             if name is None:
                 continue
-            if name == "CancelledError" or (is_builtin_exception(name) and name not in RAISABLE):
+            if name == "RuntimeError":
+                self.report("S117", t, "`except RuntimeError` catches RecursionError too; raise and catch a class of your own")
+            elif name == "CancelledError" or (is_builtin_exception(name) and name not in CATCHABLE):
                 self.report("S117", t, f"`except {name}` catches more than the modelled exceptions")
 
     def _check_finally(self, node: ast.AST, in_loop: bool) -> None:
@@ -581,11 +580,6 @@ class SubsetChecker:
         name = exc.id if isinstance(exc, ast.Name) else None
         if name is None or not is_builtin_exception(name) or name in RAISABLE:
             return
-        if name == "NotImplementedError":
-            fn = self.enclosing_function(node)
-            cls = self.parent.get(fn) if fn is not None else None
-            if isinstance(cls, ast.ClassDef) and cls in self.protocol_classes:
-                return               # a Protocol method declares an interface; its body never runs
         extra = " (StopIteration becomes RuntimeError when it leaves a coroutine or generator)" \
             if name in ("StopIteration", "StopAsyncIteration", "GeneratorExit") else ""
         self.report("S118", node, f"`{name}` may not be raised by Sibon code{extra}")

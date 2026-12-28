@@ -6,7 +6,6 @@ evaluated. Each one that is false is a `Failure`, described in the same words as
 from __future__ import annotations
 
 import ast
-import builtins
 import copy
 import enum
 import inspect
@@ -27,7 +26,7 @@ from sibon.tool.replay.trusted import Lines, StandIns
 from sibon.tool.replay.values import Values, broken, capability_of, conforms, field_hints, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import parse
-from sibon.tool.surface.names import RAISABLE
+from sibon.tool.surface.names import ERRORS
 
 RUN_STEPS = 100_000
 LARGEST_EXPONENT = 100_000
@@ -132,7 +131,7 @@ def _operation(error: Exception) -> tuple[str, ...]:
         case AssertionError():
             return "assertion", "unreachable"
         case TypeError():
-            return ("one character",)
+            return "no TypeError", "one character"
         case ValueError():
             return "no ValueError", "equal lengths", "shift is not negative"
         case _:
@@ -231,7 +230,24 @@ class Monitor:
 
     def undefined(self, error: Exception) -> None:
         """An exception inside a specification."""
+        self.check_origin(error)
         self._raised(error, (), " in the specification")
+
+    def check_origin(self, error: BaseException | None = None) -> None:
+        """A handler must never see an error of the monitor as an exception of the program."""
+        if error is None:
+            error = sys.exception()
+        if not isinstance(error, TypeError):
+            return
+        trace = error.__traceback__
+        while trace is not None and trace.tb_next is not None:
+            trace = trace.tb_next
+        if trace is None or trace.tb_frame.f_globals is self.program.namespace:
+            return
+        if trace.tb_frame.f_code is Monitor.answer.__code__ and any(
+                answer.value is error for _, answer in self.program.stand_ins.given.values()):
+            return
+        raise NoAnswer from error
 
     def escaped(self, error: Exception) -> None:
         if self.program.watching.trusted:
@@ -430,8 +446,7 @@ class Program:
         self.watching = self.contract(name)
         self.codes = frozenset(self.watching.codes)
         self.lines = Lines(self.watching, self.nodes[name]) if self.watching.trusted else None
-        self.exceptions = [getattr(builtins, e) for e in sorted(RAISABLE)] + [
-            c for c in self.namespace.values() if isinstance(c, type) and issubclass(c, Exception)]
+        self.exceptions = list(ERRORS) + [c for c in self.namespace.values() if isinstance(c, type) and issubclass(c, Exception)]
 
     def contract(self, name: str) -> Contract:
         if name not in self._contracts:
@@ -544,11 +559,14 @@ class Program:
         except LIMITS:
             raise
         except Exception as error:
+            monitor.check_origin(error)
             for earlier in self.replaced(error):
+                monitor.check_origin(earlier)
                 if not any(isinstance(earlier, r.exception) for r in contract.raises):
                     monitor.escaped(earlier)
             declared = [r for r in expected if isinstance(error, r.exception)]
-            kinds = [c.__name__ for c in self.exceptions if isinstance(error, c)]
+            matches = [c for c in self.exceptions if isinstance(error, c)]
+            kinds = [c.__name__ for c in matches if not any(d is not c and issubclass(d, c) for d in matches)]
             if not declared:
                 monitor.escaped(error)
             self._arguments(now)
@@ -589,6 +607,7 @@ class Program:
         except LIMITS:
             raise
         except Exception as error:
+            self.monitor.check_origin(error)
             second = "raises", type(error).__name__
         if first != second:
             self.monitor.fail("deterministic", self.header, "equal arguments give equal results",

@@ -285,8 +285,12 @@ def price_or_zero(prices: dict[str, int], name: str) -> int:
 ```
 
 `raises(E, condition)` says that `E` is raised exactly when the condition holds at the call. `raises(E)` says that it can
-be raised. Programs can raise their own exception classes, `ValueError`, `KeyError`, `IndexError` and `ZeroDivisionError`.
-They cannot catch `MemoryError`, `RecursionError` and the like; a run that ends with one of these is outside every contract.
+be raised. Programs can raise their own exception classes, `ValueError`, `TypeError`, `KeyError`, `IndexError`,
+`LookupError`, `ZeroDivisionError`, `NotImplementedError` and `RuntimeError`. `LookupError` in a handler or in `raises` also
+means `KeyError` and `IndexError`.
+
+They cannot catch `MemoryError`, `OverflowError`, `RecursionError` and the like; a run that ends with one of these is outside
+every contract. `except RuntimeError` would catch `RecursionError`, so it is an error too.
 
 ## Capabilities
 

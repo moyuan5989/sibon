@@ -11,6 +11,7 @@ from sibon.tool.bir import ir
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block
 from sibon.tool.types import table
+from sibon.tool.surface.names import exceptions
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.exprs import is_none
 from sibon.tool.types.symbols import Function, ParamInfo, defaults_of, field_defaults, int_literal, loop_counter
@@ -716,8 +717,8 @@ class Lowerer:
         handlers: list[ir.Handler] = []
         for handler in stmt.handlers:
             classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-            handlers.append(ir.Handler(tuple(c.id for c in classes if isinstance(c, ast.Name)), handler.name,
-                                       self.block(handler.body)))
+            caught = tuple(e for c in classes if isinstance(c, ast.Name) for e in exceptions(c.id))
+            handlers.append(ir.Handler(caught, handler.name, self.block(handler.body)))
         orelse = self.block(stmt.orelse)
         with self.obligations():
             final = self.block(stmt.finalbody)

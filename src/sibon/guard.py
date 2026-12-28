@@ -22,6 +22,7 @@ from sibon.errors import BrokenContract
 from sibon.tool.replay.contract import Contract, shown
 from sibon.tool.replay.origin import Runnable, origin
 from sibon.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
+from sibon.tool.surface.names import ERRORS
 
 
 __all__ = ["BrokenContract", "guarded"]
@@ -82,8 +83,10 @@ def _checked(capability: type) -> Callable[[Any], Any]:
             return result
 
         def raised(values: Sequence[Any], error: Exception) -> None:
-            if broken(error) is not None or not any(type(error) is r.exception and (r.condition is None or r.condition.holds(values, *values, None))
-                       and (r.then is None or r.then.holds(values, *values, error)) for r in contract.raises):
+            declared = [r for r in contract.raises if isinstance(error, r.exception)
+                        and (type(error) is r.exception or type(error) in ERRORS)
+                        and (r.condition is None or r.condition.holds(values, *values, None))]
+            if broken(error) is not None or not declared or any(r.then and not r.then.holds(values, *values, error) for r in declared):
                 raise wrong(values, f"raised {shown(error)}") from error
 
         def call(this: Any, *args: Any, **keywords: Any) -> Any:

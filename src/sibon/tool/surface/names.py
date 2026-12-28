@@ -70,9 +70,20 @@ FLOAT_NAMES = frozenset({"float", "complex"})
 EXCLUDED_TYPES = frozenset({"bytearray", "memoryview", "object", "NamedTuple", "TypedDict", "Decimal",
                             "IntEnum", "StrEnum", "Flag", "IntFlag", "Any"})
 
-# The builtin exception classes user code may raise and catch. OverflowError is not one of them: it
-# reports that a result does not fit the machine, like MemoryError.
-RAISABLE = frozenset({"ValueError", "KeyError", "IndexError", "ZeroDivisionError"})
+# The builtin exception classes user code may raise. OverflowError is not one of them: it reports that a result does
+# not fit the machine, like MemoryError. Neither is ArithmeticError, which would catch it.
+ERRORS: tuple[type[Exception], ...] = (
+    ValueError, TypeError, LookupError, KeyError, IndexError, ZeroDivisionError, RuntimeError, NotImplementedError,
+)
+RAISABLE = frozenset(e.__name__ for e in ERRORS)
+CATCHABLE = RAISABLE - {"RuntimeError"}         # RecursionError is one
+_SUBCLASSES = {e.__name__: tuple(c.__name__ for c in ERRORS if e in c.__mro__) for e in ERRORS}
+
+
+def exceptions(name: str) -> tuple[str, ...]:
+    """Possible concrete classes of a declared exception, including the class itself."""
+    return _SUBCLASSES.get(name, (name,))
+
 
 # Options that keep the generated __init__, __eq__ and __hash__ structural.
 RECORD_OPTIONS = frozenset({"frozen", "slots"})

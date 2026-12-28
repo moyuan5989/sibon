@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.bir import ir
 from sibon.tool.source import Span
+from sibon.tool.surface.names import exceptions
 from sibon.tool.types.symbols import Function, ParamInfo
 from sibon.tool.types.table import STR_METHODS
 from sibon.tool.types.ty import (
@@ -1144,22 +1145,24 @@ class Executor:
             return child.arguments(Val(self.theory.at(elements.term, k), element_type))
 
         for clause in contract.raises:
-            caught = not child.asserts and any(clause.exception in names for names in self.catching)
+            handled = self.handled(clause, child.asserts)
             catching = self.catching
             with self.aside(self.now, pure=False):
                 k = self.context.fresh("k", "Int")
                 self.assume(num(0) <= k, k < count)
                 given = one(k)
                 condition = self.context.raise_condition(self, fn.name, clause, given)
-                if not caught:
+                if not handled:
                     self.prove(f"no {clause.exception}", not_(condition), child.span, self.context.source(child.span))
                     continue
                 self.catching, self.state = catching, self.now.branch(condition)
-                if self.state is not None:
-                    error = self.unknown("error", Exc(clause.exception))
+                before = self.state
+                for exception in handled if before is not None else ():
+                    self.state = before
+                    error = self.unknown("error", Exc(exception))
                     if clause.then is not None and not mentions(clause.then):
                         self.assume(self.formula(clause.then, {**given, RESULT: error}, given))
-                    self.leave("raise", error, clause.exception)
+                    self.leave("raise", error, exception)
         results = self.unknown("results", ListOf(fn.result))
         self.assume(eq(self.theory.length(results.term), count))
         self.depth += 1
@@ -1206,10 +1209,10 @@ class Executor:
         caught: list[tuple[Raises, Term]] = []
         for clause in self.context.contract(name).raises:
             condition = self.context.raise_condition(self, name, clause, given)
-            if asserts or not any(clause.exception in names for names in self.catching):
+            handled = self.handled(clause, asserts)
+            if not handled:
                 self.prove(f"no {clause.exception}", not_(condition), span, text)
-            else:
-                caught.append((clause, condition))
+            caught += [(replace(clause, exception=e), condition) for e in handled]
         before = self.now
         for clause, condition in caught:
             self.state = before.branch(condition)
@@ -1224,6 +1227,11 @@ class Executor:
         self.state = before
         for _, condition in caught:
             self.state = self.now.branch(not_(condition)) or self.now.knowing(FALSE)
+
+    def handled(self, clause: Raises, asserts: bool) -> Sequence[str]:
+        """What a call can raise because of a clause, if there is a handler for all of it."""
+        names = exceptions(clause.exception)
+        return names if not asserts and all(any(n in c for c in self.catching) for n in names) else ()
 
     def check_decrease(self, name: str, given: Mapping[str, Val], span: Span, text: str) -> None:
         if name not in self.context.typed.calls.get(self.function, ()):
@@ -1643,7 +1651,7 @@ class Executor:
             return Val(result, INT)
         if name == "split" and len(terms) > 1:
             self.succeeds(num(0) < theory.length(terms[1]), "ValueError", asserts, span, text)
-        if name == "split" and len(terms) == 3 or name == "replace" and len(terms) == 4:
+        if name in ("split", "rsplit") and len(terms) == 3 or name == "replace" and len(terms) == 4:
             self.prove("count fits", and_((num(-INDEX_LIMIT) <= terms[-1], terms[-1] < num(INDEX_LIMIT))), span, text)
         return Val(text_method(theory, name, terms), STR_METHODS[name].result)
 

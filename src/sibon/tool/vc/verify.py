@@ -9,6 +9,7 @@ from typing import Literal
 
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface.names import exceptions
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.symbols import Function, defaults_of, field_defaults
 from sibon.tool.types.ty import NONE, Exc
@@ -139,7 +140,7 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
     for clause in contract.decreases:
         executor.defined(clause, given)
     executor.measure = context.measure(executor, fn.name, given)
-    executor.catching = [frozenset(r.exception for r in contract.raises)]
+    executor.catching = [frozenset(e for r in contract.raises for e in exceptions(r.exception))]
     return executor.now
 
 
@@ -174,7 +175,7 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     env: dict[str, Binding] = {**entry, **{n: executor.now.env[n] for n in context.histories(fn.name)}}
     given = {n: v for n, v in entry.items() if isinstance(v, Val)}
     conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
-    declared = [(c, holds) for c, holds in conditions if c.exception == exit_.exception]
+    declared = [(c, holds) for c, holds in conditions if exit_.exception in exceptions(c.exception)]
     if exit_.kind == "raise" and (not declared or all(c.condition is not None for c, _ in declared)):
         text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
         executor.prove("raises", or_(holds for _, holds in declared), span, text)

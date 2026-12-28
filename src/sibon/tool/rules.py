@@ -66,8 +66,7 @@ _ALL: tuple[Rule, ...] = (
          "name the specific exception classes; MemoryError, OverflowError, RecursionError, KeyboardInterrupt, "
          "SystemExit and cancellation cannot be caught"),
     Rule("S118", "S", "builtin exception that user code may not raise",
-         "define your own exception class, or return `T | None`; only ValueError, KeyError, IndexError "
-         "and ZeroDivisionError may be raised"),
+         "define your own exception class, use an allowed builtin such as ValueError or TypeError, or return `T | None`"),
     Rule("S119", "S", "`except*`", "catch the specific exception with `except`"),
     Rule("S120", "S", "`finally` changes control flow",
          "move the return, break, continue, raise or await after the try statement"),
@@ -162,7 +161,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S421", "S", "a path ends without returning a value", "end every path with `return` or `raise`",
          stage="types"),
     Rule("S422", "S", "not an exception that can be raised, caught or declared",
-         "define `class E(Exception)` in this module, or use ValueError, KeyError, IndexError or ZeroDivisionError",
+         "define `class E(Exception)` in this module, or use an allowed builtin such as ValueError or LookupError",
          stage="types"),
     Rule("S423", "S", "`finally` calls a function that can raise", "move the call out of `finally`", stage="types"),
     Rule("S424", "S", "misuse of a specification construct", "specifications are pure; `old(...)` takes "

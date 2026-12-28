@@ -286,7 +286,10 @@ class Instrument(ast.NodeTransformer):
         return [ast.copy_location(made, node), node]
 
     def visit_Try(self, node: ast.Try) -> ast.stmt:
-        return self._parts(node)
+        self._parts(node)
+        for handler in node.handlers:
+            handler.body.insert(0, _report("check_origin"))
+        return node
 
     def visit_Match(self, node: ast.Match) -> ast.stmt:
         return self._parts(node)

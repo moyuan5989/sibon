@@ -318,7 +318,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S421", "def f(x: int) -> int:\n    if x > 0:\n        return 1", "def f(x: int) -> int:\n    if x > 0:\n        return 1\n    raise Refused"),
     ("S421", "def f(x: int) -> int:\n    while x > 0:\n        return 1", "def f(x: int) -> int:\n    while True:\n        return 1"),
     ("S422", "def f() -> int:\n    raise Circle(1)", "def f() -> int:\n    raise Limited(1)"),
-    ("S422", "def f() -> int:\n    if SPEC:\n        raises(OverflowError)\n    return 1",
+    ("S422", "def f() -> int:\n    if SPEC:\n        raises(AssertionError)\n    return 1",
      "def f() -> int:\n    if SPEC:\n        raises(KeyError)\n    return 1"),
     ("S423", "def f(x: int) -> int:\n    y = 0\n    try:\n        y = 1\n    finally:\n        y = checked(x)\n    return y",
      "def f(x: int) -> int:\n    y = 0\n    try:\n        y = 1\n    finally:\n        y = abs(x)\n    return y"),

@@ -74,9 +74,12 @@ REJECT: list[tuple[str, str, str]] = [
     ("S117", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except RecursionError:\n        return 0\n", "abort"),
     ("S117", "def f(s: str, n: int) -> int:\n    try:\n        return len(s * n)\n    except OverflowError:\n"
              "        return -1\n", "overflow"),
+    ("S117", "def f() -> int:\n    try:\n        return f()\n    except RuntimeError:\n        return -1\n", "recursion"),
+    ("S117", "def f() -> int:\n    try:\n        return 1\n    except AssertionError:\n        return -1\n", "assertion"),
     ("S118", "def f() -> int:\n    raise StopIteration\n", "StopIteration"),
     ("S118", "def f() -> int:\n    raise OverflowError\n", "OverflowError"),
-    ("S118", "def f() -> int:\n    raise RuntimeError('x')\n", "RuntimeError"),
+    ("S118", "def f() -> int:\n    raise AssertionError\n", "AssertionError"),
+    ("S118", "def f() -> int:\n    raise MemoryError('x')\n", "MemoryError"),
     ("S119", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except* ValueError:\n        return 0\n", "except*"),
     ("S120", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    finally:\n        return 2\n", "return in finally"),
     ("S120", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    finally:\n        raise ValueError\n", "raise in finally"),
