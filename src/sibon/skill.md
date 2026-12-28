@@ -181,6 +181,10 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
 - `@property` works for a method that only reads `self`. `@classmethod` and `@staticmethod` are called with the class:
   `Money.of(3)`. `Self` is the class. Enum classes can have methods too.
+- One base class per class, a data class or an `ABC` with `@abstractmethod`, in the same module. The base as a type means all its
+  subclasses. A method keeps the `ensures` of the one it overrides, with the same parameter names. No `super()`, no new field with
+  an inherited name, and both classes frozen or neither.
+- `x.name` works on a union if every class in it has `name`. Otherwise narrow it with `isinstance` or `match`.
 - Special methods: `__len__ __getitem__ __contains__ __str__ __repr__ __neg__`, orderings such as `__lt__`, and binary operators
   such as `__add__`. No `__eq__`, `__iter__`, `__bool__`, `__init__` or `__radd__`. Give a contract to the ones that callers rely on.
 - `def last[T](xs: list[T]) -> T | None` works for every immutable type without None. Code can store, copy and compare
@@ -314,7 +318,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | D301 | D | generators and `yield` | build and return a list or tuple |  |
 | D302 | D | nested function or class definition | define it at module top level |  |
 | D303 | D | map, filter, iter, next | use a comprehension or a for loop |  |
-| D304 | D | inheritance or `super()` | use a closed union `type T = A \| B` or a Protocol |  |
+| D304 | D | form of inheritance not in the subset | use one base class of the same module, or a union `type T = A \| B` |  |
 | D305 | D | unsupported slice step | use `[::-1]` to reverse, or a comprehension over indices |  |
 | D306 | D | `async for`, async comprehensions and async generators | use gather_all, or await calls one at a time |  |
 | D307 | D | floating point | use integers (for money, integer cents) and `//` |  |

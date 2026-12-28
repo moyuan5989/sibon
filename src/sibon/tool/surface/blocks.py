@@ -22,7 +22,10 @@ def parse(src: SourceFile) -> ast.Module:
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
     own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
     """
+    from sibon.tool.surface.inherit import flatten                 # it uses this module
+
     tree = parse_and_check(src)[0]
+    flatten(tree, lambda node: src.order(node)[0])
     simpler = _Simpler()
     simpler.visit(tree)
     if simpler.lengths:

@@ -17,6 +17,7 @@ from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from sibon.tool.surface import fixes, formats
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
+from sibon.tool.surface.inherit import classes_of
 from sibon.tool.surface.names import (
     SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
@@ -151,6 +152,7 @@ class SubsetChecker:
             for child in ast.iter_child_nodes(node):
                 self.parent[child] = node
         self.module_names: dict[str, ast.stmt] = {}
+        self.classes, self.class_problems = classes_of(tree)
         self.module_imports: dict[str, str] = {}         # local name -> module, for `import m as n`
         self.async_functions: set[str] = set()
         self.enum_members: dict[str, list[str]] = {}     # member name -> enum classes that define it
@@ -277,6 +279,8 @@ class SubsetChecker:
 
     def run(self) -> None:
         self.check_module_structure()
+        for node, message in self.class_problems:
+            self.report("D304", node, message)
         if sys.version_info < (3, 14):
             self.check_annotation_order()
         for node in ast.walk(self.tree):
@@ -461,7 +465,7 @@ class SubsetChecker:
         elif name in EXCLUDED_TYPES:
             self.report("S128", node, f"`{name}` is not in the 2027 edition")
         elif name == "super":
-            self.report("D304", node, "`super()` needs inheritance")
+            self.report("D304", node, "`super()` is not in the 2027 edition; put the shared part into a method with a name of its own")
         elif name == "TYPE_CHECKING":
             self.report("S104", node, "`TYPE_CHECKING` is another static/runtime switch; only SPEC exists")
 
@@ -720,6 +724,11 @@ class SubsetChecker:
             self._check_class_body(node, enum=False)
         elif bases == ["Enum"]:
             self._check_class_body(node, enum=True)
+        elif bases == ["ABC"] or node.name in self.classes:
+            if dataclass_dec is not None and not flag("slots"):
+                self.report("S129", dataclass_dec, f"`{node.name}` needs `slots=True`", self._slots_fix(dataclass_dec))
+            self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
+            self._check_class_body(node, enum=False)
         elif bases in (["Protocol"], ["Capability", "Protocol"]):
             self._check_class_body(node, enum=False)
         else:
@@ -728,7 +737,7 @@ class SubsetChecker:
                     continue
                 if name in EXCLUDED_TYPES:
                     continue              # reported by visit_Name as S128
-                self.report("D304", base, f"inheritance from `{name}`; exceptions derive directly from Exception")
+                self.report("D304", base, f"inheritance from `{name}`; a class has one base, a data class or an abstract class of its module, and an exception derives directly from Exception")
 
     def _check_dataclass_options(self, dec: ast.expr | None, allowed: frozenset[str]) -> None:
         if not isinstance(dec, ast.Call):

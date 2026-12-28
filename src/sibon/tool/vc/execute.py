@@ -980,6 +980,9 @@ class Executor:
             if param.mode == "mut":
                 after[param.name] = self.unknown(param.name, param.ty)
                 self.assume(self.context.parameter_condition(fn, param.name, after[param.name]))
+                if isinstance(param.ty, Union):                 # an object never gets another class
+                    for (was, _), (now, _) in zip(self.values.cases(given[param.name]), self.values.cases(after[param.name]), strict=True):
+                        self.assume(implies(was, now))
         return after
 
     def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], passed: Sequence[tuple[str, str]],

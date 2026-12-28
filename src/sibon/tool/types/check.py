@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 
 from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import SourceFile
+from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
 )
@@ -369,10 +370,11 @@ class Checker(Expressions):
         return True
 
     def statement(self, stmt: ast.stmt) -> bool:
+        if (made := self._by_class(stmt)) is not None:
+            return self.statement(made)
         match stmt:
             case ast.Expr():
-                made = self._call_by_class(stmt)
-                return self._expression_statement(stmt.value) if made is None else self.statement(made)
+                return self._expression_statement(stmt.value)
             case ast.Assign():
                 self._assign(stmt.targets[0], stmt.value)
             case ast.AnnAssign():
@@ -417,20 +419,30 @@ class Checker(Expressions):
                 self.reporter.later(stmt, f"`{type(stmt).__name__}` statements")
         return True
 
-    def _call_by_class(self, stmt: ast.Expr) -> ast.stmt | None:
-        """`x.m()` for a receiver of several classes: `if isinstance(x, A): x.m()`, `else: x.m()`."""
-        call = stmt.value
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or self.path(call.func.value) is None:
-            return None
-        ty = self.infer(call.func.value)
-        if not self.each_has(ty, call.func.attr):
-            return None
-        made: ast.stmt = copy.deepcopy(stmt)
-        for part in members(ty)[-2::-1]:
-            made = ast.If(is_a(call.func.value, part), [copy.deepcopy(stmt)], [made])
-        placed(made, stmt)
-        self.meant[stmt] = made
-        return made
+    def _by_class(self, stmt: ast.stmt) -> ast.stmt | None:
+        """A statement that changes an object of several classes: `if isinstance(x, A): x.n = 1`, `else: x.n = 1`."""
+        match stmt:
+            case ast.Expr(value=ast.Call(func=ast.Attribute() as place)) | ast.Assign(targets=[place]) | ast.AugAssign(target=place):
+                pass
+            case _:
+                return None
+        parts: list[ast.Attribute] = []
+        part = place
+        while isinstance(part, (ast.Attribute, ast.Subscript)):
+            if isinstance(part, ast.Attribute) and self.path(part.value) is not None:
+                parts.insert(0, part)
+            part = part.value
+        for part in parts:
+            with self.reporter.captured():
+                ty = self.infer(part.value)
+            if self.each_has(ty, part.attr, fields=not isinstance(stmt, ast.Expr) or part is not place):
+                made: ast.stmt = copy.deepcopy(stmt)
+                for member in members(ty)[-2::-1]:
+                    made = ast.If(is_a(part.value, member), [copy.deepcopy(stmt)], [made])
+                placed(made, stmt)
+                self.meant[stmt] = made
+                return made
+        return None
 
     def _expression_statement(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
@@ -454,8 +466,8 @@ class Checker(Expressions):
         if name and self.is_builtin(name):
             if self.module.vocabulary.get(name) == "trace":
                 if self.arguments(expr, 0, len(expr.args)):
-                    classes = [*self.module.records.values(), *self.module.enums.values()]
-                    shown = next((n for c in classes for n in ("__str__", "__repr__") if n in c.methods), None)
+                    methods = [m for c in (self.module.records, self.module.enums) for info in c.values() for m in info.methods]
+                    shown = next((n for n in ("__str__", "__repr__") if n in methods), None)
                     for arg in expr.args:
                         if self.infer(arg) not in (INT, BOOL, STR, NONE, UNKNOWN) and shown is not None:
                             self.report("S415", arg, f"`trace` could call a `{shown}` of this program, unchecked; give it numbers and texts")
@@ -923,6 +935,10 @@ class Checker(Expressions):
                 return result
             case ast.MatchOr(patterns=options):
                 bound: dict[str, Ty] = {}
+                classes = [p.cls for p in options if isinstance(p, ast.MatchClass)]
+                if is_family(classes):
+                    possible = [p for p, c in zip(options, classes, strict=False) if self.class_name(c) in {runtime_class(m) for m in members(ty)}]
+                    options = possible or options
                 either = Either(tuple(self.pattern(p, ty, bound) for p in options))
                 if bound:
                     self.report("S410", node, "alternatives of a pattern cannot bind names")

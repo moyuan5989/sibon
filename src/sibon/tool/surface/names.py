@@ -8,7 +8,7 @@ import sys
 EDITION = "2027"
 
 # Modules a Sibon module may import, besides other Sibon modules.
-IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "collections.abc", "annotated_types"})
+IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "collections.abc", "abc", "annotated_types"})
 
 # What the sibon package exports. `None` means "not written yet".
 SIBON_EXPORTS: dict[str, frozenset[str] | None] = {
@@ -44,13 +44,15 @@ SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "forall", "e
 VOCABULARY: dict[str, frozenset[str]] = {
     "sibon": SIBON_EXPORTS["sibon"] or frozenset(),
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
-    "typing": frozenset({"Annotated", "Literal", "NewType", "Protocol", "assert_never"}),
+    "typing": frozenset({"Annotated", "Literal", "NewType", "Protocol", "Self", "assert_never", "override"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
+    "abc": frozenset({"ABC", "abstractmethod"}),
     "annotated_types": frozenset({"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen"}),
 }
 
 ALLOWED_DECORATORS = frozenset({
     "dataclass", "property", "staticmethod", "classmethod", "mutating", "invariant", "ghost", "lemma", "opaque", "transparent", "trusted",
+    "abstractmethod", "override",
 })
 
 # Methods that a class can define for operators and builtin functions, by the number of their parameters after `self`.

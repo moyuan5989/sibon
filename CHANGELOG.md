@@ -10,6 +10,8 @@
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.
+- A class can have a base class, abstract or not, in the same module, and override its methods. Calls through the base are
+  proved for every subclass.
 - If every class of a union has a method or a field, `x.name` works without `isinstance` or `match`.
 - More of `str`: `partition`, `ljust`, `zfill`, `title`, `splitlines` and others, a start and an end in every search, formats
   such as `f"{n:,}"`, and `s[::-1]`. Programs can raise `TypeError`, `LookupError`, `NotImplementedError` and `RuntimeError`.

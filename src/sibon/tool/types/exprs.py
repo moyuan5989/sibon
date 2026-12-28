@@ -11,6 +11,7 @@ from typing import Any
 from sibon.tool.diag import Edit, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface import formats
+from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -846,7 +847,7 @@ class Expressions:
             found = [m for m in members(ty) if name is not None and runtime_class(m) == name]
             if isinstance(ty, Unknown) or (isinstance(cls, ast.Name) and cls.id in self.module.unsupported):
                 continue
-            if not found:
+            if not found and not (isinstance(classes, ast.Tuple) and is_family(classes.elts)):
                 self.report("S410", cls, f"`{self.text(cls)}` is not a member of `{show(ty)}`, the type of "
                                          f"`{self.text(subject)}`")
             chosen += found
@@ -1103,6 +1104,8 @@ class Expressions:
                 self.report("S417", expr, f"`{name}` has type `{show(ty)}`, not a function type")
         elif name in self.module.functions:
             return self.call_function(expr, self.module.functions[name], statement)
+        elif name in self.module.records and self.module.records[name].abstract:
+            self.report("S415", expr, f"`{name}` is abstract, so it has no objects of its own; use a subclass")
         elif name in self.module.records:
             return self.construct(expr, self.module.records[name])
         elif name in self.module.enums:
@@ -1339,7 +1342,7 @@ class Expressions:
             self.check(arg, want)
             return
         got = self.infer(arg)
-        if not same(got, want):
+        if not same(got, want) and not (isinstance(want, Union) and all(m in want.members for m in members(got))):
             self.report("S410", arg, f"expected exactly `{show(want)}` for a `Mut` parameter, got `{show(got)}`")
         self.changes_below(arg)
 

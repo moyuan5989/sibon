@@ -40,7 +40,8 @@ from sibon.tool.replay.triage import recursive_callees  # noqa: E402
 from sibon.tool.replay.values import Values  # noqa: E402
 from sibon.tool.source import SourceFile  # noqa: E402
 from sibon.tool.stages import check, deep_recursion, prove  # noqa: E402
-from sibon.tool.surface.blocks import FunctionNode  # noqa: E402
+from sibon.tool.surface.blocks import FunctionNode, parse  # noqa: E402
+from sibon.tool.surface.inherit import classes_of  # noqa: E402
 from sibon.tool.types.check import check_types  # noqa: E402
 from sibon.tool.types.ty import is_value  # noqa: E402
 from sibon.tool.vc import execute, module, state, verify  # noqa: E402
@@ -281,7 +282,9 @@ def mutant(rng: random.Random) -> tuple[str, str]:
     name, function = rng.choice(functions_of(tree))
     for _ in range(rng.choice((1, 1, 2, 3))):
         Mutator(function, rng).change()
-    return name, "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
+    # Every class that inherits the method has a copy, and one that overrides it has its contract.
+    heirs = [f"{c.node.name}.{function.name}" for b in classes_of(tree)[0].values() if b.methods.get(function.name) is function for c in b.family]
+    return rng.choice(heirs or [name]), "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
 
 
 def generated(kind: str, rng: random.Random) -> tuple[str, str]:
@@ -420,6 +423,8 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
     if infer:
         if any(d.code == "X001" for d in check(SourceFile("program.py", text), syntax_only=True)):
             return "rejected", 0, ""
+        if name not in dict(functions_of(ast.parse(text))):         # inherited
+            return "rejected", 0, ""
         text = bare(name, text)
     try:
         outcome, claims, open_ = verdict(name, text)
@@ -440,7 +445,8 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
 
 
 def _text_of(name: str, text: str) -> str:
-    return ast.unparse(dict(functions_of(ast.parse(text)))[name])
+    found = dict(functions_of(parse(SourceFile("program.py", text)))).get(name)
+    return ast.unparse(found) if found is not None else text
 
 
 # --- defects ---------------------------------------------------------------------------------------------------

@@ -90,7 +90,7 @@ in [`examples/reservations`](examples/reservations). To call a library, wrap it 
 Sibon supports integers, strings, the built-in containers, data classes with invariants, enums, `match`, exceptions and
 generics. You can pass functions as arguments, use `gather` with `async` functions, and split a package into modules.
 
-There are no floats, generators, `*args` or inheritance.
+There are no floats, generators or `*args`.
 
 The rule that will surprise you is ownership. After `ys = xs`, the list belongs to `ys` and you can't use `xs` any more.
 Without this rule, a change through one name could break what was proved about another. When you break it, `sibon check`

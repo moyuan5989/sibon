@@ -109,7 +109,41 @@ A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, `__repr_
 orderings, and `__add__` and the other binary operators. They only read `self`. `a + b` calls the method of `a`, and `x += y` means
 `x = x + y`. `__len__` has to return at least 0. A class cannot define `__eq__`: objects are equal if their fields are.
 
-There is no inheritance. Use a union: if all its classes have a method or a field `name`, `x.name` works without a test.
+A class can have one base, a data class or an abstract class of the same module:
+
+```python
+# sibon: 2027
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from sibon import SPEC, ensures
+
+
+class Shape(ABC):
+    @abstractmethod
+    def area(self) -> int:
+        if SPEC:
+            ensures(lambda r: r >= 0)
+
+    def fits(self, limit: int) -> bool:
+        return self.area() <= limit
+
+
+@dataclass(frozen=True, slots=True)
+class Square(Shape):
+    side: int
+
+    def area(self) -> int:
+        return self.side * self.side
+```
+
+As a type, `Shape` means any of its subclasses, and itself if it is not abstract. All of them are known, because they are in one
+module, so a call of `shape.area()` is proved for each class. An inherited method is proved again for every class that has it:
+`fits` appears as `Square.fits`. A method takes over the contract of the one that it overrides. If it has a contract of its own,
+the `ensures` of the overridden method still apply. Invariants are inherited and cannot be overridden, and neither can fields.
+There is no `super()`.
+
+The same works for a union of classes: if all of them have a method or a field `name`, `x.name` needs no test.
 
 ### Enums, unions and `match`
 

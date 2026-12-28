@@ -162,6 +162,10 @@ class RecordInfo:
     params: tuple[Var, ...] = ()    # its type parameters
 
     @property
+    def abstract(self) -> bool:
+        return bool(self.node.bases)
+
+    @property
     def ty(self) -> Record:
         return Record(self.name, self.mutable, self.types, self.params)
 
@@ -407,7 +411,7 @@ class Collector:
         name = stmt.module or ""
         if name == "__future__":
             return ()
-        known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "sibon", "sibon.aio")
+        known = name in ("typing", "dataclasses", "enum", "collections.abc", "abc", "annotated_types", "sibon", "sibon.aio")
         if not known:
             self.reporter.later(stmt, f"names from the module `{name}`", "import a library in the body of a `@trusted` function")
         for alias in stmt.names:
@@ -478,7 +482,7 @@ class Collector:
                 self.reporter.later(method, "methods of exception classes", "write a function that takes the exception")
             classes.append(node)
             return
-        elif not bases:
+        elif not bases or [self.module.vocabulary.get(b) for b in bases] == ["ABC"]:
             params = self._type_parameters(node)
             self.module.records[node.name] = RecordInfo(node.name, node, (), not frozen, types=params, params=params)
             classes.append(node)

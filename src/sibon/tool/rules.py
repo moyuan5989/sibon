@@ -200,7 +200,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("D301", "D", "generators and `yield`", "build and return a list or tuple"),
     Rule("D302", "D", "nested function or class definition", "define it at module top level"),
     Rule("D303", "D", "map, filter, iter, next", "use a comprehension or a for loop"),
-    Rule("D304", "D", "inheritance or `super()`", "use a closed union `type T = A | B` or a Protocol"),
+    Rule("D304", "D", "form of inheritance not in the subset", "use one base class of the same module, or a union `type T = A | B`"),
     Rule("D305", "D", "unsupported slice step", "use `[::-1]` to reverse, or a comprehension over indices"),
     Rule("D306", "D", "`async for`, async comprehensions and async generators",
          "use gather_all, or await calls one at a time"),
