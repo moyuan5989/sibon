@@ -36,8 +36,9 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
 - **Texts.** Little is known about the results of `upper`, `title`, `isdigit` and the like, of `strip()`, `split()` and
   `splitlines()`, and of f-string fields with a format. The checker knows the length after `ljust` or `zfill`, and that the
   parts of `partition` make up the text.
-- **`int(text)`** succeeds if every character is one of `0` to `9` and there are at most 4300 of them. Other texts that
-  Python accepts, such as `" -5 "`, need a handler for `ValueError`.
+- **`int(text)`** succeeds after `text.isdecimal()`, or after `text.isascii() and text.isdigit()`, if there are at most 4300
+  characters. `isdigit` alone also accepts `"²"`, which `int` rejects. Other texts that Python accepts, such as `" -5 "`,
+  need a handler for `ValueError`.
 - **`str(n)` and decimal f-string fields** need a proof that `n` has at most 4300 digits, because CPython raises `ValueError` beyond that.
   Add a bound to the contract, such as `requires(abs(n) < 10**9)`. Binary, octal and hexadecimal have no digit limit.
 - **Sorting with a key** keeps the order of equal elements, but the checker does not know that.

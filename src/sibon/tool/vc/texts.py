@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 from sibon.tool.types.table import STR_METHODS
 from sibon.tool.vc.terms import Term, and_, eq, implies, ite, not_, num, or_, var
-from sibon.tool.vc.theory import TEXT, Theory
+from sibon.tool.vc.theory import DIGITS, TEXT, Theory
 
 _STRIP = frozenset({"strip", "lstrip", "rstrip"})
 _KIND = frozenset({"isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isdecimal", "isnumeric", "isidentifier", "isascii"})
@@ -75,6 +75,10 @@ def _describe(theory: Theory, name: str, function: str, params: Sequence[Term]) 
         rule("part", within(theory, result, text))
     elif name in _KIND:
         rule("empty", implies(eq(size(text), zero), result if name == "isascii" else not_(result)))
+        if name in ("isdecimal", "isdigit"):                       # `int("²")` fails, although `"²".isdigit()`
+            works, value = theory.number(text)
+            digits = result if name == "isdecimal" else and_((result, text_method(theory, "isascii", [text])))
+            rule("number", implies(and_((digits, size(text) <= num(DIGITS))), and_((works, zero <= value))), (result, works), (result, value))
     elif name in ("split", "rsplit"):
         if rest:
             allowed = and_((zero < size(rest[0]), *(fits(n) for n in rest[1:])))

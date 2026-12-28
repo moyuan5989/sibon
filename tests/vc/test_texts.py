@@ -127,3 +127,14 @@ def test_empty_separator(method: str) -> None:
     src = SourceFile("text.py", text)
     assert not check(src)
     assert prove(src)[-1].verdict == "proved"
+
+
+@pytest.mark.parametrize(("test", "verdict"), [
+    ("s.isdecimal() and len(s) <= 4300", "proved"), ("s.isascii() and s.isdigit() and len(s) < 9", "proved"),
+    ("s.isdigit() and len(s) < 9", "refuted"), ("s.isnumeric() and len(s) < 9", "refuted"), ("s.isdecimal()", "unproved"),
+])
+def test_int_after_a_test(test: str, verdict: str) -> None:
+    text = HEADER + f"def f(s: str) -> int:\n    if SPEC:\n        ensures(lambda r: r >= -1)\n    return int(s) if {test} else -1\n"
+    src = SourceFile("text.py", text)
+    assert not check(src)
+    assert prove(src)[-1].verdict == verdict
