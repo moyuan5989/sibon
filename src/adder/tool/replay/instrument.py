@@ -84,12 +84,6 @@ def _implication(node: ast.Call) -> ast.expr:
     return ast.copy_location(ast.BoolOp(ast.Or(), [ast.UnaryOp(ast.Not(), node.args[0]), node.args[1]]), node)
 
 
-def define_ghosts(tree: ast.Module, path: str, namespace: dict[str, Any]) -> None:
-    """Replace the `@ghost` functions of an executed module by functions that can run."""
-    ghosts = [Formula([], {}).visit(copy.deepcopy(n)) for n in tree.body if isinstance(n, ast.FunctionDef) and decorated(n, "ghost")]
-    exec(compile(ast.fix_missing_locations(ast.Module(ghosts, [])), path, "exec"), namespace)
-
-
 _PLAIN = frozenset({"int", "str", "bool", "list", "dict", "set", "frozenset", "tuple"})
 
 

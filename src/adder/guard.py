@@ -20,7 +20,7 @@ from typing import Any
 from adder import Mut, Own, clone
 from adder.errors import BrokenContract
 from adder.tool.replay.contract import Contract, shown
-from adder.tool.replay.origin import origin
+from adder.tool.replay.origin import Runnable, origin
 from adder.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
 
 
@@ -121,7 +121,7 @@ def _contract(function: Callable[..., Any]) -> Contract:
     found = origin(function)
     if found is None or name not in found.nodes:
         raise TypeError(f"{name} is not a function of an Adder module")
-    return Contract(found.src, name, found.nodes[name], found.namespace)
+    return Contract(found.src, name, found.nodes[name], found.namespace, Runnable)
 
 
 def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exception | None]:

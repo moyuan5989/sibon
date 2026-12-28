@@ -59,10 +59,12 @@ class Contract:
     """The contract of a function whose module has been executed in `namespace`.
 
     Clauses are functions of the arguments at entry, the arguments now, and the result or the exception.
+    `formula`: how a specification becomes an expression that Python can evaluate.
     """
 
-    def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any]) -> None:
+    def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any], formula: type[Formula] = Formula) -> None:
         self.src = src
+        self.formula = formula
         self.name = name
         owner, _, method = name.rpartition(".")
         self.declared = is_capability(namespace.get(owner))     # every call can have another answer
@@ -93,7 +95,7 @@ class Contract:
         if isinstance(expr, ast.Lambda):
             args = expr.args.posonlyargs + expr.args.args
             result, expr = args[0].arg, expr.body
-        body = function([BEFORE, *self.params, result], Formula(self.params, {}).of(expr))
+        body = function([BEFORE, *self.params, result], self.formula(self.params, {}).of(expr))
         whole = ast.fix_missing_locations(ast.Expression(ast.copy_location(body, expr)))
         return Clause(self.src.span(expr), self.src.segment(expr), eval(compile(whole, self.src.path, "eval"), self.namespace))
 

@@ -549,3 +549,58 @@ def put[U](b: Mut[Bag[U]], x: U) -> None:
             size(wrong)
     with pytest.raises(BrokenContract, match="both bool and int"):
         put(pairs.Bag([1], 1), True)
+
+
+NESTED = '''\
+# adder: 2027
+from dataclasses import dataclass
+
+from adder import SPEC, done, ghost, implies, invariant, requires
+
+
+@ghost
+def short(xs: tuple[int, ...]) -> bool:
+    n = 0
+    for x in xs:
+        if SPEC:
+            invariant(n == len(done(xs)))
+        n += 1
+    return n <= 3
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    xs: tuple[int, ...]
+
+    @invariant
+    def bounded(self) -> bool:
+        return implies(len(self.xs) > 0, short(self.xs))
+
+
+@dataclass(frozen=True, slots=True)
+class Pair:
+    left: Row
+    right: Row
+
+    @invariant
+    def fits(self) -> bool:
+        return self.left.bounded() and len(self.right.xs) <= len(self.left.xs)
+
+
+def width(p: Pair) -> int:
+    if SPEC:
+        requires(p.fits() and short(p.left.xs))
+    return len(p.left.xs)
+'''
+
+
+def test_invariants_can_use_other_invariants_and_have_proof_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "nested_invariants.py").write_text(NESTED)
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    nested: Any = importlib.import_module("nested_invariants")
+    width = guarded(nested.width)
+    assert width(nested.Pair(nested.Row((1, 2)), nested.Row(()))) == 2
+    with pytest.raises(BrokenContract, match=r"Pair\.fits"):
+        width(nested.Pair(nested.Row(()), nested.Row((1,))))
+    with pytest.raises(BrokenContract, match=r"Row\.bounded"):
+        width(nested.Pair(nested.Row((1, 2, 3, 4)), nested.Row(())))
