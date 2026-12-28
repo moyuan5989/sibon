@@ -17,22 +17,27 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def parse(src: SourceFile) -> ast.Module:
+    return parse_program(src)[0]
+
+
+def parse_program(src: SourceFile) -> tuple[ast.Module, list[tuple[ast.AST, str]]]:
     """The file, in which no block has both clauses and proof steps, and no clause uses a name for an expression.
 
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
     own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
+    The second result is what is wrong with the base classes of the whole program.
     """
     from sibon.tool.surface.inherit import flatten                 # it uses this module
 
     tree = parse_and_check(src)[0]
-    flatten(tree, lambda node: src.order(node)[0])
+    problems = flatten(tree, lambda node: src.order(node)[0])
     simpler = _Simpler()
     simpler.visit(tree)
     if simpler.lengths:
         _import_words(tree)
         for method in simpler.lengths:
             _natural(method)
-    return tree
+    return tree, problems
 
 
 class _Names(ast.NodeTransformer):

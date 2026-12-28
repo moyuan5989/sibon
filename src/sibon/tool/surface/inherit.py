@@ -41,6 +41,22 @@ class Class:
         return [f.target.id for f in self.fields if isinstance(f.target, ast.Name)]
 
 
+    def contract_of(self, name: str) -> FunctionNode | None:
+        """The nearest method of this name with a contract, in this class or above."""
+        method = self.methods.get(name)
+        if method is None or contract_block(method) is not None or self.base is None:
+            return method if method is not None and contract_block(method) is not None else None
+        return self.base.contract_of(name)
+
+    def method(self, name: str) -> FunctionNode:
+        """A method with the contract that it has here."""
+        found = self.methods[name]
+        if self.base is None or name not in self.base.methods:
+            return found
+        above = self.base.method(name)
+        return above if self.base.methods[name] is found else _with_contract(found, above)
+
+
 def marks(node: FunctionNode) -> list[str]:
     return [d.id for d in node.decorator_list if isinstance(d, ast.Name)]
 
@@ -83,7 +99,45 @@ def classes_of(tree: ast.Module, part: Callable[[ast.AST], int] = lambda _: 0) -
         while above is not None and not made.abstract:
             above.family.append(made)
             above = above.base
-    return found, problems
+    for cls in found.values():
+        if cls.base is not None or cls.abc or len(cls.family) > 1:
+            problems += [p for m in cls.node.body if isinstance(m, _FUNCTIONS) for p in _method_problems(cls, m)]
+        if cls.abc and not cls.family:
+            problems += [(f, "a default in a class without objects must be a constant") for f in cls.fields if not _constant(f.value)]
+    return found, [*problems, *_shadows(tree, found)]
+
+
+def _shadows(tree: ast.Module, classes: dict[str, Class]) -> Iterator[Problem]:
+    """A name of a base stands for other classes, so no variable can have the name of one of them."""
+    names = {n for n, c in classes.items() if c.base is not None or c.abc or len(c.family) > 1}
+    for node in ast.walk(tree) if names else ():
+        match node:
+            case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()) | ast.TypeVar(name=name) | ast.FunctionDef(name=name) \
+                    | ast.AsyncFunctionDef(name=name) | ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)) \
+                    | ast.MatchMapping(rest=str(name)) | ast.ExceptHandler(name=str(name)) if name in names:
+                yield node, f"`{name}` is also a class with a base or a subclass; give this one another name"
+            case _:
+                pass
+
+
+def _constant(expr: ast.expr | None) -> bool:
+    return expr is None or isinstance(expr, ast.Constant) or isinstance(expr, ast.UnaryOp) and isinstance(expr.operand, ast.Constant)
+
+
+def _method_problems(cls: Class, method: FunctionNode) -> Iterator[Problem]:
+    """What would mean something else, or nothing at all, once each class has its own copy of the method."""
+    decorators = marks(method)
+    if "abstractmethod" in decorators and {*decorators[decorators.index("abstractmethod") + 1:]} - {"override"}:
+        yield method, "`@abstractmethod` is the last decorator, directly above `def`"
+    if cls.abstract and not all(_constant(d) for d in [*method.args.defaults, *method.args.kw_defaults]):
+        yield method, f"`{cls.node.name}` is abstract, so a default of `{method.name}` must be a constant"
+    if "classmethod" in decorators and method.args.args:
+        itself = method.args.args[0].arg
+        for node in ast.walk(method):
+            tested = [node.cls] if isinstance(node, ast.MatchClass) else \
+                node.args[1:] if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance" else []
+            if any(isinstance(n, ast.Name) and n.id == itself for t in tested for n in ast.walk(t)):
+                yield node, f"a test for `{itself}` depends on the class that the method is called on; name a class"
 
 
 def _inherit(cls: Class) -> Iterator[Problem]:
@@ -108,7 +162,7 @@ def _inherit(cls: Class) -> Iterator[Problem]:
                 yield method, f"`{method.name}` is an invariant of {name}, which holds for its subclasses too"
             elif old is not None and any((k in marks(old)) != (k in marks(method)) for k in _KINDS):
                 yield method, f"`{method.name}` must be the same kind of method as in {name}"
-            elif old is not None and contract_block(old) is not None and _parameters(old) != _parameters(method):
+            elif old is not None and base.contract_of(method.name) is not None and _parameters(old) != _parameters(method):
                 yield method, f"the contract of `{base.node.name}.{method.name}` applies here too, so the parameters must have the same names"
     if fields and _data(node) is None and (base is not None or cls.abc):
         yield node, f"`{node.name}` declares fields, so it needs `@dataclass(slots=True)`"
@@ -117,6 +171,9 @@ def _inherit(cls: Class) -> Iterator[Problem]:
         if "abstractmethod" in marks(method) and not cls.abc:
             yield method, f"`@abstractmethod` has no effect here: `{node.name}` does not inherit from `ABC`"
         cls.methods[method.name] = method
+    for one, other in (("__lt__", "__gt__"), ("__le__", "__ge__")) if base is not None else ():
+        if one in cls.methods and other in cls.methods:
+            yield node, f"`{node.name}` has `{one}` and `{other}`. Python asks a subclass on the right side first, so with a base a class has one of them"
     if (base is not None or cls.abc) and cls.plain and not cls.abstract:
         yield node, f"`{node.name}` has objects, so it needs `@dataclass(slots=True)` or `@dataclass(frozen=True, slots=True)`"
 
@@ -125,28 +182,27 @@ def _is_frozen(cls: Class) -> bool:
     return _frozen(cls.node) if _data(cls.node) is not None or cls.base is None else _is_frozen(cls.base)
 
 
-def flatten(tree: ast.Module, part: Callable[[ast.AST], int]) -> None:
+def flatten(tree: ast.Module, part: Callable[[ast.AST], int]) -> list[Problem]:
     classes, problems = classes_of(tree, part)
     if problems or not any(c.base is not None or c.abc for c in classes.values()):
-        return
+        return problems
     _Bases(classes).visit(tree)
     made = {cls.node: _whole(cls) for cls in classes.values() if cls.base is not None or cls.abc}
     for node, whole in made.items():                               # only now, because subclasses copy the methods
         node.body, node.bases, node.decorator_list = whole
+    return []
 
 
 def _whole(cls: Class) -> tuple[list[ast.stmt], list[ast.expr], list[ast.expr]]:
     data = _data(cls.node)
     if cls.abstract:                                               # it has no objects; its static methods can be called
-        kept: list[ast.stmt] = [_plain(m) for m in cls.methods.values() if {"staticmethod", "classmethod"} & {*marks(m)} and "abstractmethod" not in marks(m)]
+        kept: list[ast.stmt] = [_plain(cls.method(n)) for n, m in cls.methods.items() if {"staticmethod", "classmethod"} & {*marks(m)} and "abstractmethod" not in marks(m)]
         return kept or [ast.copy_location(ast.Pass(), cls.node)], [ast.copy_location(ast.Name("ABC", ast.Load()), cls.node)], []
     above = cls
     while data is None and above.base is not None:
         above = above.base
         data = _data(above.node)
-    own = {s for s in cls.node.body if isinstance(s, _FUNCTIONS)}
-    methods = [_plain(m if m not in own else _with_contract(m, cls.base.methods.get(name) if cls.base is not None else None))
-               for name, m in cls.methods.items()]
+    methods = [_plain(cls.method(name)) for name in cls.methods]
     return [*copy.deepcopy(cls.fields), *methods] or [ast.copy_location(ast.Pass(), cls.node)], [], [copy.deepcopy(data)] if data is not None else []
 
 
@@ -251,6 +307,10 @@ def _names(cls: Class, at: ast.expr) -> list[ast.expr]:
     return [ast.copy_location(ast.Name(c.node.name, ast.Load()), at) for c in cls.family]
 
 
-def is_family(classes: Sequence[ast.expr]) -> bool:
-    """Whether the names were written as one name of a base, so that a value need not be able to have each of these classes."""
-    return len({(getattr(c, "lineno"), getattr(c, "col_offset")) for c in classes}) < len(classes)
+def is_family(classes: Sequence[ast.expr], one: ast.expr | None = None) -> bool:
+    """Whether the names, or `one` and another of them, were written as one name of a base.
+
+    Then a value need not be able to have each of these classes.
+    """
+    places = [(getattr(c, "lineno"), getattr(c, "col_offset")) for c in classes]
+    return len({*places}) < len(places) if one is None else places.count((getattr(one, "lineno"), getattr(one, "col_offset"))) > 1

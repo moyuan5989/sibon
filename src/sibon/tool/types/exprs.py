@@ -847,7 +847,7 @@ class Expressions:
             found = [m for m in members(ty) if name is not None and runtime_class(m) == name]
             if isinstance(ty, Unknown) or (isinstance(cls, ast.Name) and cls.id in self.module.unsupported):
                 continue
-            if not found and not (isinstance(classes, ast.Tuple) and is_family(classes.elts)):
+            if not found and not (isinstance(classes, ast.Tuple) and name is not None and is_family(classes.elts, cls)):
                 self.report("S410", cls, f"`{self.text(cls)}` is not a member of `{show(ty)}`, the type of "
                                          f"`{self.text(subject)}`")
             chosen += found

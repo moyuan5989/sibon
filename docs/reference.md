@@ -141,7 +141,8 @@ As a type, `Shape` means any of its subclasses, and itself if it is not abstract
 module, so a call of `shape.area()` is proved for each class. An inherited method is proved again for every class that has it:
 `fits` appears as `Square.fits`. A method takes over the contract of the one that it overrides. If it has a contract of its own,
 the `ensures` of the overridden method still apply. Invariants are inherited and cannot be overridden, and neither can fields.
-There is no `super()`.
+There is no `super()`. A class with a base has at most one of `__lt__` and `__gt__`, and one of `__le__` and `__ge__`, because
+for `a < b` Python can ask `b.__gt__(a)` first.
 
 The same works for a union of classes: if all of them have a method or a field `name`, `x.name` needs no test.
 

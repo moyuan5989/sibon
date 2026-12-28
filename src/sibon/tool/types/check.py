@@ -11,7 +11,7 @@ from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
-    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
+    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse_program,
 )
 from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
@@ -45,13 +45,15 @@ class _Loop:
 
 def check_types(src: SourceFile) -> TypedModule:
     """Check a module that the syntax stage has accepted."""
-    tree = parse(src)
+    tree, problems = parse_program(src)
     diagnostics: list[Diagnostic] = []
 
     def emit(code: str, node: ast.AST, message: str, fix: Fix | None) -> None:
         diagnostics.append(Diagnostic(code, src.span(node), message, fix))
 
     reporter = Reporter(emit)
+    for node, message in problems:                                 # the syntax stage has seen only one file
+        reporter.report("D304", node, message)
     collector = Collector(src, tree, reporter)
     module = collector.collect()
     checker = Checker(src, collector, reporter)

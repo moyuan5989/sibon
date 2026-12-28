@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ast
 import itertools
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -81,9 +83,9 @@ def made() -> str:
 
 
 def run(tree: ast.Module) -> dict[str, Any]:
-    space: dict[str, Any] = {"__name__": "program"}
-    exec(compile(tree, "program", "exec"), space)
-    return space
+    module = sys.modules["program"] = types.ModuleType("program")             # `dataclass` looks for it
+    exec(compile(tree, "program", "exec"), module.__dict__)
+    return module.__dict__
 
 
 OBJECTS = ["A(1)", "A(2)", "B(1)", "B(1, [], 8)", "C(1)", "C(2, ['x'], 9)", "B.make(4)"]
@@ -123,6 +125,17 @@ REJECTED = [
      "@dataclass(slots=True)\nclass B(A):\n    def f(self, b: int) -> int:\n        return b\n"),
     ("overridden invariant", BASE.replace("    def f", "    @invariant\n    def ok(self) -> bool:\n        return True\n    def f")
      + "class B(A):\n    @invariant\n    def ok(self) -> bool:\n        return self.n > 0\n"),
+    ("comparison that the subclass answers", BASE + "    def __lt__(self, other: A) -> bool:\n        return True\n"
+     "class B(A):\n    def __gt__(self, other: A) -> bool:\n        return False\n"),
+    ("test for the class of the method", BASE + "    @classmethod\n    def mine(cls, x: A) -> bool:\n        return isinstance(x, cls)\nclass B(A):\n    pass\n"),
+    ("pattern for the class of the method", BASE + "    @classmethod\n    def mine(cls, x: A) -> bool:\n        match x:\n            case cls():\n"
+     "                return True\n            case _:\n                return False\nclass B(A):\n    pass\n"),
+    ("parameter with the name of a class", BASE + "class B(A):\n    pass\ndef f(x: A, B: int) -> bool:\n    return isinstance(x, A)\n"),
+    ("type parameter with the name of a class", BASE + "class B(A):\n    pass\ndef f[B](x: A, y: B) -> B:\n    return y\n"),
+    ("default of an abstract method", "class A(ABC):\n    @abstractmethod\n    def f(self, n: int = 1 // 0) -> int: ...\n"),
+    ("abstract above static", "class A(ABC):\n    @abstractmethod\n    @staticmethod\n    def f() -> int: ...\n"),
+    ("other parameters than the contract of the base's base", BASE.replace("return 1", "if SPEC:\n            requires(True)\n        return 1").replace("self)", "self, a: int)")
+     + "class B(A):\n    def f(self, a: int) -> int:\n        return 1\nclass C(B):\n    def f(self, b: int) -> int:\n        return 1\n"),
     ("super", BASE + "class B(A):\n    def f(self) -> int:\n        return super().f()\n"),
 ]
 

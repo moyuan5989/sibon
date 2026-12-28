@@ -1,10 +1,10 @@
 """What the solver is asked about a function does not depend on the other functions of its module."""
-import ast
 from pathlib import Path
 
 import pytest
 
 from sibon.tool.source import SourceFile
+from sibon.tool.surface.blocks import parse
 from fuzz_proofs import functions_of, queries
 
 CONFORMANCE = Path(__file__).parents[2] / "conformance"
@@ -15,5 +15,5 @@ MODULES = [*sorted((CONFORMANCE / "proofs").glob("*.py")), CONFORMANCE / "holes"
 def test_each_function_alone_has_the_same_queries(path: Path) -> None:
     src = SourceFile(path.name, path.read_text(encoding="utf-8"))
     together = queries(src)
-    for name, _ in functions_of(ast.parse(src.text)):
+    for name, _ in functions_of(parse(src)):
         assert queries(src, name)[name] == together[name], name
