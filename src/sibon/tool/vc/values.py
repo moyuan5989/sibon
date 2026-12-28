@@ -10,8 +10,8 @@ from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, Choice, DictOf, Exc, ListOf, MapView, Member, Never, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Unknown,
     element, is_subtype, members, runtime_class, show, union,
 )
-from sibon.tool.vc.terms import TRUE, Term, and_, app, compare, eq, ite, not_, num, or_, truth
-from sibon.tool.vc.theory import TEXT, Theory, Unsupported
+from sibon.tool.vc.terms import TRUE, Term, Unsupported, and_, app, compare, eq, ite, not_, num, or_, truth
+from sibon.tool.vc.theory import TEXT, Theory
 
 
 @dataclass(frozen=True, slots=True)

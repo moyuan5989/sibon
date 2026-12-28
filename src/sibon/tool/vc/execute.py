@@ -26,11 +26,11 @@ from sibon.tool.vc.history import History, handed_on, mentions
 from sibon.tool.vc.state import Exit, Order, State, assigned, path_condition
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
-    FALSE, TRUE, Term, and_, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute, subterms, value_of, var,
-    variables,
+    FALSE, TRUE, Term, Unsupported, and_, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
+    subterms, value_of, var, variables,
 )
 from sibon.tool.vc.texts import text_method
-from sibon.tool.vc.theory import CODE_POINTS, TEXT, UNFOLDINGS, Unsupported, lexicographic
+from sibon.tool.vc.theory import CODE_POINTS, TEXT, UNFOLDINGS, lexicographic
 from sibon.tool.vc.values import Binding, Lazy, Val, View, is_mapping, is_sequence, joined
 
 if TYPE_CHECKING:

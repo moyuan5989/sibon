@@ -16,7 +16,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
 )
 
 TEXT = "Str"
@@ -26,10 +26,6 @@ CODE_POINTS = 0x110000
 DIGITS = 4300
 DIGIT_LIMIT = "digit.limit"
 DIGIT_LIMIT_AT_LEAST = 10**100
-
-
-class Unsupported(Exception):
-    """The verifier has no model of this construct yet."""
 
 
 @dataclass(frozen=True, slots=True)

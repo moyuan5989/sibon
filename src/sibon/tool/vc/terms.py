@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import count
 from typing import Literal
 
+MOST_BITS = 13_000              # Python writes integers of up to 4300 digits as text
+
 type Kind = Literal["app", "var", "forall", "exists"]
 
 BOOL, INT = "Bool", "Int"
@@ -58,6 +60,10 @@ def _term(value: Term | int) -> Term:
 
 # --- constructors, which simplify where that is cheap ----------------------------------------------------
 
+class Unsupported(Exception):
+    """The verifier has no model of this construct yet."""
+
+
 def app(op: str, args: Sequence[Term], sort: str) -> Term:
     return Term(op, tuple(args), sort)
 
@@ -67,6 +73,8 @@ def var(name: str, sort: str) -> Term:
 
 
 def num(value: int) -> Term:
+    if value.bit_length() > MOST_BITS:
+        raise Unsupported("an integer of more than 4000 digits")
     return Term(str(value), (), INT)
 
 

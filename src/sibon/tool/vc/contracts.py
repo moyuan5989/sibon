@@ -10,8 +10,7 @@ from sibon.tool.bir.lower import Lowerer
 from sibon.tool.surface.blocks import contract_block
 from sibon.tool.types.symbols import REFINING, Function, Module, int_literal, literal_value
 from sibon.tool.types.ty import DictOf, MapView, Record, SetOf, TupleFix, Ty, Union, element, runtime_class
-from sibon.tool.vc.terms import INT, Term, and_, eq, implies, num, or_, quantify, var
-from sibon.tool.vc.theory import Unsupported
+from sibon.tool.vc.terms import INT, Term, Unsupported, and_, eq, implies, num, or_, quantify, var
 from sibon.tool.vc.values import Val, Values, is_sequence
 
 RESULT = "%result"

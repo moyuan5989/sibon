@@ -18,9 +18,9 @@ from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
 from sibon.tool.vc.state import State
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, substitute, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, substitute, value_of, var,
 )
-from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, Unsupported, fits, lexicographic
+from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, fits, lexicographic
 from sibon.tool.vc.values import Val, Values
 
 MODULE = "<module>"
