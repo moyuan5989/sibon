@@ -13,7 +13,7 @@ from sibon.tool.diag import Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, contract_block
 from sibon.tool.surface.fixes import ensure_import
-from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY
+from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY, exceptions
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
     TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
@@ -217,6 +217,7 @@ class ExceptionInfo:
     name: str
     node: ast.ClassDef | None
     fields: tuple[ParamInfo, ...] | None    # None: takes at most a message
+    base: str = "Exception"
 
 
 BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None) for name in sorted(RAISABLE)}
@@ -235,6 +236,14 @@ class Module:
     aliases: dict[str, ast.expr] = field(default_factory=dict[str, ast.expr])
     vocabulary: dict[str, str] = field(default_factory=dict[str, str])      # local name -> imported name
     unsupported: set[str] = field(default_factory=set[str])                 # defined, but not implemented yet
+
+    def raised_as(self, name: str) -> tuple[str, ...]:
+        """The classes of the exceptions that `except name` catches, and that a function with `raises(name)` can raise."""
+        found = [*exceptions(name)]
+        for info in self.exceptions.values():                      # a base comes before its subclasses
+            if info.base in found and info.name not in found:
+                found.append(info.name)
+        return tuple(found)
 
     @property
     def written(self) -> dict[str, Function]:
@@ -476,8 +485,11 @@ class Collector:
             for kw in dataclass_options.keywords)
         if node.type_params and bases:
             what = "type parameters of an exception class or a capability"
-        elif bases == ["Exception"]:
-            self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None)
+        elif bases == ["Exception"] or len(bases) == 1 and bases[0] in self.module.exceptions:
+            above = self.module.exceptions.get(bases[0])
+            if above is not None and above.fields is not None:
+                self.reporter.later(node, "a subclass of an exception class with fields", "give the base no fields")
+            self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None, bases[0])
             for method in (s for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))):
                 self.reporter.later(method, "methods of exception classes", "write a function that takes the exception")
             classes.append(node)
@@ -536,7 +548,7 @@ class Collector:
         else:
             fields = self._fields(node, False)
             if node.decorator_list or fields:
-                self.module.exceptions[node.name] = ExceptionInfo(node.name, node, fields)
+                self.module.exceptions[node.name] = replace(self.module.exceptions[node.name], fields=fields)
 
     @contextmanager
     def naming(self, types: Mapping[str, Ty]) -> Generator[None]:

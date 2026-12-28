@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.bir import ir
 from sibon.tool.source import Span
-from sibon.tool.surface.names import exceptions
 from sibon.tool.types.symbols import Function, ParamInfo
 from sibon.tool.types.table import STR_METHODS
 from sibon.tool.types.ty import (
@@ -1233,7 +1232,7 @@ class Executor:
 
     def handled(self, clause: Raises, asserts: bool) -> Sequence[str]:
         """What a call can raise because of a clause, if there is a handler for all of it."""
-        names = exceptions(clause.exception)
+        names = self.context.module.raised_as(clause.exception)
         return names if not asserts and all(any(n in c for c in self.catching) for n in names) else ()
 
     def check_decrease(self, name: str, given: Mapping[str, Val], span: Span, text: str) -> None:

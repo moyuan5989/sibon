@@ -22,7 +22,6 @@ from sibon.errors import BrokenContract
 from sibon.tool.replay.contract import Contract, shown
 from sibon.tool.replay.origin import Runnable, origin
 from sibon.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
-from sibon.tool.surface.names import ERRORS
 
 
 __all__ = ["BrokenContract", "guarded"]
@@ -84,7 +83,7 @@ def _checked(capability: type) -> Callable[[Any], Any]:
 
         def raised(values: Sequence[Any], error: Exception) -> None:
             declared = [r for r in contract.raises if isinstance(error, r.exception)
-                        and (type(error) is r.exception or type(error) in ERRORS)
+                        and _alike(type(error), r.exception)
                         and (r.condition is None or r.condition.holds(values, *values, None))]
             if broken(error) is not None or not declared or any(r.then and not r.then.holds(values, *values, error) for r in declared):
                 raise wrong(values, f"raised {shown(error)}") from error
@@ -127,6 +126,12 @@ def _contract(function: Callable[..., Any]) -> Contract:
     if found is None or name not in found.nodes:
         raise TypeError(f"{name} is not a function of a Sibon module")
     return Contract(found.src, name, found.nodes[name], found.namespace, Runnable)
+
+
+def _alike(error: type[Exception], declared: type[Exception]) -> bool:
+    """Whether the program treats an exception of a declared class and one of this subclass alike. With another base it could not."""
+    above = error.__mro__
+    return all(len(c.__bases__) == 1 for c in above[:above.index(declared)])
 
 
 def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exception | None]:

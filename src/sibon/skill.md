@@ -220,6 +220,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 - f-string fields can have a literal format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:x}"`, `f"{name:>10.5}"`. No `!r`, no `=`.
 - Builtin exceptions to raise: ValueError, TypeError, KeyError, IndexError, LookupError, ZeroDivisionError,
   NotImplementedError and RuntimeError. `except LookupError` catches KeyError and IndexError. `except RuntimeError` is not allowed.
+  Classes can have a base without fields: `class ConfigError(ValueError)`. A handler for the base catches them.
 - `//` and `%`, never `/`: there are no floating-point numbers. `& | ^ << >> ~` work on `int`.
 
 ## Habits to drop

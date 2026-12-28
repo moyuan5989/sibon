@@ -12,6 +12,7 @@
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.
 - A class can have a base class, abstract or not, in the same module, and override its methods. Calls through the base are
   proved for every subclass.
+- An exception class can have another one as its base, such as `class ConfigError(ValueError)`.
 - If every class of a union has a method or a field, `x.name` works without `isinstance` or `match`.
 - More of `str`: `partition`, `ljust`, `zfill`, `title`, `splitlines` and others, a start and an end in every search, formats
   such as `f"{n:,}"`, and `s[::-1]`. Programs can raise `TypeError`, `LookupError`, `NotImplementedError` and `RuntimeError`.

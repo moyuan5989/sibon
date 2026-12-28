@@ -336,6 +336,9 @@ be raised. Programs can raise their own exception classes, `ValueError`, `TypeEr
 `LookupError`, `ZeroDivisionError`, `NotImplementedError` and `RuntimeError`. `LookupError` in a handler or in `raises` also
 means `KeyError` and `IndexError`.
 
+An exception class can have another one without fields as its base, also from another module: `class NotFound(AppError)` or
+`class ConfigError(ValueError)`. Then `except AppError` and `raises(AppError)` include `NotFound`, as in Python.
+
 They cannot catch `MemoryError`, `OverflowError`, `RecursionError` and the like; a run that ends with one of these is outside
 every contract. `except RuntimeError` would catch `RecursionError`, so it is an error too.
 

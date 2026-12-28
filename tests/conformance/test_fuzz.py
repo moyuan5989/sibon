@@ -44,7 +44,7 @@ def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
 # A file whose variants show the defect. Drawn from all of them, every new file would change the odds.
 SHOWN_BY = {
     "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "loops",
-    "procedures_change_nothing": "sequences", "first_exception_wins": "records", "finally_runs_once": "records",
+    "procedures_change_nothing": "borrows", "first_exception_wins": "records", "finally_runs_once": "records",
     "trusted_bodies_are_known": "integers", "callee_never_raises": "records",
     "facts_of_other_functions": "same_names",
 }

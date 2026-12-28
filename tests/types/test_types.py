@@ -321,6 +321,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S410", "@dataclass(slots=True)\nclass C:\n    n: int\n    def area(self) -> int:\n        return self.n\n@dataclass(slots=True)\nclass D:\n    n: int\n    def area(self) -> int:\n        return 1\n    def only(self) -> int:\n        return 1\ndef f(x: C | D) -> int:\n    return x.only()",
      "@dataclass(slots=True)\nclass C:\n    n: int\n    def area(self) -> int:\n        return self.n\n@dataclass(slots=True)\nclass D:\n    n: int\n    def area(self) -> int:\n        return 1\n    def only(self) -> int:\n        return 1\ndef f(x: C | D) -> int:\n    return x.only() if isinstance(x, D) else x.area()"),
     ("S415", OPERATORS + "def f(a: V) -> None:\n    trace(a)", OPERATORS + "def f(a: V) -> None:\n    trace(str(a), a.n)"),
+    ("U001", "@dataclass(eq=False)\nclass Bad(Exception):\n    n: int\nclass Worse(Bad):\n    pass", "class Bad(Exception):\n    pass\n@dataclass(eq=False)\nclass Worse(Bad):\n    n: int"),
     ("U001", "class Bad(Exception):\n    def __str__(self) -> str:\n        return ''", "class Bad(Exception):\n    pass"),
     ("U001", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return Self.X", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return cls.X"),
     ("U001", ENUM + "    @classmethod\n    def f(cls=1) -> int:\n        return 1", ENUM + "    @classmethod\n    def f(cls, n: int = 1) -> int:\n        return n"),

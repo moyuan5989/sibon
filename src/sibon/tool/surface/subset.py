@@ -710,7 +710,7 @@ class SubsetChecker:
                 self.report("S129", dataclass_dec, f"`{node.name}` needs `slots=True`", self._slots_fix(dataclass_dec))
             self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
             self._check_class_body(node, enum=False)
-        elif bases == ["Exception"]:
+        elif len(bases) == 1 and self._is_exception(node, bases[0]):
             if dataclass_dec is not None and flag("frozen"):
                 self.report("S129", dataclass_dec, "an exception cannot be frozen: raising it writes __traceback__")
             if dataclass_dec is None and any(isinstance(s, (ast.AnnAssign, ast.Assign)) for s in node.body):
@@ -737,7 +737,18 @@ class SubsetChecker:
                     continue
                 if name in EXCLUDED_TYPES:
                     continue              # reported by visit_Name as S128
-                self.report("D304", base, f"inheritance from `{name}`; a class has one base, a data class or an abstract class of its module, and an exception derives directly from Exception")
+                self.report("D304", base, f"inheritance from `{name}`; a class has one base: a data class or an abstract class of its module, or an exception class")
+
+    def _is_exception(self, node: ast.ClassDef, name: str) -> bool:
+        """Whether the base of `node` is an exception class. For one of another module, a later stage knows."""
+        found = self.module_names.get(name)
+        if found is None:
+            return name == "Exception" or name in RAISABLE
+        if isinstance(found, ast.ClassDef):
+            return found.lineno < node.lineno and len(found.bases) == 1 and isinstance(found.bases[0], ast.Name) and self._is_exception(found, found.bases[0].id)
+        data = next((d for d in node.decorator_list if _decorator_name(d) == "dataclass"), None)
+        return isinstance(found, ast.ImportFrom) and found.module not in IMPORT_WHITELIST \
+            and (data is None or isinstance(data, ast.Call) and any(k.arg == "eq" for k in data.keywords))
 
     def _check_dataclass_options(self, dec: ast.expr | None, allowed: frozenset[str]) -> None:
         if not isinstance(dec, ast.Call):

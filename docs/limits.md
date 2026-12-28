@@ -21,7 +21,7 @@ The checker reports these with `U001` and says what to write instead.
 | `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
 | `Color(value)` | a function with a `match` |
 | `@staticmethod` and `@classmethod` in generic classes | a function |
-| a base class in another module, generic or with `super()`, exception classes with a base other than `Exception` | a union, or a base in the same module; give a shared part a name of its own |
+| a base class in another module, generic or with `super()`, an exception class whose base has fields | a union, or a base in the same module; give a shared part a name of its own |
 | `@trusted` methods | a `@trusted` function that takes the object |
 | `@trusted` async functions | a capability with an `async` method |
 

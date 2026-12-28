@@ -173,7 +173,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("D301", "def f() -> int:\n    yield 1\n", "yield"),
     ("D302", "def f() -> int:\n    def g() -> int:\n        return 1\n    return g()\n", "nested def"),
     ("D303", "def f(xs: list[int]) -> list[int]:\n    return list(map(abs, xs))\n", "map"),
-    ("D304", "class A(Exception):\n    pass\nclass B(A):\n    pass\n", "inheritance"),
+    ("D304", "class A(Exception):\n    pass\nclass B(A, KeyError):\n    pass\n", "inheritance"),
     ("D305", "def f(xs: list[int]) -> list[int]:\n    return xs[::2]\n", "step"),
     ("D306", "async def f(xs: list[int]) -> None:\n    async for x in xs:\n        pass\n", "async for"),
     ("D307", "def f(a: int, b: int) -> int:\n    return a / b\n", "true division"),

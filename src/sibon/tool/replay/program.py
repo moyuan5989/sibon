@@ -127,15 +127,17 @@ class Loop:
 
 def _operation(error: Exception) -> tuple[str, ...]:
     """The kinds of the obligations that an operation does not raise this exception."""
+    above = type(error).__mro__
+    kinds = tuple(f"no {c.__name__}" for c in above[:above.index(Exception)])      # a contract can declare a base
     match error:
         case AssertionError():
             return "assertion", "unreachable"
         case TypeError():
-            return "no TypeError", "one character"
+            return *kinds, "one character"
         case ValueError():
-            return "no ValueError", "equal lengths", "shift is not negative"
+            return *kinds, "equal lengths", "shift is not negative"
         case _:
-            return (f"no {type(error).__name__}",)
+            return kinds
 
 
 def _frame(depth: int) -> FrameType:
