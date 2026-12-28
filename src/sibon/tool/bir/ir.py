@@ -49,11 +49,13 @@ def is_history(name: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Place:
+    """`open`: it stands for any place in it, and for itself. Only the views of the borrow checker are."""
     root: str
     path: tuple[Projection, ...] = ()
+    open: bool = False
 
     def then(self, *more: Projection) -> Place:
-        return Place(self.root, self.path + more)
+        return self if self.open else Place(self.root, self.path + more)
 
 
 # copy: an immutable value. ro, mut: a borrow for the duration of the statement; in `Let`, ro binds a view.

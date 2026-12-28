@@ -261,3 +261,33 @@ def test_overlap(first: tuple[ir.Projection, ...], second: tuple[ir.Projection, 
     assert overlap(ir.Place("x", first), ir.Place("x", second)) == expected
     assert overlap(ir.Place("x", second), ir.Place("x", first)) == expected
     assert overlap(ir.Place("x", first), ir.Place("y", second)) == "no"
+
+
+# --- walks along links --------------------------------------------------------------------------------------------------
+
+LINKS = """\
+@dataclass(slots=True)
+class Tree:
+    value: int
+    left: Tree | None
+    right: Tree | None
+    kids: list[Tree]
+
+
+"""
+
+
+@pytest.mark.parametrize("body", [
+    "    while node.left is not None:\n        node = node.left\n",
+    "    while len(node.kids) > 0:\n        node = node.kids[0]\n",
+    "    while node.left is not None and node.right is not None:\n        node = node.left if node.value > 0 else node.right\n",
+    "    other = t\n    while node.left is not None and other.right is not None:\n        node, other = other.right, node.left\n",
+    "    while True:\n        match node:\n            case Tree(left=Tree() as child):\n                node = child\n            case _:\n                break\n",
+])
+def test_a_loop_that_follows_links(body: str) -> None:
+    """The analysis ends, and knows that `node` can be any part of the tree."""
+    text = f"{PRELUDE}{LINKS}def f(t: Mut[Tree]) -> int:\n    node = t\n{body}"
+    after = "    n = node.value\n    t.value = 1\n    return n\n"
+    assert [d.code for d in check(SourceFile("t.py", text + after))] == []
+    after = "    t.value = 1\n    return node.value\n"
+    assert [d.code for d in check(SourceFile("t.py", text + after))] == ["S502"]

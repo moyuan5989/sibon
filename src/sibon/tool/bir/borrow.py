@@ -9,6 +9,7 @@ A read-only parameter is a view of a place outside the function, which nothing h
 from __future__ import annotations
 
 import ast
+import itertools
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -102,6 +103,20 @@ def _differ(a: ir.Const | ir.Use | ir.Global | None, b: ir.Const | ir.Use | ir.G
     return True
 
 
+def _widened(known: frozenset[ir.Place], views: frozenset[ir.Place]) -> frozenset[ir.Place]:
+    """The views of a name after another round of a loop.
+
+    In `while ...: node = node.next` each round adds a longer one: `n.next`, `n.next.next` and so on. Those that extend
+    a known one become one that stands for everything below it, so the analysis ends.
+    """
+    found = set(known)
+    for view in views - known:
+        shorter = [k for k in known if k.root == view.root and view.path[:len(k.path)] == k.path]
+        if not any(k.open for k in shorter):
+            found.add(replace(min(shorter, key=lambda k: len(k.path)), open=True) if shorter else view)
+    return frozenset(found)
+
+
 def join(states: Iterable[State | None]) -> State | None:
     live = [s for s in states if s is not None]
     if not live:
@@ -173,7 +188,7 @@ class BorrowChecker:
     def resolve(self, place: ir.Place) -> tuple[ir.Place, ...]:
         """The places of owners that a place denotes, with views followed."""
         status = self.status(place.root)
-        found = [ir.Place(v.root, v.path + place.path) for v in sorted(status.views, key=repr)]
+        found = [v.then(*place.path) for v in sorted(status.views, key=repr)]
         return tuple(found + [place] if status.owner is not None or not found else found)
 
     def read(self, place: ir.Place, span: Span) -> bool:
@@ -533,10 +548,12 @@ class BorrowChecker:
         entry = self.current()
         head: State = entry
         with self.quiet():
-            while True:
+            for number in itertools.count():
                 loop = self.run_once(head, once)
                 following = join((entry, head, self.state, *loop.continues))
                 assert following is not None
+                if number:
+                    following = {n: replace(s, views=_widened(head[n].views, s.views)) if n in head else s for n, s in following.items()}
                 if following == head:
                     break
                 head = following
@@ -666,8 +683,8 @@ def _shown(name: str) -> str:
 
 def _forget_indices(place: ir.Place) -> ir.Place:
     """The place without indices that depend on variables, whose values can change later."""
-    return ir.Place(place.root, tuple(ir.At(None) if isinstance(p, ir.At) and not isinstance(p.index, ir.Const) else p
-                                      for p in place.path))
+    return replace(place, path=tuple(ir.At(None) if isinstance(p, ir.At) and not isinstance(p.index, ir.Const) else p
+                                     for p in place.path))
 
 
 def _can_raise(value: ir.Value) -> bool:
