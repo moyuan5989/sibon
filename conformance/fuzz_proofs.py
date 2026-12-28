@@ -126,7 +126,7 @@ class Mutator:
         places: list[tuple[ast.AST, str, int | None]] = []
         for node in self.nodes(ast.expr, ast.stmt, ast.comprehension):
             for name, value in ast.iter_fields(node):
-                if isinstance(value, ast.expr) and not isinstance(getattr(value, "ctx", None), ast.Store) and name not in ("func", "target", "annotation"):
+                if isinstance(value, ast.expr) and not isinstance(getattr(value, "ctx", None), ast.Store) and name not in ("func", "target", "annotation", "format_spec"):
                     places.append((node, name, None))
                 elif name in ("args", "elts", "comparators", "values") and not isinstance(node, (ast.Lambda, ast.JoinedStr)):
                     parts: Any = value

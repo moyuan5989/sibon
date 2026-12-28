@@ -696,7 +696,8 @@ class Theory:
             shown = self.digits(n)
             limit = self.digit_limit()
             self.axiom("number_digits", [n], implies(and_((num(0) - limit < n, n < limit)), and_((
-                self.call("numeric", shown), eq(self.call("number", shown), n)))), shown)
+                self.call("numeric", shown), eq(self.call("number", shown), n)))),
+                self.call("numeric", shown), self.call("number", shown))
             s, i = var("s", TEXT), var("i", INT)
             size, code, value, valid = self.length(s), self.at(s, i), self.call("number", s), self.call("numeric", s)
             other = quantify("exists", [i], and_((num(0) <= i, i < size, or_((code < ord("0"), num(ord("9")) < code)))), [(code,)])
