@@ -6,7 +6,8 @@ runs unchanged on CPython, and any Python program can import it.
 
 [中文说明](README.zh.md) · [Language reference](docs/reference.md) · [Known limits](docs/limits.md) · [Changelog](CHANGELOG.md)
 
-This is version 0.1, an alpha. The language can still change.
+This is an alpha of version 0.2. The language can still change, and the checker can still have mistakes, see
+[what a proof rests on](#what-a-proof-rests-on).
 
 ## Quick start
 
@@ -97,7 +98,7 @@ truth values of non-booleans, floating-point numbers.
 | command | does |
 |---|---|
 | `adder check PATH` | checks syntax, types and ownership; takes well under a second for a file |
-| `adder check --level L3 PATH` | also proves the contracts; `--fn NAME` for one function, `--suggest` to look for missing invariants |
+| `adder check --level L3 PATH` | also proves the contracts; `--fn NAME` for one function, `--suggest` to look for missing invariants, `--no-cache` to ask the solver everything again |
 | `adder test PATH` | runs the functions on small and random arguments and checks their contracts |
 | `adder fix PATH` | applies the mechanical rewrites; `--diff` only shows them |
 | `adder rules CODE` | explains a rule |
@@ -121,7 +122,12 @@ adder skill >> AGENTS.md
 - `@trusted` functions: their contracts are assumptions, and the checker lists them.
 - The checker itself and Z3. The checker is not verified. It is tested by random programs that are run on CPython and
   compared with the model, and by random changes to proved programs.
+- The cache in `~/.cache/adder`, which keeps the solver's answers. Use `--no-cache` in CI.
 - Enough memory and stack: `MemoryError` and `RecursionError` are outside the model.
+
+A function that is `proved` and does not do what its contract says is the most serious kind of bug here. Several were found
+and fixed during development, and the changelog lists them. If you find one, please open an issue with the module and the
+call.
 
 ## Development
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (in development)
+## 0.2.0a1 (in development)
 
 - Capabilities: `class Http(Capability, Protocol)` declares what the host implements. A function reaches the outside world
   only through such a parameter.
@@ -50,7 +50,7 @@
 - `guarded` checks the arguments of an async function when it starts to run, the fields of exceptions that a host raises, and
   that a type parameter does not stand for both `bool` and `int`. `gather` no longer hides a `BrokenContract`.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (not released)
 
 The first version.
 

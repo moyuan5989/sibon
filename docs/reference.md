@@ -1,6 +1,6 @@
 # Language reference
 
-Version 0.1. This page says what the language has and what it means. For a first contact read the [README](../README.md);
+Version 0.2. This page says what the language has and what it means. For a first contact read the [README](../README.md);
 `adder rules CODE` explains a single diagnostic; [limits.md](limits.md) lists what is missing.
 
 A program that `adder check` accepts means what the same text means in Python 3.15. This page therefore describes what is
