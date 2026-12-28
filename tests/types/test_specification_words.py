@@ -62,6 +62,12 @@ def test_a_name_stands_for_its_expression(contract: str, expected: str) -> None:
     assert verdict(contract, "xs.append(k)\n    return 0") == expected
 
 
+def test_a_name_can_stand_for_a_comprehension_with_the_same_variable() -> None:
+    src = source("def f(xs: list[int]) -> int:\n    if SPEC:\n        squares = [k * k for k in xs]\n"
+                 "        ensures(lambda k: k == len([squares for k in xs]))\n    return len(xs)\n")
+    assert check(src) == [] and {r.verdict for r in prove(src, ["f"])} == {"proved"}
+
+
 def test_done_names_the_right_expression() -> None:
     src = source("def f(xs: list[int]) -> int:\n    n = 0\n    for _ in range(len(xs)):\n        if SPEC:\n"
                  "            invariant(n == len(done(xs)))\n        n += 1\n    return n\n")

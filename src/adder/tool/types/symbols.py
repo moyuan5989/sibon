@@ -558,7 +558,7 @@ class Collector:
         """The type `Stack[int]`. Its class is a copy of `Stack`, whose proof covers it."""
         ty = info.ty.of(types)
         if len(ty.name) > LONGEST_INSTANCE:
-            self.reporter.later(where, f"`{info.name}` for a type of this size", "a generic class cannot contain itself for ever larger types")
+            self.reporter.later(where, f"`{info.name}` for a type of this size", "its type arguments must not grow from one use to the next")
             return UNKNOWN
         if ty.name not in self.module.records:
             self.module.records[ty.name] = RecordInfo(ty.name, info.node, (), info.mutable, types=types, params=info.params)

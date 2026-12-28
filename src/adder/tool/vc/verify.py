@@ -171,18 +171,18 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     executor.state = exit_.state
     entry = executor.entry
     env: dict[str, Binding] = {**entry, **{n: executor.now.env[n] for n in context.histories(fn.name)}}
+    given = {n: v for n, v in entry.items() if isinstance(v, Val)}
+    conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
+    declared = [(c, holds) for c, holds in conditions if c.exception == exit_.exception]
+    if exit_.kind == "raise" and (not declared or all(c.condition is not None for c, _ in declared)):
+        text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
+        executor.prove("raises", or_(holds for _, holds in declared), span, text)
     for param in fn.params:
         if param.mode == "mut":
             env[param.name] = executor.root(param.name)
             executor.prove("refinement", context.parameter_statement(fn, param.name, executor.root(param.name)), span, param.name)
     executor.intact_owner(span)
-    given = {n: v for n, v in entry.items() if isinstance(v, Val)}
-    conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
     if exit_.kind == "raise":
-        declared = [(c, holds) for c, holds in conditions if c.exception == exit_.exception]
-        text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
-        if not declared or all(c.condition is not None for c, _ in declared):
-            executor.prove("raises", or_(holds for _, holds in declared), span, text)
         assert exit_.value is not None
         for chosen, holds in declared:
             if chosen.then is not None:

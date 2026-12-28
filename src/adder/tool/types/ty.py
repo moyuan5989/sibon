@@ -326,30 +326,36 @@ def element(ty: Ty) -> Ty | None:
             return None
 
 
-def show(ty: Ty) -> str:
+def show(ty: Ty, qualified: bool = False) -> str:
+    """The type as it is written. `qualified`: type parameters with the name of their function or class."""
+    def of(part: Ty) -> str:
+        return show(part, qualified)
+
     match ty:
+        case Var(owner, name) if qualified:
+            return f"{owner}.{name}"
         case Record(args=args) if args:
-            return f"{ty.cls}[{', '.join(map(show, args))}]"
+            return f"{ty.cls}[{', '.join(map(of, args))}]"
         case Prim(name) | Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name) | New(name):
             return name
         case TupleOf(elem):
-            return f"tuple[{show(elem)}, ...]"
+            return f"tuple[{of(elem)}, ...]"
         case TupleFix(items):
-            return f"tuple[{', '.join(show(t) for t in items)}]"
+            return f"tuple[{', '.join(of(t) for t in items)}]"
         case ListOf(elem):
-            return f"list[{show(elem)}]"
+            return f"list[{of(elem)}]"
         case SetOf(elem):
-            return f"{ty.name}[{show(elem)}]"
+            return f"{ty.name}[{of(elem)}]"
         case DictOf(key, value):
-            return f"dict[{show(key)}, {show(value)}]"
+            return f"dict[{of(key)}, {of(value)}]"
         case Union(parts):
-            return " | ".join(show(t) for t in parts)
+            return " | ".join(of(t) for t in parts)
         case SeqView(elem):
-            return f"Sequence[{show(elem)}]"
+            return f"Sequence[{of(elem)}]"
         case MapView(key, value):
-            return f"Mapping[{show(key)}, {show(value)}]"
+            return f"Mapping[{of(key)}, {of(value)}]"
         case Fn(params, result):
-            return f"Callable[[{', '.join(show(t) for t in params)}], {show(result)}]"
+            return f"Callable[[{', '.join(of(t) for t in params)}], {of(result)}]"
         case Never():
             return "Never"
         case Unknown():
@@ -369,8 +375,7 @@ def substitute(ty: Ty, bindings: Mapping[Var, Ty]) -> Ty:
 
 def instance_name(name: str, types: Sequence[Ty]) -> str:
     """The name of a generic function or class for some types."""
-    full = {v: Var(v.owner, f"{v.owner}.{v.name}") for t in types for v in parameters(t)}
-    shown = ", ".join(show(substitute(t, full)) for t in types)
+    shown = ", ".join(show(t, qualified=True) for t in types)
     return f"{name}[{shown.replace(' | ', ' or ')}]"            # the solver has no names with a bar
 
 

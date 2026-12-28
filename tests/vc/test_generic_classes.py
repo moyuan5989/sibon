@@ -59,6 +59,8 @@ def verdicts(text: str) -> dict[str, str]:
     ("S410", "def f(s: Stack[int] | None) -> bool:\n    return isinstance(s, Stack[int])"),
     ("S410", "@dataclass(frozen=True, slots=True)\nclass Grow[T]:\n    x: T\n    more: Grow[Pair[T, T]] | None = None\n\n\n"
              "def f(g: Grow[int]) -> int:\n    return 0"),
+    ("S410", "@dataclass(frozen=True, slots=True)\nclass R[T]:\n    x: T\n\n    def f(self) -> int:\n        return R(Pair(self.x, 1)).f()\n\n\n"
+             "def g() -> int:\n    return R(1).f()"),
     ("S411", "def f(p: Pair[int, str], q: Pair[str, int]) -> bool:\n    return p == q"),
     ("S412", "@dataclass(frozen=True, slots=True)\nclass Two[T]:\n    x: T\n    y: T\n\n    def less(self) -> bool:\n"
              "        return self.x < self.y"),
@@ -70,14 +72,41 @@ def test_reject(code: str, text: str) -> None:
     assert code in {d.code for d in check(source(text + "\n"))}
 
 
-def test_the_types_of_an_instance_are_its_own() -> None:
+def test_new_types_as_arguments() -> None:
     assert verdicts("""\
-def f(u: UserId, s: Mut[Stack[UserId]]) -> Pair[UserId, Stack[int] | None] | None:
+def f(u: UserId, s: Mut[Stack[UserId]]) -> Pair[UserId, Pair[int, int]]:
     if SPEC:
-        ensures(s.items == old(s.items) + [u])
+        ensures(lambda r: r.first == u and s.items == old(s.items) + [u])
     s.items.append(u)
-    return None
-""".replace("Pair[UserId, Stack[int] | None] | None", "Pair[UserId, Pair[int, int]]").replace("return None", "return Pair(u, Pair(1, 2))")) == {"f": "proved"}
+    return Pair(u, Pair(1, 2))
+""") == {"f": "proved"}
+
+
+def test_a_method_cannot_show_its_object_while_the_invariant_is_false() -> None:
+    assert verdicts("""\
+@dataclass(slots=True)
+class Counted[T]:
+    items: list[T]
+    n: int
+
+    @invariant
+    def right(self) -> bool:
+        return self.n == len(self.items)
+
+    def gap(self) -> int:
+        if SPEC:
+            ensures(lambda r: r == 0)
+        return self.n - len(self.items)
+
+    @mutating
+    def add(self, x: T) -> int:
+        if SPEC:
+            ensures(lambda r: r == 0)
+        self.items.append(x)
+        gap = self.gap()
+        self.n += 1
+        return gap
+""") == {"Counted.right": "proved", "Counted.gap": "proved", "Counted.add": "refuted"}
 
 
 def test_false_contracts() -> None:
@@ -181,3 +210,25 @@ def made() -> Odd[str]:
     return Odd("a", 1)
 """)
     assert "proved" not in {found["fine"], found["made"]}
+
+
+def test_an_undeclared_exception_comes_before_the_invariant_it_leaves_broken() -> None:
+    src = source("""\
+@dataclass(slots=True)
+class Counted[T]:
+    items: list[T]
+    n: int
+
+    @invariant
+    def right(self) -> bool:
+        return self.n == len(self.items)
+
+    @mutating
+    def pop(self) -> None:
+        self.n -= 1
+        if self.n == 0:
+            raise ValueError()
+        self.n += 1
+""")
+    report = next(r for r in prove(src) if r.function == "Counted.pop")
+    assert report.open[0].goal.text == "ValueError is not declared by `raises`"

@@ -1118,7 +1118,7 @@ class Expressions:
         name = instance_name(fn.name, types)
         if name not in self.module.functions:
             if len(name) > LONGEST_INSTANCE:
-                self.reporter.later(expr, f"`{fn.name}` for a type of this size", "a generic function cannot call itself for ever larger types")
+                self.reporter.later(expr, f"`{fn.name}` for a type of this size", "its type arguments must not grow from one call to the next")
                 return None
             with self.reporter.captured() as wrong:
                 made = self.annotations.instance(fn, name, types)
