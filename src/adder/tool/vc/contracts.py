@@ -84,7 +84,7 @@ class Refinements:
         found: list[tuple[str, Term]] = []
         for test, part in self.values.cases(value):
             if isinstance(part.ty, Record):
-                found += [(m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants]
+                found += [(m.origin or m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants]
         return found
 
     def _head(self, annotation: ast.expr) -> str:

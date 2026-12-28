@@ -428,15 +428,18 @@ class Lowerer:
         func = expr.func
         if isinstance(func, ast.Attribute):
             return self.method_call(expr, func)
-        assert isinstance(func, ast.Name)
-        name = func.id
+        called = func.value if isinstance(func, ast.Subscript) else func    # `Stack[int](...)`
+        assert isinstance(called, ast.Name)
+        name = called.id
         if name in self.names:
             return ir.CallValue(self.names[name], tuple(self.value(a) for a in expr.args))
         if name in self.module.functions:
             fn = self.module.functions[name]
             return ir.Call(name, self.arguments(expr, fn.params, defaults_of(fn)), self.asserts or not fn.raises)
         if name in self.module.records:
-            return self.construct(expr, name)
+            made = self.type_of(expr)
+            assert isinstance(made, Record)
+            return self.construct(expr, made.name)
         if name in self.module.newtypes:
             return self.compute(expr.args[0])
         return self.builtin_call(expr, self.module.vocabulary.get(name, name))

@@ -77,6 +77,24 @@ def field_hints(record: type) -> dict[str, Any]:
 
 
 @cache
+def record_of(hint: Any) -> tuple[type, dict[str, Any]] | None:
+    """The dataclass that an annotation such as `Pair` or `Pair[int, str]` names, and the annotations of its fields."""
+    cls: Any = typing.get_origin(hint) or hint
+    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls):
+        return None
+    given = dict(zip(cls.__type_params__, typing.get_args(hint)))
+    return cls, {n: with_arguments(h, given) for n, h in field_hints(cls).items()}
+
+
+def with_arguments(hint: Any, given: Mapping[Any, Any]) -> Any:
+    """An annotation with other types in the place of type parameters."""
+    if isinstance(hint, typing.TypeVar):
+        return given.get(hint, hint)
+    variables = getattr(hint, "__parameters__", ())
+    return hint[tuple(given.get(v, v) for v in variables)] if variables and given else hint
+
+
+@cache
 def invariants(record: type) -> list[Callable[[Any], bool]]:
     """The `@invariant` methods of a class."""
     from adder.tool.replay.origin import runnable
@@ -150,8 +168,8 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     if origin is tuple:
         parts = [*map(checker, args)]
         return lambda v: _exactly(v, origin) and len(v) == len(parts) and all(test(x) for test, x in zip(parts, v, strict=True))
-    if dataclasses.is_dataclass(hint):
-        fields, own = _fields_conform(hint), invariants(typing.cast(type, hint))
+    if (found := record_of(hint)) is not None:
+        fields, own = _fields_conform(hint), invariants(found[0])
         return lambda v: fields(v) and all(_satisfied(i, v) for i in own)
     if isinstance(hint, typing.TypeVar):
         return _is_value
@@ -181,6 +199,9 @@ def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]
         fixed = origin is tuple and args[1:] != (...,)
         for part, item in zip(args if fixed else itertools.repeat(args[0]), value):
             yield from type_arguments(part, item)
+    elif (found := record_of(hint)) is not None and args:
+        for name, part in found[1].items():
+            yield from type_arguments(part, getattr(value, name))
 
 
 def confusable(values: Collection[Any]) -> bool:
@@ -204,8 +225,11 @@ def _is_value(value: Any) -> bool:
 
 
 def _fields_conform(record: Any) -> Callable[[Any], bool]:
-    """The class can be recursive, so its fields are looked up later."""
-    return lambda v: _exactly(v, record) and all(conforms(getattr(v, n), h) for n, h in field_hints(record).items())
+    """The class can be recursive, so the tests of its fields are looked up later."""
+    found = record_of(record)
+    assert found is not None
+    cls, hints = found
+    return lambda v: _exactly(v, cls) and all(conforms(getattr(v, n), h) for n, h in hints.items())
 
 
 def _holds(value: Any, bound: Any) -> bool:
@@ -257,6 +281,12 @@ def _stand_in(capability: type) -> type:
     return type(capability.__name__, (capability,), {"__eq__": equal, "__hash__": number, "__repr__": shown})
 
 
+def _record(hint: Any) -> tuple[type, dict[str, Any]]:
+    found = record_of(hint)
+    assert found is not None
+    return found
+
+
 class Values:
     """Values for the arguments of a program. Its constants are used too: its behaviour can change near them."""
 
@@ -273,7 +303,8 @@ class Values:
         hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
-            yield from (args[0](*parts) for parts in self.together(list(field_hints(args[0]).values()), size - 1) if size > 0)
+            record, hints = _record(args[0])
+            yield from (record(*parts) for parts in self.together(list(hints.values()), size - 1) if size > 0)
         elif origin is typing.Annotated:
             yield from (v for v in self.of_size(args[0], size) if conforms(v, hint))
         elif origin is typing.Literal:
@@ -295,10 +326,10 @@ class Values:
                     yield made
         elif origin is tuple:
             yield from self.together(args, size)
-        elif dataclasses.is_dataclass(hint):
+        elif record_of(hint) is not None:
             if size > 0:                                        # a record costs one, so that recursive records end
-                record = typing.cast(type, hint)
-                objects = (record(*parts) for parts in self.together(list(field_hints(record).values()), size - 1))
+                record, hints = _record(hint)
+                objects = (record(*parts) for parts in self.together(list(hints.values()), size - 1))
                 own = invariants(record)
                 yield from (v for v in objects if all(_satisfied(i, v) for i in own)) if own else objects
         elif isinstance(hint, enum.EnumType):
@@ -359,7 +390,8 @@ class Values:
         hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
-            return args[0](*(self.random(h, rng, depth + 1) for h in field_hints(args[0]).values()))
+            record, hints = _record(args[0])
+            return record(*(self.random(h, rng, depth + 1) for h in hints.values()))
         if origin is typing.Annotated:
             tries = [self.random(args[0], rng, depth) for _ in range(20)]
             return next((v for v in tries if conforms(v, hint)), tries[0])
@@ -367,15 +399,14 @@ class Values:
             return rng.choice(args)
         if origin in (typing.Union, types.UnionType):
             return self.random(min(args, key=_width) if depth > DEPTH else rng.choice(args), rng, depth + 1)
-        if dataclasses.is_dataclass(hint):
-            record = typing.cast(type, hint)
+        if record_of(hint) is not None:
+            record, hints = _record(hint)
             own = invariants(record)
-            hints = field_hints(record).values()
-            made: Any = record(*(self.random(h, rng, depth + 1) for h in hints))
+            made: Any = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
             for _ in range(TRIES):
                 if all(_satisfied(i, made) for i in own):
                     break
-                made = record(*(self.random(h, rng, depth + 1) for h in hints))
+                made = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
             return made
         size = 0 if depth > DEPTH else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
         if origin is Callable:
@@ -449,4 +480,5 @@ def _choices(costs: Sequence[tuple[int, Any]], total: int) -> Iterator[tuple[Any
 
 def _width(member: Any) -> int:
     """The number of fields: the narrowest member of a recursive union ends the recursion."""
-    return len(field_hints(member)) if dataclasses.is_dataclass(member) and isinstance(member, type) else 0
+    found = record_of(member)
+    return len(found[1]) if found is not None else 0

@@ -68,7 +68,7 @@ guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_r
 ## What is in the language
 
 Integers, booleans, strings, tuples, lists, dictionaries, sets, data classes, enums, unions with `match`, exceptions,
-generic functions, functions as arguments, and modules. A program that passes `adder check` behaves the same in CPython and
+generic functions and data classes, functions as arguments, and modules. A program that passes `adder check` behaves the same in CPython and
 in the model that proofs use. For that, some habits of Python are errors, each with a rewrite: two names for one list,
 truth values of non-booleans, floating-point numbers.
 

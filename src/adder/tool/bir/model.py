@@ -97,7 +97,9 @@ def class_name(value: Value) -> str:
             return "dict"
         case SetValue(_, kind):
             return kind
-        case RecordValue(name) | Member(name):
+        case RecordValue(name):
+            return name.partition("[")[0]
+        case Member(name):
             return name
         case None:
             return "None"

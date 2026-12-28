@@ -176,6 +176,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
 - `def last[T](xs: list[T]) -> T | None` works for every immutable type without None. Code can store, copy and compare
   a `T`, and nothing else; take a `Callable[[T], int]` for the rest.
+- `class Stack[T]:` with `@dataclass` works in the same way. Make one with `Stack[int]()`; `Stack` alone is enough where the
+  arguments or an annotation say what `T` is. `isinstance(x, Stack)`, not `Stack[int]`.
 - Parameters only: `Mut[list[T]]` (changed for the caller), `Own[list[T]]` (handed over), `Sequence[T]` and
   `Mapping[K, V]` (read-only), `Callable[[A], R]`.
 - Conditions are `bool`: write `len(xs) > 0`, `n != 0`, `x is not None`.

@@ -1,0 +1,183 @@
+"""Generic data classes. The correct programs are in `conformance/proofs/generic_classes.py`."""
+from __future__ import annotations
+
+import pytest
+
+from adder.tool.source import SourceFile
+from adder.tool.stages import check, prove
+
+HEADER = """\
+# adder: 2027
+from dataclasses import dataclass, field
+from typing import Annotated, NewType, Protocol
+
+from annotated_types import Ge
+
+from adder import SPEC, Capability, Mut, decreases, ensures, ghost, invariant, mutating, old, requires
+
+UserId = NewType("UserId", int)
+
+
+@dataclass(slots=True)
+class Stack[T]:
+    items: list[T] = field(default_factory=list[T])
+
+
+@dataclass(frozen=True, slots=True)
+class Pair[A, B]:
+    first: A
+    second: B
+
+
+"""
+
+
+def source(text: str) -> SourceFile:
+    return SourceFile("program.py", HEADER + text)
+
+
+def verdicts(text: str) -> dict[str, str]:
+    src = source(text)
+    assert check(src) == []
+    return {r.function: r.verdict for r in prove(src) if r.function != "<module>"}
+
+
+@pytest.mark.parametrize("code, text", [
+    ("S404", "def f(s: Stack) -> int:\n    return 0"),
+    ("S404", "def f(s: Stack[int, int]) -> int:\n    return 0"),
+    ("S404", "@dataclass(frozen=True, slots=True)\nclass Loop[T]:\n    inner: Loop[T]"),
+    ("S404", "@dataclass(frozen=True, slots=True)\nclass A:\n    p: Pair[A, int]"),
+    ("S405", "def f(s: Stack[int | None]) -> int:\n    return 0"),
+    ("S405", "def f(p: Pair[int, int] | Pair[str, int]) -> int:\n    return 0"),
+    ("S407", "def f(s: Stack[list[int]]) -> int:\n    return 0"),
+    ("S407", "def f(s: Stack[Stack[int]]) -> int:\n    return 0"),
+    ("C408", "def f() -> int:\n    s = Stack()\n    return len(s.items)"),
+    ("S410", "def f(p: Pair[int, str]) -> Pair[str, int]:\n    return p"),
+    ("S410", "def f() -> Pair[int, str]:\n    return Pair('a', 1)"),
+    ("S410", "def f() -> Pair[int, str]:\n    return Pair[str, int]('a', 1)"),
+    ("S410", "def f(u: UserId) -> Pair[UserId, int]:\n    return Pair(1, u)"),
+    ("S410", "def f(s: Stack[int] | None) -> bool:\n    return isinstance(s, Stack[int])"),
+    ("S410", "@dataclass(frozen=True, slots=True)\nclass Grow[T]:\n    x: T\n    more: Grow[Pair[T, T]] | None = None\n\n\n"
+             "def f(g: Grow[int]) -> int:\n    return 0"),
+    ("S411", "def f(p: Pair[int, str], q: Pair[str, int]) -> bool:\n    return p == q"),
+    ("S412", "@dataclass(frozen=True, slots=True)\nclass Two[T]:\n    x: T\n    y: T\n\n    def less(self) -> bool:\n"
+             "        return self.x < self.y"),
+    ("U001", "def f(s: Stack[Annotated[int, Ge(0)]]) -> int:\n    return 0"),
+    ("U001", "class Wrong[T](Exception):\n    pass"),
+    ("U001", "@dataclass(frozen=True, slots=True)\nclass One:\n    def f[T](self, x: T) -> T:\n        return x"),
+])
+def test_reject(code: str, text: str) -> None:
+    assert code in {d.code for d in check(source(text + "\n"))}
+
+
+def test_the_types_of_an_instance_are_its_own() -> None:
+    assert verdicts("""\
+def f(u: UserId, s: Mut[Stack[UserId]]) -> Pair[UserId, Stack[int] | None] | None:
+    if SPEC:
+        ensures(s.items == old(s.items) + [u])
+    s.items.append(u)
+    return None
+""".replace("Pair[UserId, Stack[int] | None] | None", "Pair[UserId, Pair[int, int]]").replace("return None", "return Pair(u, Pair(1, 2))")) == {"f": "proved"}
+
+
+def test_false_contracts() -> None:
+    assert verdicts("""\
+@dataclass(frozen=True, slots=True)
+class Box[T]:
+    x: T
+    y: T
+
+    def same(self) -> bool:
+        if SPEC:
+            ensures(lambda r: r)
+        return self.x == self.y
+
+    def turned(self) -> Box[T]:
+        if SPEC:
+            ensures(lambda r: r == self)
+        return Box(self.y, self.x)
+
+
+def f(b: Box[bool]) -> bool:
+    if SPEC:
+        ensures(lambda r: not r)
+    return b.same()
+""") == {"Box.same": "refuted", "Box.turned": "refuted", "f": "refuted"}
+
+
+def test_the_invariant_of_an_instance_is_an_obligation() -> None:
+    found = verdicts("""\
+@dataclass(slots=True)
+class Counted[T]:
+    items: list[T] = field(default_factory=list[T])
+    n: int = 0
+
+    @invariant
+    def right(self) -> bool:
+        return self.n == len(self.items)
+
+    @mutating
+    def add(self, x: T) -> None:
+        self.items.append(x)
+
+
+def made() -> int:
+    return len(Counted([1]).items)
+
+
+def changed(c: Mut[Counted[str]]) -> None:
+    c.n += 1
+""")
+    assert found == {"Counted.right": "proved", "Counted.add": "refuted", "made": "refuted", "changed": "refuted"}
+
+
+def test_a_recursion_through_an_instance_needs_a_measure() -> None:
+    """Otherwise the proof of the generic method would rest on itself."""
+    found = verdicts("""\
+@dataclass(frozen=True, slots=True)
+class R[T]:
+    x: T
+
+    def one(self) -> int:
+        if SPEC:
+            ensures(lambda n: n == 1)
+        return other(self.x)
+
+
+def other[T](x: T) -> int:
+    if SPEC:
+        ensures(lambda n: n == 1)
+    return R(x).one()
+
+
+def number() -> int:
+    if SPEC:
+        ensures(lambda n: n == 1)
+    return R(3).one()
+""")
+    assert found["R.one"] != "proved" and found["other"] != "proved"
+
+
+def test_an_invariant_that_calls_its_own_class() -> None:
+    found = verdicts("""\
+@ghost
+def fine[T](r: Odd[T]) -> bool:
+    if SPEC:
+        ensures(lambda b: b)
+    return r.n == 0
+
+
+@dataclass(frozen=True, slots=True)
+class Odd[T]:
+    x: T
+    n: int
+
+    @invariant
+    def good(self) -> bool:
+        return fine(self)
+
+
+def made() -> Odd[str]:
+    return Odd("a", 1)
+""")
+    assert "proved" not in {found["fine"], found["made"]}

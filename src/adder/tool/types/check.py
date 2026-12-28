@@ -51,8 +51,8 @@ def check_types(src: SourceFile) -> TypedModule:
     module = collector.collect()
     checker = Checker(src, collector, reporter)
     checker.check_module()
-    for call, fn, message in checker.misfits if not diagnostics else ():
-        reporter.report("S410", call, f"`{fn.origin}` does not work for these types: {message}")
+    for call, name, message in checker.misfits if not diagnostics else ():
+        reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))
@@ -94,11 +94,8 @@ class Checker(Expressions):
             self._constant_definition(node)
         classes: list[RecordInfo | ExceptionInfo] = [*self.module.records.values(), *self.module.exceptions.values()]
         for info in classes:
-            if info.node is not None:
-                types = {f.name: f.ty for f in info.fields or ()}
-                self._check_defaults([(s.value, types.get(s.target.id)) for s in info.node.body
-                                      if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                                      and s.value is not None and not self.annotations.is_field_call(s.value)], info)
+            if not isinstance(info, RecordInfo) or info.types == info.params:
+                self._check_field_defaults(info)
         for fn in self.module.written.values():
             if fn.supported:
                 self.check_function(fn)
@@ -108,11 +105,30 @@ class Checker(Expressions):
 
     def _check_instances(self) -> None:
         """An instance is as correct as the generic function, unless the types that it is for do not fit there."""
-        while self.instances:
+        while self.instances or self.annotations.made:
+            if self.annotations.made:
+                use, info, wrong = self.annotations.made.pop()
+                with self.reporter.captured() as found:
+                    self._check_field_defaults(info)
+                self.misfits += [(use, info.ty.cls, message) for _, _, message, _ in (*wrong, *found)][:1]
+                for method in info.methods.values():
+                    self.calls[method.name] = {method.origin or ""}     # its proof is the one of the generic class
+                    self.instances.append((use, method, []))
+                continue
             call, instance, wrong = self.instances.pop()
+            if not instance.supported:
+                continue
             with self.reporter.captured() as found:
                 self.check_function(instance)
-            self.misfits += [(call, instance, message) for _, _, message, _ in (*wrong, *found)][:1]
+            self.misfits += [(call, instance.origin or "", message) for _, _, message, _ in (*wrong, *found)][:1]
+
+    def _check_field_defaults(self, info: RecordInfo | ExceptionInfo) -> None:
+        if info.node is not None:
+            types = {f.name: f.ty for f in info.fields or ()}
+            with self.annotations.naming(info.type_names if isinstance(info, RecordInfo) else {}):
+                self._check_defaults([(s.value, types.get(s.target.id)) for s in info.node.body
+                                      if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                                      and s.value is not None and not self.annotations.is_field_call(s.value)], info)
 
     def _constant_definition(self, node: ast.Assign | ast.AnnAssign) -> None:
         target = node.targets[0] if isinstance(node, ast.Assign) else node.target
@@ -143,9 +159,10 @@ class Checker(Expressions):
                 self.check(value, ty)
 
     def check_function(self, fn: Function) -> None:
-        self.annotations.type_names = dict(zip(fn.type_names, fn.types, strict=True))
-        self._check_function(fn)
-        self.annotations.type_names = {}
+        owner = self.module.records.get(fn.name.rpartition(".")[0])
+        names = {**(owner.type_names if owner is not None else {}), **dict(zip(fn.type_names, fn.types, strict=True))}
+        with self.annotations.naming(names):
+            self._check_function(fn)
 
     def _check_function(self, fn: Function) -> None:
         args = fn.node.args
@@ -154,7 +171,7 @@ class Checker(Expressions):
         pairs = list(zip(positional[len(positional) - len(args.defaults):], args.defaults, strict=True))
         pairs += [(a, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None]
         self._check_defaults(((d, by_name.get(a.arg)) for a, d in pairs),
-                             self.module.records.get(fn.name.partition(".")[0]) if "." in fn.name else None)
+                             self.module.records.get(fn.name.rpartition(".")[0]))
 
         body = body_after_docstring(fn.node.body)
         self.enter_function(fn.name, fn.params, frozenset() if fn.trusted else bound_names(body))
@@ -421,8 +438,8 @@ class Checker(Expressions):
     def _value(self, expr: ast.expr, want: Ty | None) -> Ty:
         """The right side of an assignment or a returned value, where a procedure may be called."""
         if isinstance(expr, ast.Call) and (want is None or not self._check_shape(expr, want)):
-            ty = self.call(expr, statement=True)
-            self.expr_types[expr] = ty
+            made = self.expected_object(expr, want) if want is not None else None
+            ty = self.expr_types[expr] = self.call(expr, statement=True) if made is None else made
             if want is not None:
                 self.require(expr, ty, want)
             return ty

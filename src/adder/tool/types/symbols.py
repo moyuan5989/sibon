@@ -15,8 +15,8 @@ from adder.tool.surface.blocks import FunctionNode, body_after_docstring, contra
 from adder.tool.surface.fixes import ensure_import
 from adder.tool.surface.names import BUILTIN_NAMES, VOCABULARY
 from adder.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union, Var,
-    indistinguishable, is_value, members, runtime_class, show, union,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
+    TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
 )
 
 type Mode = Literal["ro", "mut", "own"]
@@ -26,7 +26,7 @@ UNSUPPORTED_TYPES = frozenset({"frozendict", "bytes", "Set", "Final",
 # What to write instead of a part of the language that this version does not have.
 INSTEAD = {
     "Protocol classes without `Capability`": "take a `Callable` parameter, or a union of data classes",
-    "generic classes": "write the class for one type",
+    "type parameters of an exception class or a capability": "write the class for one type",
     "`@trusted` async functions": "take a capability with an `async` method",
     "`with`": "open and close resources in an ordinary Python module, or in the body of a `@trusted` function",
     "generic type aliases": "write the type out",
@@ -58,6 +58,7 @@ SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
 METHOD_DECORATORS = frozenset({"mutating", "invariant"})
 
 
+LONGEST_INSTANCE = 300          # the length of its name
 type Message = tuple[str, ast.AST, str, Fix | None]
 
 
@@ -148,10 +149,20 @@ class RecordInfo:
     fields: tuple[ParamInfo, ...]
     mutable: bool = False
     methods: dict[str, Function] = field(default_factory=dict[str, Function])
+    types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one use
+    params: tuple[Var, ...] = ()    # its type parameters
 
     @property
     def ty(self) -> Record:
-        return Record(self.name, self.mutable)
+        return Record(self.name, self.mutable, self.types, self.params)
+
+    @property
+    def generic(self) -> bool:
+        return bool(self.params) and self.types == self.params
+
+    @property
+    def type_names(self) -> dict[str, Ty]:
+        return {p.name: ty for p, ty in zip(self.params, self.types, strict=True)}
 
     @property
     def invariants(self) -> list[Function]:
@@ -311,7 +322,10 @@ class Collector:
         self._aliases: dict[str, tuple[Ty, bool]] = {}
         self._new_types: list[tuple[str, ast.Call]] = []
         self._resolving: list[str] = []
-        self.type_names: Mapping[str, Ty] = {}                  # the type parameters of the current function
+        self.type_names: Mapping[str, Ty] = {}                  # the type parameters of the current function and class
+        self.made: list[tuple[ast.AST, RecordInfo, list[Message]]] = []     # uses of generic classes, and what they stand for
+        self._open: list[tuple[ast.AST, str]] = []              # the ones that have no methods yet
+        self._ready = False                                     # whether every class has its methods
 
     def report(self, code: str, node: ast.AST, message: str) -> None:
         self.reporter.report(code, node, message)
@@ -334,6 +348,8 @@ class Collector:
         for cls in classes:
             if cls.name not in self.module.capabilities:
                 self._collect_fields(cls)
+        for _, name in self._open:                              # it grows
+            self._fill(name)
         self._check_finite()
         for fn in functions:
             self.module.functions[fn.name] = self._signature(fn, None)
@@ -341,6 +357,8 @@ class Collector:
             info = self.module.records.get(cls.name) or self.module.capabilities.get(cls.name)
             if info is not None:
                 self._collect_methods(info)
+        self._ready = True
+        self._finish()
         return self.module
 
     def _declare(self, stmt: ast.stmt, classes: list[ast.ClassDef], functions: list[FunctionNode]) -> Sequence[str]:
@@ -440,14 +458,15 @@ class Collector:
         frozen = dataclass_options is not None and any(
             kw.arg == "frozen" and isinstance(kw.value, ast.Constant) and kw.value.value is True
             for kw in dataclass_options.keywords)
-        if node.type_params:
-            what = "generic classes"
+        if node.type_params and bases:
+            what = "type parameters of an exception class or a capability"
         elif bases == ["Exception"]:
             self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None)
             classes.append(node)
             return
         elif not bases:
-            self.module.records[node.name] = RecordInfo(node.name, node, (), not frozen)
+            params = self._type_parameters(node)
+            self.module.records[node.name] = RecordInfo(node.name, node, (), not frozen, types=params, params=params)
             classes.append(node)
             return
         elif [self.module.vocabulary.get(b) for b in bases] == ["Enum"]:
@@ -493,8 +512,26 @@ class Collector:
         return found
 
     def _collect_fields(self, node: ast.ClassDef) -> None:
+        info = self.module.records.get(node.name)
+        if info is not None:
+            with self.naming(info.type_names):
+                self.module.records[node.name] = replace(info, fields=self._fields(node, info.mutable))
+        else:
+            fields = self._fields(node, False)
+            if node.decorator_list or fields:
+                self.module.exceptions[node.name] = ExceptionInfo(node.name, node, fields)
+
+    @contextmanager
+    def naming(self, types: Mapping[str, Ty]) -> Generator[None]:
+        """What the names of type parameters stand for."""
+        saved, self.type_names = self.type_names, types
+        try:
+            yield
+        finally:
+            self.type_names = saved
+
+    def _fields(self, node: ast.ClassDef, mutable: bool) -> tuple[ParamInfo, ...]:
         fields: list[ParamInfo] = []
-        mutable = node.name in self.module.records and self.module.records[node.name].mutable
         for stmt in node.body:
             if not isinstance(stmt, ast.AnnAssign) or not isinstance(stmt.target, ast.Name):
                 continue
@@ -513,10 +550,68 @@ class Collector:
                 stmt.value = self._field_default(stmt.value, ty)
             # A constructor takes over what the object keeps.
             fields.append(ParamInfo(name, ty, "ro" if is_value(ty) else "own", stmt.value is not None))
-        if node.name in self.module.records:
-            self.module.records[node.name] = RecordInfo(node.name, node, tuple(fields), mutable)
-        elif node.decorator_list or fields:
-            self.module.exceptions[node.name] = ExceptionInfo(node.name, node, tuple(fields))
+        return tuple(fields)
+
+    # --- generic classes ----------------------------------------------------------------------------
+
+    def class_for(self, info: RecordInfo, types: tuple[Ty, ...], where: ast.AST) -> Ty:
+        """The type `Stack[int]`. Its class is a copy of `Stack`, whose proof covers it."""
+        ty = info.ty.of(types)
+        if len(ty.name) > LONGEST_INSTANCE:
+            self.reporter.later(where, f"`{info.name}` for a type of this size", "a generic class cannot contain itself for ever larger types")
+            return UNKNOWN
+        if ty.name not in self.module.records:
+            self.module.records[ty.name] = RecordInfo(ty.name, info.node, (), info.mutable, types=types, params=info.params)
+            self._open.append((where, ty.name))
+            if self._ready:
+                self._finish()
+        return ty
+
+    def ensure(self, ty: Ty, where: ast.AST) -> Ty:
+        """The type, after the classes in it have been made. Substitution alone makes only their names."""
+        def simple(part: Ty) -> Ty:
+            if isinstance(part, Record) and part.args and part.name not in self.module.records:
+                for arg in part.args:
+                    self.ensure(arg, where)
+                return self.class_for(self.module.records[part.cls], part.args, where)
+            return part
+
+        return rebuilt(ty, simple)
+
+    def _fill(self, name: str) -> list[Message]:
+        """Make the fields of a copy of a generic class. Returns what is wrong with them."""
+        info = self.module.records[name]
+        node = copy.deepcopy(self.module.records[info.ty.cls].node)
+        with self.reporter.captured() as wrong, self.naming(info.type_names):
+            self.module.records[name] = replace(info, node=node, fields=self._fields(node, info.mutable))
+        return wrong
+
+    def _finish(self) -> None:
+        self._ready = False                                     # a class can need others, which wait in the same list
+        while self._open:
+            where, name = self._open.pop()
+            in_fields = self._fill(name)
+            with self.reporter.captured() as in_methods:
+                self._collect_methods(self.module.records[name])
+            self.made.append((where, self.module.records[name], in_fields + in_methods))
+        self._ready = True
+
+    def _class_arguments(self, ann: ast.Subscript, info: RecordInfo, parts: Sequence[ast.expr]) -> tuple[Ty, bool]:
+        resolved = [self._resolve(p) for p in parts]
+        if len(parts) != len(info.params):
+            self.report("S404", ann, f"`{info.name}` takes {len(info.params)} type argument{'s' if len(info.params) != 1 else ''}, not {len(parts)}")
+            return UNKNOWN, False
+        if any(refined for _, refined in resolved):
+            self.reporter.later(ann, f"refined types as arguments of `{info.name}`", "say it with `all(...)` in the contract")
+        types = tuple(ty for ty, _ in resolved)
+        if UNKNOWN in types:
+            return UNKNOWN, False
+        for variable, part, ty in zip(info.params, parts, types, strict=True):
+            wrong = unfit(ty, variable, info.name)
+            if wrong is not None:
+                self.report(wrong[0], part, wrong[1])
+                return UNKNOWN, False
+        return self.class_for(info, types, ann), False
 
     def _field_default(self, call: ast.Call, ty: Ty) -> ast.expr | None:
         """`field(default_factory=list)` or `field(default_factory=list[int])` as the expression that makes the value."""
@@ -543,7 +638,10 @@ class Collector:
                 continue
             if stmt.name in info.methods or isinstance(info, RecordInfo) and info.field_type(stmt.name) is not None:
                 self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
-            info.methods[stmt.name] = self._signature(stmt, info.ty)
+            with self.naming(info.type_names if isinstance(info, RecordInfo) else {}):
+                made = self._signature(stmt, info.ty)
+            copied = isinstance(info, RecordInfo) and info.types != info.params
+            info.methods[stmt.name] = replace(made, origin=f"{info.node.name}.{stmt.name}") if copied else made
 
     def _check_finite(self) -> None:
         """An object of `class A` cannot be made if it always needs another one."""
@@ -563,14 +661,15 @@ class Collector:
         records = self.module.records
         while more := {n for n in records.keys() - made if all(possible(f.ty) for f in records[n].fields)}:
             made |= more
-        for name in records.keys() - made:
-            self.report("S404", records[name].node, f"every `{name}` would contain another one without end; use `{name} | None` or a "
-                                                    f"`tuple[{name}, ...]`")
+        for name in sorted(n for n in records.keys() - made if n == records[n].ty.cls):
+            shown = show(records[name].ty)
+            self.report("S404", records[name].node, f"every `{shown}` would contain another one without end; use `{shown} | None` or a "
+                                                    f"`tuple[{shown}, ...]`")
 
     # --- signatures ---------------------------------------------------------------------------------
 
-    def _type_parameters(self, node: FunctionNode) -> tuple[Ty, ...]:
-        found: list[Ty] = []
+    def _type_parameters(self, node: FunctionNode | ast.ClassDef) -> tuple[Var, ...]:
+        found: list[Var] = []
         for param in node.type_params:
             if not isinstance(param, ast.TypeVar) or param.default_value is not None \
                     or param.bound is not None and self._head(param.bound) != "Hashable":
@@ -587,11 +686,9 @@ class Collector:
 
     def _signature(self, node: FunctionNode, owner: Record | Cap | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
         types = types or self._type_parameters(node)
-        self.type_names = dict(zip([p.name for p in node.type_params if isinstance(p, ast.TypeVar)], types, strict=True))
-        try:
+        own = dict(zip([p.name for p in node.type_params if isinstance(p, ast.TypeVar)], types, strict=True))
+        with self.naming({**self.type_names, **own}):
             made = self._function(node, owner)
-        finally:
-            self.type_names = {}
         return replace(made, types=types, name=instance or made.name, origin=node.name if instance is not None else None)
 
     def _function(self, node: FunctionNode, owner: Record | Cap | None) -> Function:
@@ -783,7 +880,12 @@ class Collector:
         if name in self._alias_nodes:
             return self._alias(name, ann)
         if name in module.records:
-            return module.records[name].ty, False
+            info = module.records[name]
+            if info.params:
+                example = ", ".join(["int", "str", "bool"][i % 3] for i in range(len(info.params)))
+                self.report("S404", ann, f"`{name}` needs type arguments, such as `{name}[{example}]`")
+                return UNKNOWN, False
+            return info.ty, False
         if name in module.enums:
             return module.enums[name].ty, False
         if name in module.newtypes:
@@ -852,6 +954,9 @@ class Collector:
             return UNKNOWN, False
         if head == "tuple":
             return self._tuple(ann, parts)
+        info = self.module.records.get(ann.value.id) if isinstance(ann.value, ast.Name) else None
+        if info is not None and info.params:
+            return self._class_arguments(ann, info, parts)
         if head not in _EXAMPLES or len(parts) != (2 if head == "dict" else 1):
             self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
             return UNKNOWN, False
@@ -899,6 +1004,19 @@ class Collector:
         if isinstance(base, Union):
             self.report("S404", ann, "refine the members of a union, not the union")
         return base, True
+
+
+def unfit(ty: Ty, variable: Var, name: str) -> tuple[str, str] | None:
+    """Why a type cannot stand for a type parameter of a function or a class: the code and the message."""
+    if not is_value(ty):
+        return "S407", f"`{variable.name}` of `{name}` stands for immutable values, and `{show(ty)}` is mutable"
+    if NONE in members(ty):
+        return "S405", f"`{variable.name}` of `{name}` cannot include None: `{name}` could not tell it from a None of its own"
+    clash = indistinguishable(members(ty))
+    if clash is not None:
+        return "S405", f"`{variable.name}` of `{name}` would include `{show(clash[0])}` and `{show(clash[1])}`, " \
+                       f"which cannot be told apart at run time"
+    return None
 
 
 def int_literal(expr: ast.expr) -> int | None:

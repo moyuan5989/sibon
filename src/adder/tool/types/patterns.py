@@ -115,6 +115,7 @@ def _describe(key: Key, parts: Sequence[str]) -> str:
         text = parts[0]
         return f"{value}()" if text == "_" else text
     if kind == "record":
+        value = str(value).partition("[")[0]
         return f"{value}({', '.join(parts) if any(p != '_' for p in parts) else ''})"
     if kind == "tuple":
         return f"({', '.join(parts)}{',' if len(parts) == 1 else ''})"

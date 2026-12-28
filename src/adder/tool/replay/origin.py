@@ -21,6 +21,7 @@ class Origin:
     src: SourceFile
     nodes: dict[str, FunctionNode]
     namespace: dict[str, Any]
+    type_params: dict[str, list[ast.type_param]]                # of the classes
 
 
 @cache
@@ -39,7 +40,7 @@ def origin(function: Callable[..., Any]) -> Origin | None:
                 and (node := other.nodes.get(value.__name__)) is not None and decorated(node, "ghost"):
             namespace[name] = other.namespace[value.__name__]
     define_ghosts(tree, src.path, namespace)
-    return Origin(src, functions(tree), namespace)
+    return Origin(src, functions(tree), namespace, {c.name: c.type_params for c in tree.body if isinstance(c, ast.ClassDef)})
 
 
 def runnable(invariant: Callable[[Any], bool]) -> Callable[[Any], bool]:
@@ -49,6 +50,7 @@ def runnable(invariant: Callable[[Any], bool]) -> Callable[[Any], bool]:
         return invariant
     node = copy.deepcopy(found.nodes[invariant.__qualname__])
     node.decorator_list = []
+    node.type_params = found.type_params.get(invariant.__qualname__.partition(".")[0], [])
     defined: dict[str, Any] = {}
     body = ast.fix_missing_locations(ast.Module([Formula([], {}).visit(node)], []))
     exec(compile(body, found.src.path, "exec"), found.namespace, defined)

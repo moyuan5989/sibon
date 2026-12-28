@@ -143,7 +143,7 @@ def grams(q: Quantity, per_piece: int) -> int:
 
 A `match` covers every case; a missing one is an error. `isinstance(x, C)` and `x is not None` narrow a type.
 
-### Generic functions
+### Generic functions and classes
 
 ```python
 # adder: 2027
@@ -168,6 +168,43 @@ def count_if[T](xs: list[T], keep: Callable[[T], bool]) -> int:
 
 A type parameter stands for any immutable type without `None`. `T: Hashable` allows dictionary keys and set elements of
 type `T`. The function is proved once, for all types.
+
+```python
+# adder: 2027
+from dataclasses import dataclass, field
+
+from adder import SPEC, ensures, invariant, mutating, old
+
+
+@dataclass(slots=True)
+class Stack[T]:
+    items: list[T] = field(default_factory=list[T])
+    count: int = 0
+
+    @invariant
+    def counted(self) -> bool:
+        return self.count == len(self.items)
+
+    @mutating
+    def push(self, x: T) -> None:
+        if SPEC:
+            ensures(self.items == old(self.items) + [x])
+        self.items.append(x)
+        self.count += 1
+
+
+def two() -> Stack[str]:
+    if SPEC:
+        ensures(lambda s: s.items == ["a", "b"])
+    s = Stack[str]()
+    s.push("a")
+    s.push("b")
+    return s
+```
+
+A generic data class is proved once too. `Stack[str]()` says what `T` is. It can be left out if the arguments or the
+expected type say it: `Stack(["a"], 1)`, `s: Stack[str] = Stack()`. `isinstance` and `match` use the bare name, `Stack`.
+Python does not keep the type arguments of an object, so `Stack[int] | Stack[str]` is an error.
 
 ## Ownership
 

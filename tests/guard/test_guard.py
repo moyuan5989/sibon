@@ -513,3 +513,39 @@ def size(b: Box) -> int:
         size(boxes.Box(1, 2))
     with pytest.raises(BrokenContract, match="limit < 100"):
         size(boxes.Box(100, 2))
+
+
+def test_generic_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "pairs_a.py").write_text("""\
+# adder: 2027
+from dataclasses import dataclass, field
+
+from adder import Mut, invariant
+
+
+@dataclass(slots=True)
+class Bag[T]:
+    items: list[T] = field(default_factory=list[T])
+    n: int = 0
+
+    @invariant
+    def counted(self) -> bool:
+        return self.n == len(self.items) and Bag[T]() == Bag[T]()
+
+
+def size(b: Bag[int]) -> int:
+    return b.n
+
+
+def put[U](b: Mut[Bag[U]], x: U) -> None:
+    b.items.append(x)
+""")
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    pairs = importlib.import_module("pairs_a")
+    size, put = guarded(pairs.size), guarded(pairs.put)
+    assert size(pairs.Bag([1, 2], 2)) == 2 and size(pairs.Bag[int]()) == 0
+    for wrong in (pairs.Bag(["a"], 1), pairs.Bag([True], 1), pairs.Bag([1], 2), [1]):
+        with pytest.raises(BrokenContract):
+            size(wrong)
+    with pytest.raises(BrokenContract, match="both bool and int"):
+        put(pairs.Bag([1], 1), True)

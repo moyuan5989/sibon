@@ -64,14 +64,15 @@ class Contract:
     def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any]) -> None:
         self.src = src
         self.name = name
-        self.namespace = namespace
         owner, _, method = name.rpartition(".")
         self.declared = is_capability(namespace.get(owner))     # every call can have another answer
         self.trusted = self.declared or decorated(node, "trusted")
         self.function: Callable[..., Any] = getattr(namespace[owner], method) if owner else namespace[name]
+        variables = [p for made in (namespace.get(owner), self.function) for p in getattr(made, "__type_params__", ())]
+        self.namespace = namespace | {p.__name__: p for p in variables} if variables else namespace
         self.params = parameters(node)
         self.keywords = [a.arg for a in node.args.kwonlyargs]
-        hints = typing.get_type_hints(self.function, namespace, include_extras=True)
+        hints = typing.get_type_hints(self.function, self.namespace, include_extras=True)
         if owner:
             cls: Any = namespace[owner]
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
@@ -84,7 +85,7 @@ class Contract:
         self.requires = [self._clause(c.args[0]) for c in clauses(body, "requires")]
         self.ensures = [self._clause(c.args[0]) for c in clauses(body, "ensures")]
         self.decreases = [self._clause(a) for c in clauses(body, "decreases") for a in c.args]
-        self.raises = [Raises(eval(ast.unparse(c.args[0]), namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
+        self.raises = [Raises(eval(ast.unparse(c.args[0]), self.namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
                               self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
 
     def _clause(self, expr: ast.expr) -> Clause:

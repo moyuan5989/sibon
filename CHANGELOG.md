@@ -7,6 +7,7 @@
 - `async def`, `await`, and `gather` and `gather_all` from `adder.aio`, with proofs that hold for every schedule.
 - `calls(http.get)` in contracts and invariants: the calls of a method of a capability so far, with arguments, results and
   failures. A contract can say how often a function asks, with what, and that it reports success only after the answer.
+- Generic data classes: `class Stack[T]`, with methods and invariants that are proved once for all types.
 - An expression can get a name above the clauses that use it: `paid = [o for o in orders if o.paid]` in an `if SPEC:` block.
 - A class invariant is part of the specification: it can use `@ghost` functions and `implies`, and executable code can no
   longer call it. `guarded` still checks it.

@@ -311,6 +311,10 @@ class _Renamer(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         for part in (*node.decorator_list, *node.bases, *node.keywords):
             self.visit(part)
+        saved = self.hidden
+        self.hidden |= {p.name for p in node.type_params if isinstance(p, ast.TypeVar)}
+        for param in node.type_params:
+            self.visit(param)
         for stmt in node.body:
             if isinstance(stmt, ast.AnnAssign):         # the target is a field
                 self.visit(stmt.annotation)
@@ -320,6 +324,7 @@ class _Renamer(ast.NodeVisitor):
                 self.visit(stmt)
             else:
                 self.visit(stmt.value)
+        self.hidden = saved
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._function(node)

@@ -1,7 +1,7 @@
 """Static types of the M1 subset and the judgements on them."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -46,9 +46,19 @@ class SetOf:
 
 @dataclass(frozen=True, slots=True)
 class Record:
-    """A dataclass, identified by name within its module."""
+    """A dataclass. A generic one has a name for each choice of its type arguments, and its own for its parameters."""
     name: str
     mutable: bool = False
+    args: tuple[Ty, ...] = ()
+    params: tuple[Var, ...] = ()
+
+    @property
+    def cls(self) -> str:
+        """The class that Python knows."""
+        return self.name.partition("[")[0]
+
+    def of(self, args: tuple[Ty, ...]) -> Record:
+        return Record(self.cls if args == self.params else instance_name(self.cls, args), self.mutable, args, self.params)
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +196,9 @@ def runtime_class(ty: Ty) -> str:
             return "dict"
         case SetOf():
             return ty.name
-        case Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name):
+        case Record():
+            return ty.cls
+        case Cap(name) | Exc(name) | Choice(name) | Var(_, name):
             return name
         case New(_, Prim(name)):
             return name
@@ -316,6 +328,8 @@ def element(ty: Ty) -> Ty | None:
 
 def show(ty: Ty) -> str:
     match ty:
+        case Record(args=args) if args:
+            return f"{ty.cls}[{', '.join(map(show, args))}]"
         case Prim(name) | Record(name) | Cap(name) | Exc(name) | Choice(name) | Var(_, name) | New(name):
             return name
         case TupleOf(elem):
@@ -344,7 +358,20 @@ def show(ty: Ty) -> str:
 
 def substitute(ty: Ty, bindings: Mapping[Var, Ty]) -> Ty:
     """The type with other types in the place of its parameters."""
-    return rebuilt(ty, lambda t: bindings.get(t, t) if isinstance(t, Var) else t)
+    def simple(part: Ty) -> Ty:
+        if isinstance(part, Record) and part.args:
+            args = tuple(substitute(a, bindings) for a in part.args)
+            return UNKNOWN if UNKNOWN in args else part.of(args)
+        return bindings.get(part, part) if isinstance(part, Var) else part
+
+    return rebuilt(ty, simple)
+
+
+def instance_name(name: str, types: Sequence[Ty]) -> str:
+    """The name of a generic function or class for some types."""
+    full = {v: Var(v.owner, f"{v.owner}.{v.name}") for t in types for v in parameters(t)}
+    shown = ", ".join(show(substitute(t, full)) for t in types)
+    return f"{name}[{shown.replace(' | ', ' or ')}]"            # the solver has no names with a bar
 
 
 def erased(ty: Ty) -> Ty:
@@ -389,7 +416,7 @@ def parameters(ty: Ty) -> frozenset[Var]:
             return parameters(elem)
         case DictOf(key, value) | MapView(key, value):
             return parameters(key) | parameters(value)
-        case TupleFix(parts) | Union(parts):
+        case TupleFix(parts) | Union(parts) | Record(args=parts):
             return frozenset(v for p in parts for v in parameters(p))
         case Fn(params, result):
             return frozenset(v for p in (*params, result) for v in parameters(p))
@@ -425,11 +452,14 @@ class Solution:
             case (DictOf(k, v), DictOf(l, w)) | (MapView(k, v), DictOf(l, w) | MapView(l, w)):
                 self.match(k, l, exact=True)
                 self.match(v, w, exact=True)
+            case Record(args=ps), Record(args=ts) if ps and pattern.params == ty.params:
+                for p, t in zip(ps, ts, strict=True):
+                    self.match(p, t, exact=True)
             case TupleFix(ps), TupleFix(ts) if len(ps) == len(ts):
                 for p, t in zip(ps, ts, strict=True):
                     self.match(p, t, exact)
             case Union(ps), _:
-                rest = [m for m in members(ty) if m not in ps]
+                rest = [m for m in members(ty) if m not in ps or parameters(m)]
                 for p in ps:
                     for t in rest if not isinstance(p, Var) else [union(rest)] if rest else ():
                         self.match(p, t, exact)
