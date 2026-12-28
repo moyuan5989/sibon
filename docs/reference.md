@@ -588,7 +588,9 @@ reported, because its body is a definition.
 
 ## Verdicts
 
-`sibon check FILE` exits with 0 if everything in the file, and everything that it relies on, is proved. With `--fast` it checks
+`sibon check FILE` exits with 0 if everything in the file, and everything that it relies on, is proved.
+`@trusted` functions and `assume` are listed and do not change the exit code; with `--json` the `status` in the last record is
+`proved` only if there are none and no file was skipped. With `--fast` it checks
 only syntax, types and ownership.
 
 | verdict | meaning |

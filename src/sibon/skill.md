@@ -8,7 +8,8 @@ On Python 3.12 and 3.13, put `from __future__ import annotations` after the modu
 if an annotation names the class being defined or a name defined later. This postpones evaluation without changing what Sibon checks.
 
 `sibon check` checks syntax, types and ownership, and then proves the contracts. It exits with 0 only if everything in the
-file and everything that it relies on is proved. `--fast` leaves out the proofs. `U001` marks a part of the language that this version
+file and everything that it relies on is proved. Trusted functions and `assume` do not change the exit code: they are listed,
+and with `--json` the `status` of the last record is `proved` only if there are none. `--fast` leaves out the proofs. `U001` marks a part of the language that this version
 does not have; the message says what to write instead.
 
 ## The loop

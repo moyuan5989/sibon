@@ -19,7 +19,7 @@ from itertools import islice
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Failure
-from sibon.tool.replay.loose import Loose, another
+from sibon.tool.replay.loose import Loose
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from sibon.tool.replay.values import NoValues, Values
 from sibon.tool.source import Span
@@ -68,11 +68,28 @@ class Search:
         self.runs = 0
         self.raised = 0
         self.unfinished: list[str] = []
+        self.failed = self.ended = False
+        self.kept: list[Sequence[Any]] = []                     # arguments of runs in which nothing is wrong
         self.loose: tuple[str, str] | None = None
-        self.left = LOOSE_SECONDS
-        self.looking = LOOSE if Loose(program, values).applies and not vocabulary else 0
+        self.vocabulary = vocabulary
+
+    def look_for_others(self) -> None:
+        """After the search, so that it cannot change what the search finds."""
+        self.ended = True
+        loose = Loose(self.program, self.values)
+        if self.failed or self.vocabulary or not loose.applies:
+            return
+        end = time.monotonic() + LOOSE_SECONDS
+        for args in self.kept:
+            if time.monotonic() > end:
+                break
+            other = loose.other(args)
+            if other is not None:
+                self.loose = self.program.watching.shown(args), other
+                break
 
     def summary(self, reason: str | None = None) -> Summary:
+        reason = None if self.ended else reason
         lines = self.program.lines
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
                        tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures))
@@ -107,18 +124,15 @@ class Search:
             return
         except OutOfSteps:
             self.unfinished.append(self.program.watching.brief(args))
+        else:
+            if not failures and len(self.kept) < LOOSE:
+                self.kept.append(args)
         self.runs += 1
         self.raised += not self.program.returned
         self.steps -= limit - max(self.program.monitor.steps, 0)
         if failures:
-            self.looking = 0
+            self.failed = True
             yield self.program.watching.shown(args), failures
-        elif self.looking > 0 and self.left > 0 and self.loose is None:
-            self.looking -= 1
-            start = time.monotonic()
-            other = another(Loose(self.program, self.values))
-            self.left -= time.monotonic() - start
-            self.loose = (self.program.watching.shown(args), other) if other is not None else None
 
 
 def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
@@ -151,6 +165,7 @@ def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | S
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")
         return
+    trying.look_for_others()
     yield trying.summary()
 
 

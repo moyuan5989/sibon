@@ -148,9 +148,10 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
-        used = {getattr(n, "id", getattr(n, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
-                for n in ast.walk(block)}
-        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n.split(".")[-1] in used)
+        called = {getattr(n.func, "id", getattr(n.func, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
+                  for n in ast.walk(block) if isinstance(n, ast.Call)}
+        used = {n for n in names if n.split(".")[-1] in called and not any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(functions[n].node))}
+        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used)
                                  for n in names])
         outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")

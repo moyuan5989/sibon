@@ -58,8 +58,8 @@ def load(path: Path) -> SourceFile:
         raise Unreadable(f"{path}: {error}") from None
 
 
-def modules(paths: Sequence[str]) -> Iterator[tuple[Path, SourceFile]]:
-    """The Sibon modules among the files. Says which of the files that were named are not."""
+def modules(paths: Sequence[str], skipped: list[str] | None = None) -> Iterator[tuple[Path, SourceFile]]:
+    """The Sibon modules among the files. Says which of the files that were named are not, and adds them to `skipped`."""
     found = False
     for path, explicit in iter_files(paths):
         src = load(path)
@@ -68,6 +68,8 @@ def modules(paths: Sequence[str]) -> Iterator[tuple[Path, SourceFile]]:
             yield path, src
         elif explicit:
             print(f"{path}: not a Sibon module (no `# sibon: 2027` first line); skipped", file=sys.stderr)
+            if skipped is not None:
+                skipped.append(str(path))
     if not found:
         raise NothingToDo(f"no Sibon module (first line `# sibon: 2027`) in {', '.join(paths)}")
 
@@ -86,7 +88,8 @@ def _check(args: argparse.Namespace) -> int:
     reports: list[tuple[Path, Report]] = []
     advice: dict[tuple[Path, str], Advice] = {}
     sources: list[SourceFile] = []
-    for path, src in modules(args.paths):
+    skipped: list[str] = []
+    for path, src in modules(args.paths, skipped):
         sources.append(src)
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
@@ -113,7 +116,7 @@ def _check(args: argparse.Namespace) -> int:
                 for clause in each.clauses:
                     print(json.dumps({"schema": "sibon.suggestion/1", "for": f"{path.stem}.{report.function}", "file": str(path),
                                       **asdict(clause), "open_after": each.left}, ensure_ascii=False))
-        print(json.dumps(end_record(args, sources, all_diags, reports), ensure_ascii=False))
+        print(json.dumps(end_record(args, sources, skipped, all_diags, reports), ensure_ascii=False))
     else:
         for diag in all_diags:
             print(diag.render())
@@ -129,14 +132,14 @@ def _check(args: argparse.Namespace) -> int:
             print(f"{summary}; functions: {counted(reports[:named])}"
                   + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
         else:
-            skipped = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
-            print(f"{summary} ({skipped} not checked)", file=sys.stderr)
+            rest = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
+            print(f"{summary} ({rest} not checked)", file=sys.stderr)
     verdicts = {r.verdict for _, r in reports} - ACCEPTED
     conditional = not args.fn and any(r.relies_on for _, r in reports)      # `--fn` asks for one function, whatever the others are
     return 1 if all_diags or verdicts - {"unknown"} else 3 if verdicts else int(conditional)
 
 
-def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], diags: Sequence[Diagnostic],
+def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], skipped: Sequence[str], diags: Sequence[Diagnostic],
                reports: Sequence[tuple[Path, Report]]) -> dict[str, object]:
     """The last record says whether there is anything left to do."""
     left = [r for _, r in reports if r.verdict not in ACCEPTED]
@@ -144,8 +147,8 @@ def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], diags: S
     assumed = [r.function for _, r in reports if r.assumed]
     status = "rejected" if diags else "not proved" if left else "proofs not run" if not args.proofs else \
         "only some functions checked" if args.fn or any(r.relies_on for _, r in reports) else \
-        "proved under assumptions" if trusted or assumed else "proved"
-    return {"schema": "sibon.end/1", "status": status, "files": [s.path for s in sources], "diagnostics": len(diags),
+        "only some files checked" if skipped else "proved under assumptions" if trusted or assumed else "proved"
+    return {"schema": "sibon.end/1", "status": status, "files": [s.path for s in sources], "skipped": [*skipped], "diagnostics": len(diags),
             "verdicts": dict(Counter(r.verdict for _, r in reports)), "left": [r.function for r in left],
             "trusted": sorted(trusted), "assume": sorted(assumed)}
 
@@ -184,11 +187,17 @@ def dependencies(sources: Sequence[SourceFile], reports: Sequence[tuple[Path, Re
 
 def settled(reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
     """A function can rely on one of another module. Forget those that turned out to be proved in the same run."""
-    lines = [((Path(r.span.file).resolve(), r.span.line), r.verdict in ACCEPTED) for _, r in reports]
-    proved = {line for line, _ in lines} - {line for line, accepted in lines if not accepted}      # subclasses share the lines of a method
+    proved: dict[tuple[Path, int], set[str]] = {}
+    for _, report in reports:
+        if report.verdict in ACCEPTED:
+            proved.setdefault((Path(report.span.file).resolve(), report.span.line), set()).add(report.function)
+
+    def done(name: str, at: Span) -> bool:                      # the copies of an inherited method share their line
+        return any(name == f or name.endswith(f".{f}") for f in proved.get((Path(at.file).resolve(), at.line), ()))
+
     found: list[tuple[Path, Report]] = []
     for path, report in reports:
-        left = [(n, s) for n, s in zip(report.relies_on, report.defined_at, strict=True) if (Path(s.file).resolve(), s.line) not in proved]
+        left = [(n, s) for n, s in zip(report.relies_on, report.defined_at, strict=True) if not done(n, s)]
         found.append((path, replace(report, relies_on=tuple(n for n, _ in left), defined_at=tuple(s for _, s in left))))
     return found
 

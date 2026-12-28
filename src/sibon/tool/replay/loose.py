@@ -11,8 +11,8 @@ from collections.abc import Iterator, Sequence
 from itertools import chain, islice
 from typing import Any, cast
 
-from sibon.tool.replay.contract import Clause, shown
-from sibon.tool.replay.program import LIMITS, Program, Stop
+from sibon.tool.replay.contract import Clause, literal, shown
+from sibon.tool.replay.program import OutOfSteps, Program, Skipped, Stop
 from sibon.tool.replay.values import NoValues, Values, capability_of, conforms
 
 OTHERS = 60                                     # outcomes to try after a run
@@ -29,9 +29,10 @@ def near(value: Any) -> Iterator[Any]:
     elif kind is int:
         yield from (0, value + 1, value - 1, -value)
     elif kind is str:
-        yield from ("", value + "a", value[:-1], value[::-1])
+        yield from ("", value + "a", value[:-1], value[::-1], value[:-1] + "a", value[1:])
     elif kind in (list, tuple):
         yield from (kind(), value[:-1], value[1:], value + value[-1:], value[::-1])
+        yield from (kind([*value[:i], value[i + 1], value[i], *value[i + 2:]]) for i in range(len(value) - 1))
         for i, item in enumerate(value):
             yield from (kind([*value[:i], other, *value[i + 1:]]) for other in near(item))
     elif kind is dict:
@@ -42,7 +43,7 @@ def near(value: Any) -> Iterator[Any]:
             yield from ({**value, other: item} for other in near(key) if other not in value)
     elif kind in (set, frozenset):
         yield kind()
-        for item in value:
+        for item in sorted(value, key=literal):                 # the order of a set is another one in every process
             yield value - {item}
             yield from (value | {other} for other in near(item))
     elif dataclasses.is_dataclass(value):
@@ -56,44 +57,55 @@ class Loose:
         self.contract = program.watching
         self.values = values
         said = len(self.contract.ensures) - program.name.endswith(".__len__")       # that one always has a clause
-        self.applies = not any(capability_of(h) is not None for h in self.contract.hints) and (said > 0 or bool(self.contract.changed))
+        self.applies = not self.contract.trusted and not any(capability_of(h) is not None for h in self.contract.hints) \
+            and (said > 0 or bool(self.contract.changed))
 
-    def other(self) -> str | None:
-        """What the contract allows as well after the last run, which broke nothing."""
+    def other(self, args: Sequence[Any]) -> str | None:
+        """What the contract allows as well for these arguments."""
         program, contract = self.program, self.contract
+        try:
+            if program.run(args) or program.stand_ins.used:     # invented answers are other ones every time
+                return None
+        except (Skipped, OutOfSteps):
+            return None
         before, now, result, error = program.given, program.now, program.result, program.error
         clauses = contract.ensures if error is None else \
             [r.then for r in contract.raises if isinstance(error, r.exception) and r.then is not None]
         end = f"returns {shown(result)}" if error is None else f"raises {shown(error)}"
         if error is None and contract.result is not type(None):
-            simple = (v for size in range(3) for v in self.values.of_size(contract.result, size))
-            for value in islice(chain(near(result), simple), OTHERS):
+            for value in islice(chain(near(result), self._simple()), OTHERS):
                 if value != result and self._allows(clauses, before, now, value):
-                    return f"{end}; the contract also allows {shown(value)}"
+                    one, two = _apart(result, value)
+                    return f"returns {one}; the contract also allows {two}"
         for i in contract.changed:
             for value in islice(chain((before[i],), near(now[i])), OTHERS):         # first: nothing has changed
                 if value != now[i] and self._allows(clauses, before, [*now[:i], value, *now[i + 1:]], result if error is None else error):
-                    name = contract.params[i]
-                    return f"{f'{end} and ' if result is not None or error is not None else ''}leaves {name} = {shown(now[i])}" \
-                           f"; the contract also allows {name} = {shown(value)}"
+                    name, (one, two) = contract.params[i], _apart(now[i], value)
+                    return f"{f'{end} and ' if result is not None or error is not None else ''}leaves {name} = {one}" \
+                           f"; the contract also allows {name} = {two}"
         return None
+
+    def _simple(self) -> Iterator[Any]:
+        try:
+            for size in range(3):
+                yield from self.values.of_size(self.contract.result, size)
+        except NoValues:
+            return
 
     def _allows(self, clauses: Sequence[Clause], before: list[Any], now: list[Any], value: Any) -> bool:
         contract, monitor = self.contract, self.program.monitor
-        if not all(map(conforms, now, contract.hints)) or not isinstance(value, Exception) and not conforms(value, contract.result):
-            return False
         monitor.begin(STEPS)
         monitor.running = True
         try:
-            return all(c.holds(before, *now, value) for c in clauses) and not monitor.failures
-        except (Exception, Stop, *LIMITS):                      # a clause that is not defined allows nothing
+            return all(map(conforms, now, contract.hints)) and (isinstance(value, Exception) or conforms(value, contract.result)) \
+                and all(c.holds(before, *now, value) for c in clauses) and not monitor.failures and not self.program.stand_ins.used
+        except (Exception, Stop):                               # a clause that is not defined allows nothing
             return False
         finally:
             monitor.running = False
 
 
-def another(loose: Loose) -> str | None:
-    try:
-        return loose.other()
-    except NoValues:
-        return None
+def _apart(one: Any, two: Any) -> tuple[str, str]:
+    """Both values as text, in full if their beginnings are the same."""
+    short = shown(one), shown(two)
+    return short if short[0] != short[1] else (literal(one), literal(two))

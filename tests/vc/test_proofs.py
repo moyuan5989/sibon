@@ -656,7 +656,7 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     verdict, goal, end = map(json.loads, out.splitlines())
     assert code == 1 and verdict["verdict"] == "refuted"
     assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"
-    assert end == {"schema": "sibon.end/1", "status": "not proved", "files": [str(bad)], "diagnostics": 0, "verdicts": {"refuted": 1},
+    assert end == {"schema": "sibon.end/1", "status": "not proved", "files": [str(bad)], "skipped": [], "diagnostics": 0, "verdicts": {"refuted": 1},
                    "left": ["f"], "trusted": [], "assume": []}
     assert run(capsys, "--fast", str(bad)) == (0, "")
 
@@ -698,6 +698,8 @@ def f(b: B) -> int:
 """)
     code, out = run(capsys, str(file))
     assert code == 1 and "f is proved if these functions are: B.two" in out
+    code, out = run(capsys, "--fn", "f", "--fn", "A.two", str(file))
+    assert code == 0 and "f is proved if these functions are: B.one, B.two" in out
 
 
 def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -740,7 +742,9 @@ def test_files_that_are_not_checked(capsys: pytest.CaptureFixture[str], tmp_path
         assert main([*command, str(plain)]) == 2                            # success would say that it is checked
         assert "plain.py: not a Sibon module" in capsys.readouterr().err
         assert main([*command, str(plain), str(good)]) == 0
-        assert "plain.py: not a Sibon module" in capsys.readouterr().err
+        said = capsys.readouterr()
+        assert "plain.py: not a Sibon module" in said.err
+        assert command != ["check", "--json"] or json.loads(said.out.splitlines()[-1])["status"] == "only some files checked"
 
 
 def test_directories(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

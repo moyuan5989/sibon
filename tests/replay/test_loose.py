@@ -6,7 +6,7 @@ import pytest
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check, run_contracts
 
-HEADER = "# sibon: 2027\nfrom dataclasses import dataclass\nfrom sibon import SPEC, Mut, ensures, mutating, old, raises\n\n"
+HEADER = "# sibon: 2027\nfrom dataclasses import dataclass\nfrom sibon import SPEC, Mut, ensures, mutating, old, raises, requires, trusted, invariant\n\n"
 
 
 def loose(text: str, name: str = "f") -> str | None:
@@ -44,8 +44,12 @@ class Box:
     ("def f(n: int) -> int:\n    return n + 1\n", "f", None),
     ("def f(n: int) -> bool:\n    if SPEC:\n        ensures(lambda r: r or n < 5)\n    return n >= 5\n\n"
      "def g(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: f(r))\n    return 5\n", "f", None),
+    ("def f(n: int) -> int:\n    if SPEC:\n        requires(n >= 0)\n        ensures(lambda r: r >= 0)\n    i = 0\n    while i < n:\n        i += 1\n    return i\n\n"
+     "def g(f: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == f)\n    return f\n", "f", "f(0): returns 0; the contract also allows 1"),
+    ("def f(n: int) -> str:\n    if SPEC:\n        ensures(lambda r: len(r) >= 220)\n    return 'a' * 220\n", "f",
+     f"f(0): returns {'a' * 220!r}; the contract also allows {'a' * 221!r}"),
 ], ids=["a result", "a determined result", "an argument", "a determined argument", "after an exception", "kept after an exception",
-        "no contract", "a word of another contract"])
+        "no contract", "a word of another contract", "a parameter with the same name", "a difference at the end"])
 def test_other_outcomes(text: str, name: str, found: str | None) -> None:
     assert loose(text, name) == found
 
@@ -53,3 +57,31 @@ def test_other_outcomes(text: str, name: str, found: str | None) -> None:
 def test_a_clause_that_is_not_defined_for_another_result() -> None:
     text = "def f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: 12 // r == 6 and r > 0)\n    return 2\n"
     assert loose(text) is None
+
+
+def test_invented_answers() -> None:
+    text = "@trusted\ndef coin() -> bool:\n    return True\n\ndef f() -> bool:\n    if SPEC:\n        ensures(lambda r: r == coin())\n    return coin()\n"
+    assert loose(text) is None
+
+
+BOX = """@dataclass(frozen=True, slots=True)
+class Box:
+    n: int
+    @invariant
+    def ok(self) -> bool:
+        {}
+"""
+
+
+@pytest.mark.parametrize("body", ["while self.n == 0:\n            pass\n        return True", "return 2 ** self.n > 0"], ids=["endless", "undefined"])
+def test_the_search_for_failures_comes_first(body: str) -> None:
+    """The invariant does not end, or is not defined, for a value that no run makes."""
+    text = HEADER + BOX.format(body) + "def f(late: bool) -> Box:\n    if SPEC:\n        ensures(lambda r: r.n == 1)\n    return Box(2) if late else Box(1)\n"
+    outcome = run_contracts(SourceFile("program.py", text), ["f"])["f"]
+    assert [e.call for _, e in outcome.failures] == ["f(True)"] and outcome.loose is None
+
+
+def test_a_run_that_does_not_end_has_no_outcome() -> None:
+    text = "def f() -> int:\n    if SPEC:\n        ensures(lambda r: r >= 0)\n    n = 0\n    while n < 10 ** 9:\n        n += 1\n    return n\n"
+    outcome = run_contracts(SourceFile("program.py", HEADER + text), ["f"])["f"]
+    assert outcome.unfinished == "f()" and outcome.loose is None
