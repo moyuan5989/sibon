@@ -31,6 +31,7 @@ class Task:
     claims: tuple[Claim, ...] | None = None
     run_trusted: bool = False
     share: int = 1
+    vocabulary: bool = False                    # a contract uses the function, so its body is a definition
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,9 @@ class Outcome:
     reason: str | None = None
     raised: int = 0
     unreached: tuple[int, ...] = ()
+    loose: Counterexample | None = None         # another outcome that the contract allows
+    promises: int = 0
+    span: Span | None = None                    # of the function
 
 
 def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
@@ -94,6 +98,7 @@ def _search(request: str) -> Outcome:
             break
         if "call" not in item:
             item["unreached"] = tuple(item["unreached"])
+            item["loose"] = Counterexample(*item["loose"]) if item["loose"] is not None else None
             return Outcome(refuted, tuple(failures), **item)
         example = Counterexample(item["call"], item["failure"]["what"])
         if item["claim"] is not None:

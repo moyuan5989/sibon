@@ -273,6 +273,9 @@ def cmd_test(args: argparse.Namespace) -> int:
         for claim, example in outcome.failures:
             print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
             print(f"    {example.call}: {example.what}")
+        if outcome.loose is not None and outcome.span is not None:
+            at = f"{outcome.span.file}:{outcome.span.line}:{outcome.span.col}"
+            print(f"{at}: the contract of {name} allows another outcome\n    {outcome.loose.call}: {outcome.loose.what}")
         print(f"{name}: {summary(outcome)}", file=sys.stderr)
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
 
@@ -292,7 +295,8 @@ def summary(outcome: Outcome) -> str:
 
 def test_record(path: Path, name: str, outcome: Outcome) -> dict[str, object]:
     return {"schema": "sibon.test/1", "function": f"{path.stem}.{name}", "runs": outcome.runs, "raised": outcome.raised,
-            "unfinished": outcome.unfinished, "unreached": outcome.unreached,
+            "unfinished": outcome.unfinished, "unreached": outcome.unreached, "ensures": outcome.promises,
+            "loose": asdict(outcome.loose) if outcome.loose is not None else None,
             "reason": outcome.reason, "failures": [{"kind": c.kind, "span": asdict(c.span), "clause": c.text or None, **asdict(e)}
                                                    for c, e in outcome.failures]}
 

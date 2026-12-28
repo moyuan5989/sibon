@@ -19,6 +19,7 @@ from itertools import islice
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Failure
+from sibon.tool.replay.loose import Loose, another
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from sibon.tool.replay.values import NoValues, Values
 from sibon.tool.source import Span
@@ -31,6 +32,7 @@ CANDIDATES = 40_000                             # arguments of either kind, allo
 SEED = 2027
 MEMORY = 1 << 30
 SECONDS = 10
+LOOSE, LOOSE_SECONDS = 300, 2.0                 # how many runs, and how long, to look for another outcome that the contract allows
 SLOW_RUNS = 3                                   # after so many runs without an end, runs get fewer steps
 RECURSION = 2_000
 
@@ -50,12 +52,14 @@ class Summary:
     reason: str | None = None                   # why there was no search, or why it ended early
     raised: int = 0                             # how many of the runs ended with an exception
     unreached: tuple[int, ...] = ()             # lines of a trusted function that no run reached
+    loose: tuple[str, str] | None = None        # a call, and another outcome that the contract allows
+    promises: int = 0                           # the number of `ensures` clauses
 
 
 class Search:
     """The arguments to try, and what happened to them."""
 
-    def __init__(self, program: Program, values: Values, share: int = 1) -> None:
+    def __init__(self, program: Program, values: Values, share: int = 1, vocabulary: bool = False) -> None:
         self.program = program
         self.hints = program.watching.hints
         self.values = values
@@ -64,11 +68,14 @@ class Search:
         self.runs = 0
         self.raised = 0
         self.unfinished: list[str] = []
+        self.loose: tuple[str, str] | None = None
+        self.left = LOOSE_SECONDS
+        self.looking = LOOSE if Loose(program, values).applies and not vocabulary else 0
 
     def summary(self, reason: str | None = None) -> Summary:
         lines = self.program.lines
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
-                       tuple(sorted(lines.left)) if lines is not None and reason is None else ())
+                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures))
 
     def _small(self) -> Iterator[Sequence[Any]]:
         """Arguments by their total size, so that the first ones that fail are among the smallest."""
@@ -104,7 +111,14 @@ class Search:
         self.raised += not self.program.returned
         self.steps -= limit - max(self.program.monitor.steps, 0)
         if failures:
+            self.looking = 0
             yield self.program.watching.shown(args), failures
+        elif self.looking > 0 and self.left > 0 and self.loose is None:
+            self.looking -= 1
+            start = time.monotonic()
+            other = another(Loose(self.program, self.values))
+            self.left -= time.monotonic() - start
+            self.loose = (self.program.watching.shown(args), other) if other is not None else None
 
 
 def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
@@ -167,7 +181,7 @@ def main() -> None:
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
-    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values, request["share"])
+    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values, request["share"], request["vocabulary"])
     saying = threading.Lock()
     threading.Thread(target=watch, args=(trying, saying), daemon=True).start()
     for item in search(trying, claims):

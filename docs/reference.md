@@ -572,6 +572,20 @@ def sum_to(n: int) -> int:
 A `@ghost` function exists only for specifications. A `@lemma` is a function whose contract is a theorem and whose body is
 the proof; calling itself is the induction step.
 
+## Contracts that say too little
+
+A proof shows that a function does what its contract says, and no more. `sibon test` therefore also looks for other outcomes that
+the contract allows for the same arguments:
+
+```
+limiter.py:17:5: the contract of Limiter.left allows another outcome
+    Limiter.left(Limiter(limit=0, used=0)): returns 0; the contract also allows 1
+```
+
+Sometimes that is right, for example if any of several positions will do. Otherwise a clause is missing. Results, changed
+arguments and what is left behind by an exception are compared. The exit code stays 0. A function that a contract calls is not
+reported, because its body is a definition.
+
 ## Verdicts
 
 `sibon check FILE` exits with 0 if everything in the file, and everything that it relies on, is proved. With `--fast` it checks

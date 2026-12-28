@@ -18,6 +18,7 @@
 - If every class of a union has a method or a field, `x.name` works without `isinstance` or `match`.
 - More of `str`: `partition`, `ljust`, `zfill`, `title`, `splitlines` and others, a start and an end in every search, formats
   such as `f"{n:,}"`, and `s[::-1]`. Programs can raise `TypeError`, `LookupError`, `NotImplementedError` and `RuntimeError`.
+- `sibon test` shows where a contract says too little: a call, what it returns, and another result that the contract allows.
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 

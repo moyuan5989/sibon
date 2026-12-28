@@ -19,7 +19,8 @@ does not have; the message says what to write instead.
 4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
 5. Repeat until `sibon check --fast` exits 0.
 6. Run `sibon test FILE`: it calls every function with small and random arguments, and checks contracts,
-   invariants and measures. Fix what it finds before you try to prove anything.
+   invariants and measures. Fix what it finds before you try to prove anything. `the contract of f allows another outcome`
+   shows a wrong result that your contract would accept: add the clause that excludes it, unless both results are right.
 7. Run `sibon check --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
 
 | verdict | meaning | what to do |
@@ -137,11 +138,12 @@ from sibon import SPEC, decreases, ensures, invariant, requires
 def lower_bound(xs: tuple[int, ...], target: int) -> int:
     if SPEC:                                   # contract block: first statement of the function
         requires(all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs))))
-        ensures(lambda r: 0 <= r <= len(xs))
+        ensures(lambda r: 0 <= r <= len(xs) and all(x < target for x in xs[:r]) and all(x >= target for x in xs[r:]))
     lo, hi = 0, len(xs)
     while lo < hi:
         if SPEC:                               # loop block: first statement of the loop body
             invariant(0 <= lo <= hi <= len(xs))
+            invariant(all(x < target for x in xs[:lo]) and all(x >= target for x in xs[hi:]))
             decreases(hi - lo)
         mid = (lo + hi) // 2
         if xs[mid] < target:

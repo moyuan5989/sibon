@@ -423,6 +423,9 @@ class Program:
         self.name = name
         self.recursive = recursive
         self.given: Arguments = []
+        self.now: Arguments = []                                # the arguments after the last run, and how it ended
+        self.result: Any = None
+        self.error: Exception | None = None
         self.returned = False                                   # whether the last run returned normally
         self.stand_ins = StandIns(values or Values())
         tree = parse(src)
@@ -526,6 +529,7 @@ class Program:
             if capability_of(hint) is not None:                 # different parameters have different histories
                 now[i] = type(now[i])()
         self.returned = False
+        self.now, self.result, self.error = now, None, None
         self.monitor.begin(steps)
         self.monitor.running = True
         try:
@@ -566,6 +570,7 @@ class Program:
                 monitor.check_origin(earlier)
                 if not any(isinstance(earlier, r.exception) for r in contract.raises):
                     monitor.escaped(earlier)
+            self.error = error
             declared = [r for r in expected if isinstance(error, r.exception)]
             matches = [c for c in self.exceptions if isinstance(error, c)]
             kinds = [c.__name__ for c in matches if not any(d is not c and issubclass(d, c) for d in matches)]
@@ -579,6 +584,7 @@ class Program:
             outcome: tuple[str, Any] = "raises", type(error).__name__
         else:
             outcome = "returns", result
+            self.result = result
             what = f"returns {shown(result)}"
             self.returned = True
             self._arguments(now)

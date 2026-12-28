@@ -1,0 +1,99 @@
+"""Contracts that say too little: after a run, look for another outcome that the contract allows for the same arguments.
+
+A proof only shows that a function does what its contract says. If the contract of `largest` also allows 0 for `[3]`, then
+so does the proof. Contracts can be evaluated, so it is enough to try outcomes that are close to the real one.
+"""
+from __future__ import annotations
+
+import dataclasses
+import enum
+from collections.abc import Iterator, Sequence
+from itertools import chain, islice
+from typing import Any, cast
+
+from sibon.tool.replay.contract import Clause, shown
+from sibon.tool.replay.program import LIMITS, Program, Stop
+from sibon.tool.replay.values import NoValues, Values, capability_of, conforms
+
+OTHERS = 60                                     # outcomes to try after a run
+STEPS = 20_000                                  # to evaluate the contract for one of them
+
+
+def near(value: Any) -> Iterator[Any]:
+    """Values of the same type that are a little different. Wrong answers of programs often look like these."""
+    kind = cast(Any, type(value))
+    if kind is bool:
+        yield not value
+    elif isinstance(value, enum.Enum):
+        yield from (m for m in kind if m is not value)
+    elif kind is int:
+        yield from (0, value + 1, value - 1, -value)
+    elif kind is str:
+        yield from ("", value + "a", value[:-1], value[::-1])
+    elif kind in (list, tuple):
+        yield from (kind(), value[:-1], value[1:], value + value[-1:], value[::-1])
+        for i, item in enumerate(value):
+            yield from (kind([*value[:i], other, *value[i + 1:]]) for other in near(item))
+    elif kind is dict:
+        yield {}
+        for key, item in value.items():
+            yield {k: v for k, v in value.items() if k != key}
+            yield from ({**value, key: other} for other in near(item))
+            yield from ({**value, other: item} for other in near(key) if other not in value)
+    elif kind in (set, frozenset):
+        yield kind()
+        for item in value:
+            yield value - {item}
+            yield from (value | {other} for other in near(item))
+    elif dataclasses.is_dataclass(value):
+        for field in dataclasses.fields(value):
+            yield from (dataclasses.replace(cast(Any, value), **{field.name: other}) for other in near(getattr(value, field.name)))
+
+
+class Loose:
+    def __init__(self, program: Program, values: Values) -> None:
+        self.program = program
+        self.contract = program.watching
+        self.values = values
+        said = len(self.contract.ensures) - program.name.endswith(".__len__")       # that one always has a clause
+        self.applies = not any(capability_of(h) is not None for h in self.contract.hints) and (said > 0 or bool(self.contract.changed))
+
+    def other(self) -> str | None:
+        """What the contract allows as well after the last run, which broke nothing."""
+        program, contract = self.program, self.contract
+        before, now, result, error = program.given, program.now, program.result, program.error
+        clauses = contract.ensures if error is None else \
+            [r.then for r in contract.raises if isinstance(error, r.exception) and r.then is not None]
+        end = f"returns {shown(result)}" if error is None else f"raises {shown(error)}"
+        if error is None and contract.result is not type(None):
+            simple = (v for size in range(3) for v in self.values.of_size(contract.result, size))
+            for value in islice(chain(near(result), simple), OTHERS):
+                if value != result and self._allows(clauses, before, now, value):
+                    return f"{end}; the contract also allows {shown(value)}"
+        for i in contract.changed:
+            for value in islice(chain((before[i],), near(now[i])), OTHERS):         # first: nothing has changed
+                if value != now[i] and self._allows(clauses, before, [*now[:i], value, *now[i + 1:]], result if error is None else error):
+                    name = contract.params[i]
+                    return f"{f'{end} and ' if result is not None or error is not None else ''}leaves {name} = {shown(now[i])}" \
+                           f"; the contract also allows {name} = {shown(value)}"
+        return None
+
+    def _allows(self, clauses: Sequence[Clause], before: list[Any], now: list[Any], value: Any) -> bool:
+        contract, monitor = self.contract, self.program.monitor
+        if not all(map(conforms, now, contract.hints)) or not isinstance(value, Exception) and not conforms(value, contract.result):
+            return False
+        monitor.begin(STEPS)
+        monitor.running = True
+        try:
+            return all(c.holds(before, *now, value) for c in clauses) and not monitor.failures
+        except (Exception, Stop, *LIMITS):                      # a clause that is not defined allows nothing
+            return False
+        finally:
+            monitor.running = False
+
+
+def another(loose: Loose) -> str | None:
+    try:
+        return loose.other()
+    except NoValues:
+        return None

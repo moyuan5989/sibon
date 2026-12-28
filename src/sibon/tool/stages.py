@@ -1,6 +1,7 @@
 """The checker's stages in order. A stage runs only on files that the earlier ones accept."""
 from __future__ import annotations
 
+import ast
 import sys
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
@@ -14,6 +15,7 @@ from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
+from sibon.tool.surface.blocks import is_spec_block
 from sibon.tool.surface.link import load_imports, parts
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
@@ -63,7 +65,8 @@ def _writable(src: SourceFile, fix: Fix) -> bool:
 
 def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
     failures = tuple((replace(c, text=src.shown(c.text)), Counterexample(src.shown(e.call), src.shown(e.what))) for c, e in outcome.failures)
-    return replace(outcome, failures=failures, unfinished=None if outcome.unfinished is None else src.shown(outcome.unfinished))
+    loose = None if outcome.loose is None else Counterexample(src.shown(outcome.loose.call), src.shown(outcome.loose.what))
+    return replace(outcome, failures=failures, loose=loose, unfinished=None if outcome.unfinished is None else src.shown(outcome.unfinished))
 
 
 def _shown(src: SourceFile, report: Report) -> Report:
@@ -145,8 +148,11 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
-        outcomes = [_shown_outcome(src, o) for o in
-                    search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share) for n in names])]
+        used = {getattr(n, "id", getattr(n, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
+                for n in ast.walk(block)}
+        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n.split(".")[-1] in used)
+                                 for n in names])
+        outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")
                for n, fn in functions.items()}
     return skipped | dict(zip(names, outcomes, strict=True))
