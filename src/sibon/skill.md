@@ -180,7 +180,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 
 - Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, data
   classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field.
-- `@dataclass(frozen=True, slots=True)` is a value: change it with `replace(p, x=1)`. `@dataclass(slots=True)` can be
+- `@dataclass(frozen=True)` is a value: change it with `replace(p, x=1)`. `@dataclass` can be
   changed, has one owner like a list, and can have mutable fields: `items: list[int] = field(default_factory=list)`.
 - A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
   for every object: callers get it for free, and every change must keep it. A `@mutating` method can break it for a
@@ -268,7 +268,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S126 | S | name bound by for, except, with or case is used outside its block | use a fresh name for each such binding and do not use it after the block |  |
 | S127 | S | `case NAME:` captures instead of comparing | write the qualified constant, such as `case Color.RED:` | yes |
 | S128 | S | type not in the 2027 edition | use int, bool, str, tuple, frozenset, dataclasses, Enum, list, dict, set |  |
-| S129 | S | class form not in the subset | use @dataclass(slots=True) or @dataclass(frozen=True, slots=True) with no other option, Enum, Exception, Protocol or (Capability, Protocol); no class attributes | yes |
+| S129 | S | class form not in the subset | use @dataclass or @dataclass(frozen=True), with no other option than slots=True, Enum, Exception, Protocol or (Capability, Protocol); no class attributes |  |
 | S130 | S | `await` in expression position | `await` may only be a statement, the whole return value, or the whole right side of a plain assignment; split the statement | yes |
 | S131 | S | coroutine object stored or dropped | await the call directly, or write it directly in gather(...) or gather_all(...) |  |
 | S132 | S | asyncio API | use sibon.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep | yes |

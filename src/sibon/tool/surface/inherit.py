@@ -165,7 +165,7 @@ def _inherit(cls: Class) -> Iterator[Problem]:
             elif old is not None and base.contract_of(method.name) is not None and _parameters(old) != _parameters(method):
                 yield method, f"the contract of `{base.node.name}.{method.name}` applies here too, so the parameters must have the same names"
     if fields and _data(node) is None and (base is not None or cls.abc):
-        yield node, f"`{node.name}` declares fields, so it needs `@dataclass(slots=True)`"
+        yield node, f"`{node.name}` declares fields, so it needs `@dataclass`"
     cls.fields += fields
     for method in own:
         if "abstractmethod" in marks(method) and not cls.abc:
@@ -175,7 +175,7 @@ def _inherit(cls: Class) -> Iterator[Problem]:
         if one in cls.methods and other in cls.methods:
             yield node, f"`{node.name}` has `{one}` and `{other}`. Python asks a subclass on the right side first, so with a base a class has one of them"
     if (base is not None or cls.abc) and cls.plain and not cls.abstract:
-        yield node, f"`{node.name}` has objects, so it needs `@dataclass(slots=True)` or `@dataclass(frozen=True, slots=True)`"
+        yield node, f"`{node.name}` has objects, so it needs `@dataclass` or `@dataclass(frozen=True)`"
 
 
 def _is_frozen(cls: Class) -> bool:

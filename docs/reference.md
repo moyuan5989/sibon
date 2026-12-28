@@ -67,7 +67,7 @@ from dataclasses import dataclass, field, replace
 from sibon import SPEC, ensures, invariant, mutating, old, requires
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Point:
     x: int
     y: int
@@ -78,7 +78,7 @@ class Point:
         return replace(self, x=self.x + dx)
 
 
-@dataclass(slots=True)
+@dataclass
 class Stack:
     limit: int
     items: list[int] = field(default_factory=list)
@@ -129,7 +129,7 @@ class Shape(ABC):
         return self.area() <= limit
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Square(Shape):
     side: int
 
@@ -161,13 +161,13 @@ class Unit(Enum):
     KILO = "kg"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Weight:
     amount: int
     unit: Unit
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Pieces:
     count: int
 
@@ -225,7 +225,7 @@ from dataclasses import dataclass, field
 from sibon import SPEC, ensures, invariant, mutating, old
 
 
-@dataclass(slots=True)
+@dataclass
 class Stack[T]:
     items: list[T] = field(default_factory=list[T])
     count: int = 0

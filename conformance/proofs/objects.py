@@ -12,7 +12,7 @@ from sibon import SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implie
 type Nat = Annotated[int, Ge(0)]
 
 
-@dataclass(slots=True)
+@dataclass
 class Bucket:
     capacity: int
     tokens: int = 0
@@ -65,7 +65,7 @@ class Bucket:
         return added
 
 
-@dataclass(slots=True)
+@dataclass
 class Stack:
     items: list[int] = field(default_factory=list[int])
 
@@ -88,7 +88,7 @@ class Stack:
         return self.items.pop()
 
 
-@dataclass(slots=True)
+@dataclass
 class Ledger:
     """A running total next to the entries that it adds up."""
     entries: list[int]
@@ -114,7 +114,7 @@ class Ledger:
         return before
 
 
-@dataclass(slots=True)
+@dataclass
 class Stock:
     counts: dict[str, int] = field(default_factory=dict)
     sales: int = 0
@@ -139,7 +139,7 @@ class Stock:
         return True
 
 
-@dataclass(slots=True)
+@dataclass
 class Pair:
     left: Bucket
     right: Bucket
@@ -168,13 +168,13 @@ class Pair:
         return True
 
 
-@dataclass(slots=True)
+@dataclass
 class Node:
     value: int
     next: Node | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Span:
     start: int
     end: int
@@ -321,7 +321,7 @@ def swap(p: Mut[Pair]) -> None:
     p.left.tokens, p.right.tokens = p.right.tokens, p.left.tokens
 
 
-@dataclass(slots=True)
+@dataclass
 class Buffers:
     front: list[int]
     back: list[int]
@@ -337,7 +337,7 @@ def weight(n: int, name: str) -> int:
     return n if name == "a" else 0
 
 
-@dataclass(slots=True)
+@dataclass
 class Shelf:
     """The method changes a field that the invariant does not mention."""
     limit: int
@@ -358,7 +358,7 @@ def worth(coins: tuple[int, ...]) -> int:
     return sum(c for c in coins if c > 0)
 
 
-@dataclass(slots=True)
+@dataclass
 class Purse:
     """The invariant uses a function that only specifications can call."""
     coins: list[int] = field(default_factory=list[int])

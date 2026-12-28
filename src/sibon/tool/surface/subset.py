@@ -704,10 +704,7 @@ class SubsetChecker:
 
         if bases == []:
             if dataclass_dec is None:
-                self.report("S129", node, f"plain class `{node.name}`; use @dataclass(slots=True) or "
-                                          f"@dataclass(frozen=True, slots=True)")
-            elif not flag("slots"):
-                self.report("S129", dataclass_dec, f"`{node.name}` needs `slots=True`", self._slots_fix(dataclass_dec))
+                self.report("S129", node, f"plain class `{node.name}`; use `@dataclass` or `@dataclass(frozen=True)`")
             self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
             self._check_class_body(node, enum=False)
         elif len(bases) == 1 and self._is_exception(node, bases[0]):
@@ -725,8 +722,6 @@ class SubsetChecker:
         elif bases == ["Enum"]:
             self._check_class_body(node, enum=True)
         elif bases == ["ABC"] or node.name in self.classes:
-            if dataclass_dec is not None and not flag("slots"):
-                self.report("S129", dataclass_dec, f"`{node.name}` needs `slots=True`", self._slots_fix(dataclass_dec))
             self._check_dataclass_options(dataclass_dec, RECORD_OPTIONS)
             self._check_class_body(node, enum=False)
         elif bases in (["Protocol"], ["Capability", "Protocol"]):
@@ -761,16 +756,6 @@ class SubsetChecker:
                 self.report("S129", kw.value, f"`{kw.arg}=` takes `True` or `False`")
         for arg in dec.args:
             self.report("S129", arg, "dataclass options are given by keyword")
-
-    def _slots_fix(self, dec: ast.expr) -> Fix | None:
-        start, end = self.src.node_range(dec)
-        if isinstance(dec, ast.Call):
-            close = start + self.src.text[start:end].rstrip().rfind(")")
-            before = self.src.text[start:close].rstrip()
-            cut = start + len(before)
-            sep = "" if before.endswith("(") else " " if before.endswith(",") else ", "
-            return Fix("add slots=True", (Edit(cut, cut, f"{sep}slots=True"),))
-        return Fix("add slots=True", (Edit(end, end, "(slots=True)"),))
 
     def _check_class_names(self, node: ast.ClassDef) -> None:
         """Python looks up the names in a class body, but not those in its methods, among the names of the class first."""

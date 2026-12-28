@@ -121,7 +121,6 @@ REJECT: list[tuple[str, str, str]] = [
              "def f(c: Color) -> int:\n    match c:\n        case RED:\n            return 1\n", "capture pattern"),
     ("S128", "def f(x: bytearray) -> int:\n    return 0\n", "bytearray"),
     ("S129", "class Plain:\n    x: int\n", "plain class"),
-    ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass P:\n    x: int\n", "missing slots"),
     ("S129", "from dataclasses import dataclass\n@dataclass(slots=True)\nclass P:\n    count = 0\n", "class attribute"),
     ("S129", "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass E(Exception):\n    code: int\n",
              "frozen exception"),

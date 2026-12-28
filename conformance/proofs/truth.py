@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sibon import SPEC, Mut, Own, ensures, invariant, old
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Point:
     x: int
     label: str | None

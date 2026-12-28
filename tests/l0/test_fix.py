@@ -38,12 +38,6 @@ FIXES: list[tuple[str, str, str]] = [
      "def f(c: Color) -> int:\n    match c:\n        case RED:\n            return 1\n",
      "from enum import Enum\nclass Color(Enum):\n    RED = 1\nRED = Color.RED\n"
      "def f(c: Color) -> int:\n    match c:\n        case Color.RED:\n            return 1\n"),
-    ("S129",
-     "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass P:\n    x: int\n",
-     "from dataclasses import dataclass\n@dataclass(frozen=True, slots=True)\nclass P:\n    x: int\n"),
-    ("S129",
-     "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: int\n",
-     "from dataclasses import dataclass\n@dataclass(slots=True)\nclass P:\n    x: int\n"),
     ("S130",
      "async def a() -> int:\n    return 1\nasync def f() -> int:\n    x = await a() + await a()\n    return x\n",
      "async def a() -> int:\n    return 1\nasync def f() -> int:\n    awaited_1 = await a()\n"
