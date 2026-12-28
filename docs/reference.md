@@ -100,7 +100,7 @@ A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for 
 It is part of the specification: it can use `@ghost` functions, and executable code cannot call it.
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
-end.
+end. A `@staticmethod` has no `self` and is called as `Queue.make(...)`.
 
 There is no inheritance. Use a union.
 
@@ -145,6 +145,8 @@ def grams(q: Quantity, per_piece: int) -> int:
         case Pieces(count):
             return count * per_piece
 ```
+
+An Enum class can have methods, and `x is Unit.GRAM` means the same as `x == Unit.GRAM`.
 
 A `match` covers every case; a missing one is an error. `isinstance(x, C)` and `x is not None` narrow a type.
 

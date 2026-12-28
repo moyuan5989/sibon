@@ -73,6 +73,7 @@ def _erase(typed: TypedModule) -> TypedModule:
     module = replace(
         m, functions=functions(m.functions),
         records={n: replace(r, fields=params(r.fields), methods=functions(r.methods)) for n, r in m.records.items()},
+        enums={n: replace(e, methods=functions(e.methods)) for n, e in m.enums.items()},
         capabilities={n: replace(c, methods=functions(c.methods)) for n, c in m.capabilities.items()},
         exceptions={n: e if e.fields is None else replace(e, fields=params(e.fields)) for n, e in m.exceptions.items()},
         constants={n: erased(t) for n, t in m.constants.items()})

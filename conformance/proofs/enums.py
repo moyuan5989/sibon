@@ -1,5 +1,7 @@
 # sibon: 2027
 """Enumerations: every function is proved."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -10,6 +12,22 @@ class Light(Enum):
     RED = "red"
     GREEN = "green"
     AMBER = "amber"
+
+    def stops(self) -> bool:
+        if SPEC:
+            ensures(lambda r: r == (self != Light.GREEN))
+        return self is Light.RED or self is Light.AMBER
+
+    def next(self, times: int = 1) -> Light:
+        if SPEC:
+            ensures(lambda r: r == self if times <= 0 else True)
+        return self if times <= 0 else Light.start() if self is Light.AMBER else after(self)
+
+    @staticmethod
+    def start() -> Light:
+        if SPEC:
+            ensures(lambda r: r == Light.RED)
+        return Light.RED
 
 
 class Level(Enum):
@@ -78,3 +96,9 @@ def lit(lamps: tuple[Lamp, ...], light: Light) -> int:
         if lamp.light == light:
             n += 1
     return n
+
+
+def waits(lights: tuple[Light, ...]) -> int:
+    if SPEC:
+        ensures(lambda r: (r == 0) == all(x == Light.GREEN for x in lights))
+    return sum(1 for x in lights if x.stops())

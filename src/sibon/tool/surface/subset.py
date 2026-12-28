@@ -804,7 +804,9 @@ class SubsetChecker:
             self.report("C206", node, "a comparison chain must go in one direction: only < and <=, or only > and >=")
         for op, left, right in zip(node.ops, operands, operands[1:]):
             none_side = any(isinstance(e, ast.Constant) and e.value is None for e in (left, right))
-            if isinstance(op, (ast.Is, ast.IsNot)) and not none_side:
+            # `x is Color.RED` compares members of an Enum class. The types tell.
+            member = len(node.ops) == 1 and any(isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) for e in (left, right))
+            if isinstance(op, (ast.Is, ast.IsNot)) and not none_side and not member:
                 edit = fixes.operator_gap_edit(self.src, left, right, {"is not": "!=", "is": "=="})
                 fix = Fix("compare values", (edit,)) if edit is not None else None
                 self.report("S111", node, "`is` compares object identity", fix)

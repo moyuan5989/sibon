@@ -179,6 +179,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
   for every object: callers get it for free, and every change must keep it. A `@mutating` method can break it for a
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
+- A `@staticmethod` has no `self`; call it through the class: `Money.of(3)`. An Enum class can have methods too.
 - `def last[T](xs: list[T]) -> T | None` works for every immutable type without None. Code can store, copy and compare
   a `T`, and nothing else; take a `Callable[[T], int]` for the rest.
 - `class Stack[T]:` with `@dataclass` works in the same way. Make one with `Stack[int]()`; `Stack` alone is enough where the
@@ -227,8 +228,8 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S107 | S | ambient authority | use trace(...) for debugging output, or take a capability parameter | yes |
 | S108 | S | `SPEC` used outside `if SPEC:` | import SPEC from sibon under its own name and use it only as `if SPEC:` without `else` |  |
 | S109 | S | a name of the language is shadowed | choose another name |  |
-| S110 | S | `global`, `nonlocal` or `del` | pass state as a Mut parameter; let a name go out of scope instead of deleting it |  |
-| S111 | S | `is` compares identity | use `==`; `is` is only for `None` | yes |
+| S110 | S | `global`, `nonlocal`, or `del` of a name | pass state as a Mut parameter; let a name go out of scope instead of deleting it |  |
+| S111 | S | `is` compares identity | use `==`; `is` is only for `None` and members of an Enum class | yes |
 | S112 | S | lambda outside an argument position | write the lambda directly as a call argument, or use a named top-level function |  |
 | S113 | S | default argument is not an immutable constant | use a constant such as `()` or `None`, and create the value inside the function | yes |
 | S114 | S | `[x] * n` with a mutable element shares one object n times | `[x for _ in range(n)]` | yes |
@@ -252,7 +253,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S132 | S | asyncio API | use sibon.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep | yes |
 | S133 | S | malformed gather or gather_all | gather takes 2 to 6 calls; gather_all takes one generator expression of calls and limit >= 1 |  |
 | S134 | S | lambda in a gather_all generator captures the generator's variable | pass the value as an ordinary argument instead of capturing it |  |
-| S138 | S | decorator not in the subset | use only dataclass, mutating, invariant, ghost, lemma, opaque, transparent and trusted |  |
+| S138 | S | decorator not in the subset | use only dataclass, staticmethod, mutating, invariant, ghost, lemma, opaque, transparent and trusted |  |
 | S139 | S | `Mut` parameter or `@mutating` self is rebound | the caller would not see the new object; use `xs.clear()` then `xs.extend(...)` | yes |
 | S140 | S | wrong name for an expression in a contract | a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else |  |
 | C201 | C | `== None` | `is None` | yes |

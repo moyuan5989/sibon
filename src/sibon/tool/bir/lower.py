@@ -15,7 +15,7 @@ from sibon.tool.types.check import TypedModule
 from sibon.tool.types.exprs import is_none
 from sibon.tool.types.symbols import Function, ParamInfo, defaults_of, field_defaults, int_literal, loop_counter
 from sibon.tool.types.ty import (
-    UNKNOWN, Cap, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
+    UNKNOWN, Cap, Choice, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
 )
 
 type Reading = Literal["ro", "move", "take"]
@@ -24,7 +24,7 @@ _OPERATORS: dict[type[ast.AST], str] = {
     ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.FloorDiv: "floordiv", ast.Mod: "mod", ast.Pow: "pow",
     ast.BitOr: "or", ast.BitAnd: "and", ast.BitXor: "xor", ast.LShift: "lshift", ast.RShift: "rshift",
     ast.Invert: "invert", ast.USub: "neg", ast.UAdd: "pos", ast.Eq: "eq", ast.NotEq: "ne", ast.Lt: "lt", ast.LtE: "le",
-    ast.Gt: "gt", ast.GtE: "ge",
+    ast.Gt: "gt", ast.GtE: "ge", ast.Is: "eq", ast.IsNot: "ne",
 }
 _SWAP_INDEX = (ast.Add, ast.Sub, ast.Mult)
 # Builtin methods whose arguments become part of the receiver or of the result.
@@ -305,7 +305,7 @@ class Lowerer:
                                   skip if conjunction else more, self.span(first)))
 
     def comparison(self, expr: ast.Compare) -> ir.Value:
-        if len(expr.ops) == 1 and isinstance(expr.ops[0], (ast.Is, ast.IsNot)):
+        if len(expr.ops) == 1 and isinstance(expr.ops[0], (ast.Is, ast.IsNot)) and (is_none(expr.left) or is_none(expr.comparators[0])):
             left, right = expr.left, expr.comparators[0]
             test = self.operation("isinstance", self.value(right if is_none(left) else left), names=("None",))
             if isinstance(expr.ops[0], ast.Is):
@@ -551,7 +551,7 @@ class Lowerer:
     def method_name(self, func: ast.Attribute) -> str:
         ty = self.type_of(func.value)
         match ty:
-            case Record(name) | Cap(name):
+            case Record(name) | Choice(name) | Cap(name):
                 return f"{name}.{func.attr}"
             case SeqView():
                 return f"tuple.{func.attr}"
@@ -563,9 +563,12 @@ class Lowerer:
                 return f"{runtime_class(ty)}.{func.attr}"
 
     def method_call(self, expr: ast.Call, func: ast.Attribute) -> ir.Value:
+        if func.value not in self.types and isinstance(func.value, ast.Name):
+            fn = self.module.everything[f"{func.value.id}.{func.attr}"]             # a static method
+            return ir.Call(fn.name, tuple(self.arguments(expr, fn.params, defaults_of(fn))), self.asserts or not fn.raises)
         base = self.type_of(func.value)
         name = self.method_name(func)
-        if isinstance(base, (Record, Cap)):
+        if isinstance(base, (Record, Choice, Cap)):
             fn = self.module.everything[name]
             receiver = self.argument(func.value, fn.params[0])
             return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts or not fn.raises)

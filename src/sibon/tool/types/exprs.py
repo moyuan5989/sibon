@@ -407,7 +407,7 @@ class Expressions:
                 self.report("S417", expr, f"the method `{expr.attr}` can only be called or passed to a `Callable` "
                                           f"parameter")
                 return UNKNOWN
-        elif expr.attr in table.methods(base):
+        elif expr.attr in (self.module.enums[base.name].methods if isinstance(base, Choice) else table.methods(base)):
             self.report("S417", expr, f"the method `{expr.attr}` can only be called or passed to a `Callable` parameter")
             return UNKNOWN
         self._no_member(expr, base)
@@ -421,7 +421,8 @@ class Expressions:
             self.report("S414", expr, f"`{expr.attr}` is a field of `{show(base)}`, not a method")
         else:
             known = sorted(self.module.records[base.name].methods) + [f.name for f in self.module.records[base.name].fields] \
-                if isinstance(base, Record) else ["name", "value"] if isinstance(base, Choice) else [*table.methods(base)]
+                if isinstance(base, Record) else [*sorted(self.module.enums[base.name].methods), "name", "value"] \
+                if isinstance(base, Choice) else [*table.methods(base)]
             listed = f"; it has {', '.join(known)}" if known else ""
             self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}`{listed}")
 
@@ -648,6 +649,11 @@ class Expressions:
 
     def _compare(self, expr: ast.Compare) -> tuple[State | None, State | None]:
         operands = [expr.left, *expr.comparators]
+        if len(expr.ops) == 1 and isinstance(expr.ops[0], (ast.Is, ast.IsNot)) and not is_none(expr.left) and not is_none(operands[1]):
+            if not any(isinstance(self.enum_member(e), Member) for e in operands):
+                self.report("S111", expr, "`is` compares object identity")
+            self._equality(expr, *operands)
+            return self.state, self.state
         if len(expr.ops) == 1 and isinstance(expr.ops[0], (ast.Is, ast.IsNot)):
             subject = operands[1] if is_none(operands[0]) else operands[0]
             ty = self.infer(subject)
@@ -1348,8 +1354,8 @@ class Expressions:
         base = self.infer(expr.value)
         if isinstance(base, Unknown):
             return want or UNKNOWN
-        if isinstance(base, Record) and expr.attr in self.module.records[base.name].methods:
-            fn = self.module.records[base.name].methods[expr.attr]
+        fn = self.methods_of(base).get(expr.attr)
+        if fn is not None and not fn.static:
             self.calls.setdefault(self.function_name, set()).add(fn.name)
             self.mentions.append((self.function_name, fn.name, expr))
             if fn.params and fn.params[0].mode != "ro":
@@ -1375,17 +1381,35 @@ class Expressions:
         own = [p.ty for p in method.params if not p.optional]
         return self._function_types(expr, own, method.result, params, want)
 
+    def methods_of(self, ty: Ty) -> Mapping[str, Function]:
+        """The methods that the module defines for a class with fields or members."""
+        return self.module.records[ty.name].methods if isinstance(ty, Record) else self.module.enums[ty.name].methods \
+            if isinstance(ty, Choice) else {}
+
+    def _class_method(self, func: ast.Attribute) -> Function | None:
+        """The method that `Money.parse` names, if `Money` is a class."""
+        if not isinstance(func.value, ast.Name) or self.is_variable(func.value.id):
+            return None
+        info = self.module.records.get(func.value.id) or self.module.enums.get(func.value.id)
+        return info.methods.get(func.attr) if info is not None else None
+
     def _method_call(self, expr: ast.Call, func: ast.Attribute, statement: bool) -> Ty:
+        named = self._class_method(func)
+        if named is not None and named.static:
+            return self.call_function(expr, named, statement)
+        if named is not None:
+            assert isinstance(func.value, ast.Name)
+            self.report("S414", func, f"`{func.attr}` needs an object: write `x.{func.attr}(...)` for a `{func.value.id}`, or mark it `@staticmethod`")
+            self._infer_arguments(expr)
+            return UNKNOWN
         if self._is_iterator_call(expr):
             ty = self._iterator(expr)
             if ty != UNKNOWN:
                 self._iterator_as_value(expr)
             return UNKNOWN
         base = self.infer(func.value)
-        if isinstance(base, Record):
-            info = self.module.records[base.name]
-            if func.attr in info.methods:
-                return self._own_method(expr, func, info.methods[func.attr], statement)
+        if (own := self.methods_of(base).get(func.attr)) is not None:
+            return self._own_method(expr, func, own, statement)
         if isinstance(base, Cap) and func.attr in self.module.capabilities[base.name].methods:
             return self.call_function(expr, self.module.capabilities[base.name].methods[func.attr], statement, receiver=func.value)
         method = table.methods(base).get(func.attr)
@@ -1413,6 +1437,10 @@ class Expressions:
         return method.result
 
     def _own_method(self, expr: ast.Call, func: ast.Attribute, fn: Function, statement: bool) -> Ty:
+        if fn.static:
+            self.report("S414", func, f"`{fn.name}` is static; call it as `{fn.name}(...)`")
+            self._infer_arguments(expr)
+            return UNKNOWN
         changes = any(p.mode == "mut" for p in fn.params[:1])
         if changes and not self.ghost and not self.is_place(func.value):
             self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable, a field or "
@@ -1458,7 +1486,7 @@ class Expressions:
     def _same_functions(self, source: ast.GeneratorExp, call: ast.Call, fn: Function) -> None:
         """All calls of a `gather_all` get the same function values."""
         targets = {n.id for g in source.generators for n in ast.walk(g.target) if isinstance(n, ast.Name)}
-        params = fn.params[isinstance(call.func, ast.Attribute):]
+        params = fn.params[isinstance(call.func, ast.Attribute) and not fn.static:]
         given = [*zip(params, call.args)] + [(p, kw.value) for kw in call.keywords for p in params if p.name == kw.arg]
         for param, arg in given:
             if isinstance(param.ty, Fn) and not isinstance(arg, ast.Lambda) \
@@ -1470,9 +1498,11 @@ class Expressions:
         """The function or the method of the module that a call names."""
         if isinstance(expr.func, ast.Name):
             return self.module.functions.get(expr.func.id)
-        base = self.expr_types.get(expr.func.value) if isinstance(expr.func, ast.Attribute) else None
-        return self.module.everything.get(f"{base.name}.{expr.func.attr}") \
-            if isinstance(expr.func, ast.Attribute) and isinstance(base, (Cap, Record)) else None
+        if not isinstance(expr.func, ast.Attribute):
+            return None
+        base = self.expr_types.get(expr.func.value)
+        return self.module.everything.get(f"{base.name}.{expr.func.attr}") if isinstance(base, (Cap, Choice, Record)) \
+            else self._class_method(expr.func)
 
     def _method_arguments(self, expr: ast.Call, method: table.Method) -> None:
         positional = [p for p in method.params if p.name is None]

@@ -103,7 +103,7 @@ class Executor:
         self.refined = context.refined_locals(function)
         self.where = context.nowhere                    # the statement that is executed
         fn = context.functions.get(function)
-        own = fn is not None and "." in function and (fn.invariant or fn.procedure and fn.params[0].mode == "mut")
+        own = fn is not None and "." in function and not fn.static and (fn.invariant or fn.procedure and fn.params[0].mode == "mut")
         self.owner = fn.params[0] if fn is not None and own else None       # an object whose invariants can be broken here
         self.unfolding = unfolding or {}
         self.depth = 0

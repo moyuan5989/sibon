@@ -58,7 +58,7 @@ LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 REFINING = frozenset({"Annotated", "Literal"})     # what restricts the values of a type
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
 SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
-METHOD_DECORATORS = frozenset({"mutating", "invariant"})
+METHOD_DECORATORS = frozenset({"mutating", "invariant", "staticmethod"})
 
 
 LONGEST_INSTANCE = 300          # the length of its name
@@ -118,6 +118,7 @@ class Function:
     partial: bool = False           # it has a precondition or a refined parameter
     invariant: bool = False         # what holds for every object of its class
     is_async: bool = False
+    static: bool = False            # a method without `self`
     supported: bool = True
     types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one kind of call
     origin: str | None = None       # the generic function that this is an instance of
@@ -192,6 +193,7 @@ class EnumInfo:
     name: str
     node: ast.ClassDef
     members: dict[str, Member]
+    methods: dict[str, Function] = field(default_factory=dict[str, Function])
 
     @property
     def ty(self) -> Choice:
@@ -235,7 +237,7 @@ class Module:
     @property
     def everything(self) -> dict[str, Function]:
         """The functions, their instances, and the methods."""
-        classes: list[RecordInfo | CapabilityInfo] = [*self.records.values(), *self.capabilities.values()]
+        classes: list[RecordInfo | EnumInfo | CapabilityInfo] = [*self.records.values(), *self.enums.values(), *self.capabilities.values()]
         return self.functions | {m.name: m for info in classes for m in info.methods.values()}
 
 
@@ -351,7 +353,7 @@ class Collector:
         for name in self._alias_nodes:
             self._alias(name)
         for cls in classes:
-            if cls.name not in self.module.capabilities:
+            if cls.name not in self.module.capabilities and cls.name not in self.module.enums:
                 self._collect_fields(cls)
         for _, name in self._open:                              # it grows
             self._fill(name)
@@ -359,7 +361,7 @@ class Collector:
         for fn in functions:
             self.module.functions[fn.name] = self._signature(fn, None)
         for cls in classes:
-            info = self.module.records.get(cls.name) or self.module.capabilities.get(cls.name)
+            info = self.module.records.get(cls.name) or self.module.enums.get(cls.name) or self.module.capabilities.get(cls.name)
             if info is not None:
                 self._collect_methods(info)
         self._ready = True
@@ -478,6 +480,7 @@ class Collector:
             return
         elif [self.module.vocabulary.get(b) for b in bases] == ["Enum"]:
             self.module.enums[node.name] = EnumInfo(node.name, node, self._members(node))
+            classes.append(node)
             return
         elif [self.module.vocabulary.get(b) for b in bases] == ["Capability", "Protocol"]:
             self.module.capabilities[node.name] = CapabilityInfo(node.name, node)
@@ -492,8 +495,6 @@ class Collector:
         """The members of an `Enum` class. Two with equal values would be the same object."""
         found: dict[str, Member] = {}
         for stmt in node.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.reporter.later(stmt, "methods of Enum classes", "write a function")
             if not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
                 continue
             name = stmt.targets[0].id
@@ -640,13 +641,14 @@ class Collector:
             else ast.Call(factory, [], [])
         return ast.copy_location(made, call)
 
-    def _collect_methods(self, info: RecordInfo | CapabilityInfo) -> None:
+    def _collect_methods(self, info: RecordInfo | EnumInfo | CapabilityInfo) -> None:
         for stmt in info.node.body:
             if isinstance(info, CapabilityInfo) and isinstance(stmt, ast.AnnAssign):
                 self.report("S404", stmt, "a capability has methods and no fields; its state belongs to the host")
             if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if stmt.name in info.methods or isinstance(info, RecordInfo) and info.field_type(stmt.name) is not None:
+            if stmt.name in info.methods or isinstance(info, RecordInfo) and info.field_type(stmt.name) is not None \
+                    or isinstance(info, EnumInfo) and stmt.name in (*info.members, "name", "value"):
                 self.report("S403", stmt, f"`{info.name}` already has a member `{stmt.name}`")
             with self.naming(info.type_names if isinstance(info, RecordInfo) else {}):
                 made = self._signature(stmt, info.ty)
@@ -694,14 +696,14 @@ class Collector:
         """A copy of a generic function for some types."""
         return self._signature(copy.deepcopy(fn.node), None, name, types)
 
-    def _signature(self, node: FunctionNode, owner: Record | Cap | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
+    def _signature(self, node: FunctionNode, owner: Record | Choice | Cap | None, instance: str | None = None, types: tuple[Ty, ...] = ()) -> Function:
         types = types or self._type_parameters(node)
         own = dict(zip([p.name for p in node.type_params if isinstance(p, ast.TypeVar)], types, strict=True))
         with self.naming({**self.type_names, **own}):
             made = self._function(node, owner)
         return replace(made, types=types, name=instance or made.name, origin=node.name if instance is not None else None)
 
-    def _function(self, node: FunctionNode, owner: Record | Cap | None) -> Function:
+    def _function(self, node: FunctionNode, owner: Record | Choice | Cap | None) -> Function:
         name = node.name if owner is None else f"{owner.name}.{node.name}"
         unsupported = "generic methods" if node.type_params and owner is not None else None
         decorators = decorator_names(node)
@@ -710,7 +712,9 @@ class Collector:
                 unsupported = f"`@{decorator}`" if decorator not in METHOD_DECORATORS else f"`@{decorator}` on a function"
         is_async = isinstance(node, ast.AsyncFunctionDef)
         lemma, trusted, mutating = "lemma" in decorators, "trusted" in decorators, "mutating" in decorators
-        ghost = lemma or "ghost" in decorators
+        ghost, static = lemma or "ghost" in decorators, "staticmethod" in decorators
+        if static and isinstance(owner, Record) and owner.args:
+            unsupported = "static methods of generic classes"
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
         if trusted and is_async:
@@ -722,7 +726,7 @@ class Collector:
         first_default = len(args.posonlyargs) + len(args.args) - len(args.defaults)
         params: list[ParamInfo] = []
         for index, arg in enumerate(args.posonlyargs + args.args):
-            if index == 0 and owner is not None:
+            if index == 0 and owner is not None and not static:
                 if arg.annotation is not None:
                     self.report("S404", arg, f"write `{arg.arg}` without an annotation; `@mutating` says that the method changes its object")
                 params.append(ParamInfo(arg.arg, owner, "mut" if mutating else "ro"))
@@ -733,7 +737,7 @@ class Collector:
         for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
             ty, mode = self._parameter_type(arg)
             params.append(ParamInfo(arg.arg, ty, mode, default is not None, keyword_only=True))
-        if owner is not None and not args.posonlyargs + args.args:
+        if owner is not None and not static and not args.posonlyargs + args.args:
             self.report("S404", node, "a method needs a `self` parameter")
         if node.returns is None:
             self.report("S404", node, f"`{node.name}` needs a return annotation")
@@ -752,16 +756,19 @@ class Collector:
             self.report("S424", node, "a lemma returns None")
         if ghost and (is_async or any(p.mode != "ro" or isinstance(p.ty, Cap) for p in params)):
             self.report("S424", node, "a ghost function is not async and has no Mut, Own or capability parameter")
-        if mutating and isinstance(owner, Record) and not owner.mutable:
-            self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return `replace(self, ...)`")
+        if static and (mutating or "invariant" in decorators):
+            self.report("S424", node, "a static method has no `self`, so it is neither `@mutating` nor an invariant")
+        if mutating and (isinstance(owner, Choice) or isinstance(owner, Record) and not owner.mutable):
+            self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return "
+                                         f"{'another member' if isinstance(owner, Choice) else '`replace(self, ...)`'}")
         block = contract_block(node)
-        if "invariant" in decorators and (mutating or ghost or is_async or len(params) != 1 or result != BOOL or block is not None):
-            self.report("S424", node, "a class invariant takes only `self`, returns `bool`, and has no contract")
+        if "invariant" in decorators and (isinstance(owner, Choice) or mutating or ghost or is_async or len(params) != 1 or result != BOOL or block is not None):
+            self.report("S424", node, "a class invariant belongs to a class with fields, takes only `self`, returns `bool`, and has no contract")
         clauses = {s.value.func.id for s in block.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
         return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined,
-                        "invariant" in decorators, is_async)
+                        "invariant" in decorators, is_async, static)
 
     def _check_declaration(self, node: FunctionNode, decorators: Sequence[str]) -> None:
         """A method of a capability has a contract, and a body that never runs."""

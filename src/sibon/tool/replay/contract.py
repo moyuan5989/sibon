@@ -75,7 +75,7 @@ class Contract:
         self.params = parameters(node)
         self.keywords = [a.arg for a in node.args.kwonlyargs]
         hints = typing.get_type_hints(self.function, self.namespace, include_extras=True)
-        if owner:
+        if owner and not decorated(node, "staticmethod"):
             cls: Any = namespace[owner]
             cls = cls[cls.__type_params__] if cls.__type_params__ else cls
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
