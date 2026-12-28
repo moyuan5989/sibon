@@ -25,11 +25,12 @@ _START = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[
 
 @dataclass(frozen=True, slots=True)
 class Task:
-    """`claims`: what to refute. None: anything that is wrong."""
+    """`claims`: what to refute. None: anything that is wrong. `share`: do only one run in so many."""
     function: str
     recursive: tuple[str, ...]
     claims: tuple[Claim, ...] | None = None
     run_trusted: bool = False
+    share: int = 1
 
 
 @dataclass(frozen=True, slots=True)

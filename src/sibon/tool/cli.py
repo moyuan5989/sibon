@@ -139,7 +139,9 @@ def _check(args: argparse.Namespace) -> int:
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
     counts = Counter(r.verdict for _, r in reports)
-    return ", ".join(f"{n} {v}" for v, n in counts.items()) or "none"
+    found = sum(bool(r.inferred) for _, r in reports)
+    note = f" ({found} with clauses that the checker found; `--suggest` shows them)" if found else ""
+    return ", ".join(f"{n} {v}{note if v == 'proved' else ''}" for v, n in counts.items()) or "none"
 
 
 def dependencies(sources: Sequence[SourceFile], reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
@@ -228,7 +230,8 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
            "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on,
            "trusts": report.trusts, "tried": report.tried, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
-           "assumptions": [asdict(s) for s in report.assumed]}
+           "assumptions": [asdict(s) for s in report.assumed],
+           "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
     for item in report.open:
         yield {"schema": "sibon.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
                "span": asdict(item.goal.span), "clause": item.goal.text,

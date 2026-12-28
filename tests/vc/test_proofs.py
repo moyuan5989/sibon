@@ -238,8 +238,10 @@ def f(s: str) -> int:
 """, {"no ValueError"}),
     "a loop without a measure": ("""\
 def f(n: int) -> int:
-    while n > 0:
+    going = True
+    while going:
         n -= 1
+        going = n > 0
     return n
 """, {"termination"}),
     "a measure that can be negative": ("""\

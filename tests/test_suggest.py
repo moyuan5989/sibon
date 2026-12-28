@@ -187,6 +187,85 @@ def f(xs: list[int]) -> int:
     assert given is None or not [c.clause for c in given.clauses if c.clause.startswith("decreases")]
 
 
+COUNTERS = {
+    "a counter": ("""\
+def f(xs: list[int]) -> int:
+    i = 0
+    n = 0
+    while i < len(xs):
+        if xs[i] > 0:
+            n += 1
+        i += 1
+    return n
+""", ((8, "decreases(len(xs) - i)"), (8, "invariant(i >= 0)"))),
+    "two ends": ("""\
+def f(xs: list[int]) -> bool:
+    lo, hi = 0, len(xs) - 1
+    while lo < hi:
+        if xs[lo] != xs[hi]:
+            return False
+        lo += 1
+        hi -= 1
+    return True
+""", ((7, "decreases(hi - lo)"), (7, "invariant(hi <= len(xs) - 1)"), (7, "invariant(lo >= 0)"))),
+    "a quotient": ("""\
+def f(n: int) -> int:
+    k = 0
+    while n >= 10:
+        n //= 10
+        k += 1
+    return k
+""", ((7, "decreases(n - 10 + 1)"),)),
+}
+
+
+@pytest.mark.parametrize("name", COUNTERS)
+def test_simple_loops_need_no_clauses(name: str) -> None:
+    text, clauses = COUNTERS[name]
+    src = SourceFile("program.py", HEADER + text)
+    (report,) = prove(src, ["f"])
+    assert (report.verdict, report.open, report.inferred) == ("proved", (), clauses)
+
+
+@pytest.mark.parametrize("change", [
+    ("i < len(xs)", "i <= len(xs)"), ("i = 0", "i = -1"), ("i += 1", "i += 0"), ("n += 1", "continue"), ("xs[i]", "xs[i + 1]"),
+])
+def test_nothing_is_inferred_for_a_wrong_loop(change: tuple[str, str]) -> None:
+    text = HEADER + COUNTERS["a counter"][0]
+    (report,) = prove(SourceFile("program.py", text.replace(*change, 1)), ["f"])
+    assert report.verdict != "proved" and not report.inferred
+
+
+def test_a_precondition_is_never_inferred() -> None:
+    """`f` is right for every list that is not empty."""
+    (report,) = prove(SourceFile("program.py", HEADER + """\
+def f(xs: list[int]) -> int:
+    best = xs[0]
+    i = 1
+    while i < len(xs):
+        best = max(best, xs[i])
+        i += 1
+    return best
+"""), ["f"])
+    assert report.verdict == "refuted" and not report.inferred
+
+
+def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "counts.py"
+    file.write_text(HEADER + COUNTERS["a counter"][0] + "\n\ndef g(xs: list[int]) -> int:\n    return f(xs) + 1\n")
+    assert [(r.function, r.relies_on) for r in prove(SourceFile(str(file), file.read_text()), ["f", "g"])] == [("f", ()), ("g", ())]
+    assert main(["check", "--level", "L3", str(file)]) == 0
+    assert "2 proved (1 with clauses that the checker found; `--suggest` shows them)" in capsys.readouterr().err
+    assert main(["check", "--level", "L3", "--json", str(file)]) == 0
+    records = {r["function"]: r["inferred"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert records == {"counts.f": [{"line": 8, "clause": "decreases(len(xs) - i)"}, {"line": 8, "clause": "invariant(i >= 0)"}], "counts.g": []}
+    assert main(["check", "--level", "L3", "--suggest", str(file)]) == 0
+    assert capsys.readouterr().out == f"""{file}:8:1: add to this loop: decreases(len(xs) - i)
+{file}:8:1: add to this loop: invariant(i >= 0)
+    the checker proves these, and with them f
+"""
+
+
 def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "total.py"
     file.write_text(HEADER + LOOPS["a sum"][0])

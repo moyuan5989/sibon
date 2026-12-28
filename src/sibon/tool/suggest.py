@@ -9,10 +9,10 @@ from __future__ import annotations
 import ast
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sibon.tool.diag import Diagnostic
-from sibon.tool.guess import Facts, clauses, for_function, for_loop, loops, measure, parsed, promises, tidy
+from sibon.tool.guess import Facts, bounds, clauses, for_function, for_loop, loops, measure, parsed, promises, tidy
 from sibon.tool.replay.failure import Claim
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile
@@ -23,6 +23,7 @@ from sibon.tool.vc.execute import Goal
 from sibon.tool.vc.verify import Report
 
 SECONDS = 20                                    # for one function
+ROUNDS = 16                                     # of proofs, for the clauses that are found without being asked for
 MANY = 120                                      # guesses for one place
 
 
@@ -113,15 +114,40 @@ class Advice:
     """Clauses to add. `left`: how many goals of the function are still open with them."""
     clauses: tuple[Suggestion, ...]
     left: int
+    applied: SourceFile | None = None           # the module with them
 
 
-def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages) -> Advice:
-    """Clauses that hold and with which more is proved about a function that no run breaks."""
+def infer(src: SourceFile, typed: TypedModule, report: Report, stages: Stages) -> Report:
+    """The verdict on a function with measures and bounds that its loops lack, if it is proved with them.
+
+    The verifier decides about the function with the clauses in it, as if they had been written. A verdict must not
+    depend on how fast the machine is, so the search counts proofs and not seconds.
+    """
+    advice = suggest(src, typed, report, stages, simple=True)
+    if advice.left or not advice.clauses:
+        return report
+    text = advice.applied
+    assert text is not None
+    proved = next(r for r in stages.verify(text, [report.function]) if r.function == report.function)
+    if proved.verdict != "proved":
+        return report
+    return replace(report, verdict="proved", open=(), goals=proved.goals, tried=0, inferred=tuple((s.line, s.clause) for s in advice.clauses))
+
+
+def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages, simple: bool = False) -> Advice:
+    """Clauses that hold and with which more is proved about a function that no run breaks. `simple`: only measures and
+    bounds of loops, and only if they complete the proof.
+    """
     end = time.monotonic() + SECONDS
+    rounds = 0
+
+    def late() -> bool:
+        return rounds >= ROUNDS if simple else time.monotonic() > end
+
     nothing = Advice((), len(report.open))
     base = _imported(src)
     added = len(base.lines) - len(src.lines)
-    guesses = _guesses(base, typed, report, added)
+    guesses = _guesses(base, typed, report, added, simple)
     if not guesses:
         return nothing
     functions = [report.function, *dict.fromkeys(g.suggestion.function for g in guesses if g.suggestion.function != report.function)]
@@ -132,11 +158,13 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages)
 
     def proofs(kept: Sequence[_Guess]) -> tuple[int, list[_Guess]]:
         """How many goals of the function are open, and the guesses that are proved."""
+        nonlocal rounds
+        rounds += 1
         text, lines = _with(base, kept)
         found = stages.verify(text, functions)
         silent = {r.function for r in found if r.verdict == "unsupported"}
         if silent & {report.function, *(g.suggestion.function for g in kept)}:      # no goals, so nothing is proved
-            if len(kept) < 2 or time.monotonic() > end:
+            if len(kept) < 2 or late():
                 return len(report.open), []
             half = len(kept) // 2
             return len(report.open), [g for part in (kept[:half], kept[half:]) for g in proofs(part)[1]]
@@ -157,25 +185,27 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages)
     outcomes = stages.run(text, functions)
     guesses = without(lines.of(claim) for o in outcomes.values() for claim, _ in o.failures)
     while True:
-        if not guesses or time.monotonic() > end:
+        if not guesses or late():
             return nothing
         left, held = proofs(guesses)
+        if simple and left:                     # fewer clauses do not prove more
+            return nothing
         if len(held) == len(guesses):
             break
         guesses = held
-    if left >= len(report.open):
+    if left >= len(report.open) or simple and left:
         return nothing
     guesses.sort(key=lambda g: len(g.suggestion.clause))
     size = (len(guesses) + 1) // 2              # leave out as many as possible, the long ones first
-    while size and time.monotonic() < end:
+    while size and not late():
         at = len(guesses)
-        while at > 0:
+        while at > 0 and not late():
             fewer = [*guesses[:max(0, at - size)], *guesses[at:]]
             if fewer and proofs(fewer) == (left, fewer):
                 guesses = fewer
             at -= size
         size //= 2
-    return Advice(tuple(sorted((g.suggestion for g in guesses), key=lambda s: (s.line, s.clause))), left)
+    return Advice(tuple(sorted((g.suggestion for g in guesses), key=lambda s: (s.line, s.clause))), left, _with(base, guesses)[0])
 
 
 def _imported(src: SourceFile) -> SourceFile:
@@ -193,7 +223,7 @@ def _nodes(tree: ast.Module) -> dict[str, FunctionNode]:
     return found
 
 
-def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int) -> list[_Guess]:
+def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int, simple: bool) -> list[_Guess]:
     nodes = _nodes(parse(src))
     fields = {n: {f.name: f.ty for f in r.fields} for n, r in typed.module.records.items()}
     written = typed.module.written
@@ -214,7 +244,9 @@ def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int) ->
     for loop in loops(fn):
         if not clauses(loop, "decreases") and (smaller := measure(loop)) is not None:
             put(loop, report.function, "decreases", [smaller])
-        put(loop, report.function, "invariant", for_loop(Facts(fn, typed.local_types[report.function], fields), loop))
+        put(loop, report.function, "invariant", (bounds if simple else for_loop)(Facts(fn, typed.local_types[report.function], fields), loop))
+    if simple:
+        return found
     called = (typed.module.everything.get(name) for name in typed.calls.get(report.function, ()))
     for name in sorted({fn.origin or fn.name for fn in called if fn is not None}):
         callee = written.get(name)

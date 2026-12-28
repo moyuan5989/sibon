@@ -63,6 +63,7 @@ class Report:
     tried: int = 0                                  # runs of the function in the search for counterexamples
     unfinished: str | None = None                   # a call that did not end in that search
     fails: Counterexample | None = None             # a call that fails at none of the open goals
+    inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops
 
 
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:

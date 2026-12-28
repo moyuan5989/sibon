@@ -6,6 +6,7 @@
   `from __future__ import annotations`; `sibon check` reports it (`S408`) and `sibon fix` adds the import.
 - `sibon check --level L3` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
   files is a Sibon module.
+- `sibon check --level L3` finds measures and bounds of simple loops, so many loops need no clauses.
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 

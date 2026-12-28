@@ -5,6 +5,7 @@ import sys
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
@@ -12,16 +13,17 @@ from sibon.tool.diag import Diagnostic, Fix
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.suggest import Advice, Stages, suggest
+from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
 from sibon.tool.surface.link import load_imports, parts
 from sibon.tool.surface.subset import check_source
-from sibon.tool.types.check import check_types
+from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.verify import Report, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
 RECURSION_LIMIT = 50_000
+FEWER_RUNS = 40                                 # one in so many is enough to drop wrong guesses about loops
 
 
 @contextmanager
@@ -78,9 +80,31 @@ def _shown(src: SourceFile, report: Report) -> Report:
 def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
     """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved."""
     with deep_recursion():
-        src = load_imports(src)[0]
-        typed = check_types(src)
-        return [_shown(src, r) for r in refute(src, typed, verify(src, typed, only))]
+        linked = load_imports(src)[0]
+        return _prove(src, linked, check_types(linked), only)
+
+
+def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None) -> list[Report]:
+    reports = refute(linked, typed, verify(linked, typed, only))
+    stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
+    reports = [infer(src, typed, r, stages) if _waiting(r) else r for r in reports]
+    proved = {r.function for r in reports if r.inferred}
+    return [_shown(linked, _without(r, proved)) for r in reports]
+
+
+def _without(report: Report, proved: Collection[str]) -> Report:
+    left = [(n, at) for n, at in zip(report.relies_on, report.defined_at, strict=True) if n not in proved]
+    return replace(report, relies_on=tuple(n for n, _ in left), defined_at=tuple(at for _, at in left))
+
+
+def _verified(src: SourceFile, only: Collection[str]) -> list[Report]:
+    src = load_imports(src)[0]
+    return verify(src, check_types(src), only)
+
+
+def _waiting(report: Report) -> bool:
+    """Whether a function could be right although it is not proved."""
+    return report.verdict in ("unproved", "unknown") and report.fails is None and report.function != MODULE
 
 
 def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> list[Report]:
@@ -89,7 +113,7 @@ def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> lis
         linked = load_imports(src)[0]
         typed = check_types(linked)
         only = {n for n, fn in typed.module.written.items() if linked.owns(fn.node) and linked.span(fn.node).line in lines}
-        return [_shown(linked, r) for r in refute(linked, typed, verify(linked, typed, only | {MODULE} if constants else only))]
+        return _prove(src, linked, typed, only | {MODULE} if constants else only)
 
 
 def imported(src: SourceFile) -> list[str]:
@@ -98,21 +122,20 @@ def imported(src: SourceFile) -> list[str]:
 
 
 def advise(src: SourceFile, reports: Sequence[Report]) -> dict[str, Advice]:
-    """Clauses that are missing in the functions that are not proved, although no run breaks a goal."""
-    def verified(src: SourceFile, only: Sequence[str]) -> list[Report]:
-        src = load_imports(src)[0]
-        return verify(src, check_types(src), only)
-
-    waiting = [r for r in reports if r.verdict in ("unproved", "unknown") and r.fails is None and r.function != MODULE]
+    """Clauses that are missing in the functions that are not proved, although no run breaks a goal, and the ones that
+    `prove` has found.
+    """
+    known = {r.function: Advice(tuple(Suggestion(line, r.function, clause, True) for line, clause in r.inferred), 0) for r in reports if r.inferred}
+    waiting = [r for r in reports if _waiting(r)]
     if not waiting:
-        return {}
+        return known
     with deep_recursion():
         typed = check_types(load_imports(src)[0])
-        found = {r.function: suggest(src, typed, r, Stages(check, verified, run_contracts)) for r in waiting}
-    return {name: advice for name, advice in found.items() if advice.clauses}
+        found = {r.function: suggest(src, typed, r, Stages(check, _verified, run_contracts)) for r in waiting}
+    return known | {name: advice for name, advice in found.items() if advice.clauses}
 
 
-def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trusted: bool = False) -> dict[str, Outcome]:
+def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trusted: bool = False, share: int = 1) -> dict[str, Outcome]:
     """Run the functions of a file in which `check` finds nothing, and compare what they do with their contracts.
 
     A trusted function can do anything on this machine. Without `run_trusted`, its contract answers for it.
@@ -123,7 +146,7 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
         outcomes = [_shown_outcome(src, o) for o in
-                    search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted) for n in names])]
+                    search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share) for n in names])]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")
                for n, fn in functions.items()}
     return skipped | dict(zip(names, outcomes, strict=True))

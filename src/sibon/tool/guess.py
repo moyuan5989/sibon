@@ -197,12 +197,17 @@ def loops(fn: FunctionNode) -> list[Loop]:
     return [n for n in ast.walk(fn) if isinstance(n, (ast.For, ast.While))]
 
 
+def _before(facts: Facts, loop: Loop) -> set[str]:
+    """The variables that have a value when the loop starts."""
+    return {*facts.params, *(n.id for n in ast.walk(facts.fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+                             and n.lineno < loop.lineno)}
+
+
 def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
     """Guesses of invariants, the ones that say the most first."""
     fn, types = facts.fn, facts.types
     around = [n for n in loops(fn) if n is not loop and any(m is loop for m in ast.walk(n))]
-    before = {*facts.params, *(n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-                               and n.lineno < loop.lineno)}
+    before = _before(facts, loop)
     moving = changed([loop], types) & before
     still = [n for n in types if n in before and n not in moving]
     first = _initial(fn, loop)
@@ -233,18 +238,11 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
             yield ast.unparse(needed)
     yield from _frames(facts, [n for n in facts.params if n in moving])
     yield from _calls(facts, loop, ways)
+    yield from bounds(facts, loop)
 
-    ints = [n for n in types if n in before and types[n] == INT]
-    lengths = [f"len({n})" for n in types if n in before and has_length(types[n])]
     counts = [*dict.fromkeys(way.count for way in ways)]
-    limits = [ast.unparse(e) for c in ast.walk(loop.test) if isinstance(c, ast.Compare) for e in (c.left, *c.comparators)] \
-        if isinstance(loop, ast.While) else []
-    for name in [n for n in ints if n in moving][:SOME]:
-        start = [ast.unparse(first[name])] if name in first and not names(first[name]) & moving else []
-        ends_at = [f"{s} + {c}" for s in start if s != "0" for c in counts]
-        for term in dict.fromkeys([*ends_at, *start, "0", *counts, *limits, *lengths[:SOME], *[n for n in ints if n != name][:SOME]]):
-            if term != name:
-                yield from (f"{name} == {term}", f"{name} <= {term}", f"{name} >= {term}")
+    for name in [n for n in types if n in moving and types[n] == INT][:SOME]:
+        start = _start(name, first, moving)
         if name in effects.updates:
             yield from (f"{name} {op} {c} * ({way})" for way in counts for c in _constants(fn) for op in ("<=", ">="))
         for way in ways:
@@ -253,11 +251,38 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
                             f"{name} in {way.seen}", *(f"{name} == {s} or {name} in {way.seen}" for s in start))
         yield from (f"{name} in {n}" for n in still if has_length(types[n]))
     for name in [n for n in types if n in moving and has_length(types[n])][:SOME]:
-        yield from (f"len({name}) {op} {term}" for term in dict.fromkeys([*counts, *lengths[:SOME]]) if term != f"len({name})" for op in ("==", "<="))
         yield from (f"all(e in {n} for e in {name})" for n in still if has_length(types[n]))
         for way in ways:
             if way.item is not None:
                 yield from (f"all({way.item} in {name} for {way.item} in {way.seen})", f"all(e in {way.seen} for e in {name})")
+
+
+def _start(name: str, first: Mapping[str, ast.expr], moving: set[str]) -> list[str]:
+    """What a variable is before the loop, if that can still be said inside."""
+    return [ast.unparse(first[name])] if name in first and not names(first[name]) & moving else []
+
+
+def bounds(facts: Facts, loop: Loop) -> Iterator[str]:
+    """Comparisons of the numbers and lengths that a loop changes with what is around them."""
+    fn, types = facts.fn, facts.types
+    before = _before(facts, loop)
+    moving = changed([loop], types) & before
+    first = _initial(fn, loop)
+    effects = Effects()
+    effects.read(loop.body, before, [], {})
+    ints = [n for n in types if n in before and types[n] == INT]
+    lengths = [f"len({n})" for n in types if n in before and has_length(types[n])]
+    counts = [*dict.fromkeys(way.count for way in _progress(loop, facts, [n for n in types if n in before], effects))]
+    limits = [ast.unparse(e) for c in ast.walk(loop.test) if isinstance(c, ast.Compare) for e in (c.left, *c.comparators)] \
+        if isinstance(loop, ast.While) else []
+    for name in [n for n in ints if n in moving][:SOME]:
+        start = _start(name, first, moving)
+        ends_at = [f"{s} + {c}" for s in start if s != "0" for c in counts]
+        for term in dict.fromkeys([*ends_at, *start, "0", *counts, *limits, *lengths[:SOME], *[n for n in ints if n != name][:SOME]]):
+            if term != name:
+                yield from (f"{name} == {term}", f"{name} <= {term}", f"{name} >= {term}")
+    for name in [n for n in types if n in moving and has_length(types[n])][:SOME]:
+        yield from (f"len({name}) {op} {term}" for term in dict.fromkeys([*counts, *lengths[:SOME]]) if term != f"len({name})" for op in ("==", "<="))
 
 
 def measure(loop: Loop) -> str | None:
@@ -359,6 +384,8 @@ def _initial(fn: FunctionNode, loop: Loop) -> dict[str, ast.expr]:
         match node:
             case ast.Assign([ast.Name(name)], value) | ast.AnnAssign(ast.Name(name), _, ast.expr() as value):
                 found[name] = value
+            case ast.Assign([ast.Tuple(targets)], ast.Tuple(values)) if len(targets) == len(values):
+                found |= {t.id: v for t, v in zip(targets, values, strict=True) if isinstance(t, ast.Name)}
             case _:
                 pass
     return found

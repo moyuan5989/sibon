@@ -55,11 +55,12 @@ class Summary:
 class Search:
     """The arguments to try, and what happened to them."""
 
-    def __init__(self, program: Program, values: Values) -> None:
+    def __init__(self, program: Program, values: Values, share: int = 1) -> None:
         self.program = program
         self.hints = program.watching.hints
         self.values = values
-        self.steps = STEPS
+        self.share = share
+        self.steps = STEPS // share
         self.runs = 0
         self.raised = 0
         self.unfinished: list[str] = []
@@ -82,8 +83,8 @@ class Search:
     def failing_runs(self) -> Iterator[tuple[str, list[Failure]]]:
         """Every run in which something is wrong, until a limit is reached."""
         for source, runs in ((self._small(), SMALL), (self._random(), RANDOM)):
-            end = self.runs + runs
-            for args in islice(source, CANDIDATES):
+            end = self.runs + runs // self.share
+            for args in islice(source, CANDIDATES // self.share):
                 if self.runs >= end or self.steps <= 0:
                     break
                 yield from self._try(args)
@@ -166,7 +167,7 @@ def main() -> None:
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
-    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values)
+    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values, request["share"])
     saying = threading.Lock()
     threading.Thread(target=watch, args=(trying, saying), daemon=True).start()
     for item in search(trying, claims):
