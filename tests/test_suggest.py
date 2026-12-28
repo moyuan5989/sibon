@@ -1,0 +1,162 @@
+"""The search for clauses that are missing in a proof."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from adder.tool.cli import main
+from adder.tool.guess import tidy
+from adder.tool.source import SourceFile
+from adder.tool.stages import advise, check, prove
+from adder.tool.suggest import Advice
+
+HEADER = """\
+# adder: 2027
+from adder import SPEC, Mut, ensures, old, requires
+
+
+"""
+
+
+def advice(text: str, function: str = "f") -> Advice | None:
+    src = SourceFile("program.py", HEADER + text)
+    assert check(src) == []
+    return advise(src, prove(src, [function])).get(function)
+
+
+def added(text: str, given: Advice) -> str:
+    """The function `f` with the clauses, all of which belong to its only loop."""
+    lines = (HEADER + text).splitlines()
+    at = given.clauses[0].line
+    indent = " " * (len(lines[at]) - len(lines[at].lstrip()))
+    return "\n".join([*lines[:at], f"{indent}if SPEC:", *(f"{indent}    {c.clause}" for c in given.clauses), *lines[at:]]) + "\n"
+
+
+LOOPS = {
+    "a sum": ("""\
+def f(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(xs))
+    t = 0
+    for x in xs:
+        t += x
+    return t
+""", {"invariant(t == sum(done(xs)))"}),
+    "a filter": ("""\
+def f(xs: list[int]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == [x * 2 for x in xs if x > 0])
+    out: list[int] = []
+    for x in xs:
+        if x <= 0:
+            continue
+        y = x * 2
+        out.append(y)
+    return out
+""", None),
+    "a search": ("""\
+def f(xs: list[int], wanted: int) -> int | None:
+    if SPEC:
+        ensures(lambda r: r is None or 0 <= r < len(xs) and xs[r] == wanted)
+        ensures(lambda r: r is not None or wanted not in xs)
+    i = 0
+    while i < len(xs):
+        if xs[i] == wanted:
+            return i
+        i += 1
+    return None
+""", {"decreases(len(xs) - i)", "invariant(i >= 0)", "invariant(wanted not in xs[:i])"}),
+    "a binary search": ("""\
+def f(xs: list[int], wanted: int) -> int:
+    if SPEC:
+        requires(all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs))))
+        ensures(lambda r: 0 <= r <= len(xs) and all(x < wanted for x in xs[:r]) and all(x >= wanted for x in xs[r:]))
+    lo, hi = 0, len(xs)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if xs[mid] < wanted:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+""", None),
+    "a balance": ("""\
+def f(xs: Mut[list[int]]) -> int:
+    if SPEC:
+        ensures(lambda r: r == len(old(xs)) and len(xs) == 0)
+    n = 0
+    while len(xs) > 0:
+        xs.pop()
+        n += 1
+    return n
+""", None),
+}
+
+
+@pytest.mark.parametrize("name", LOOPS)
+def test_with_the_clauses_the_function_is_proved(name: str) -> None:
+    text, expected = LOOPS[name]
+    given = advice(text)
+    assert given is not None and given.left == 0 and all(c.in_loop for c in given.clauses)
+    assert expected is None or {c.clause for c in given.clauses} == expected
+    whole = added(text, given).replace("import SPEC,", "import SPEC, decreases, done, invariant,")
+    src = SourceFile("program.py", whole)
+    assert check(src) == [] and prove(src)[1].verdict == "proved"
+
+
+def test_a_contract_that_says_too_little() -> None:
+    given = advice("""\
+def clipped(n: int, top: int) -> int:
+    for _ in range(3):
+        pass
+    return top if n > top else n
+
+
+def f(n: int) -> int:
+    if SPEC:
+        ensures(lambda r: r <= 100)
+    return clipped(n, 100)
+""")
+    assert given is not None and given.left == 0
+    (clause,) = given.clauses
+    assert (clause.function, clause.line, clause.in_loop) == ("clipped", 5, False)
+
+
+def test_a_part_of_what_is_missing() -> None:
+    """The clauses are true, and it is known that a goal stays open."""
+    given = advice("""\
+def f(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r >= 0)
+        ensures(lambda r: r != 1000003)
+    t = 0
+    for x in xs:
+        t += x if x > 0 else 0
+    return t
+""")
+    assert given is not None and [c.clause for c in given.clauses] == ["invariant(t >= 0)"] and given.left == 1
+
+
+def test_no_advice_for_what_is_false() -> None:
+    assert advice("def f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n\n") is None
+
+
+def test_a_loop_on_one_line_is_left_alone() -> None:
+    assert advice("def f(xs: list[int]) -> int:\n    if SPEC:\n        ensures(lambda r: r == sum(xs))\n    t = 0\n    for x in xs: t += x\n    return t\n") is None
+
+
+def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "total.py"
+    file.write_text(HEADER + LOOPS["a sum"][0])
+    assert main(["check", "--level", "L3", "--suggest", str(file)]) == 1
+    assert f"{file}:9:1: add to this loop: invariant(t == sum(done(xs)))\n    the checker proves this, and with it f\n" in capsys.readouterr().out
+    assert main(["check", "--level", "L3", "--suggest", "--json", str(file)]) == 1
+    (record,) = [r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["schema"] == "adder.suggestion/1"]
+    assert (record["for"], record["line"], record["clause"], record["open_after"]) == ("total.f", 9, "invariant(t == sum(done(xs)))", 0)
+    assert main(["check", "--suggest", str(file)]) == 2
+
+
+def test_tidy() -> None:
+    assert tidy("f(all((x > 0 for x in xs)), 'é', any((y for y in ys)))") == "f(all(x > 0 for x in xs), 'é', any(y for y in ys))"

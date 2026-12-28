@@ -458,6 +458,17 @@ the proof; calling itself is the induction step.
 | `trusted` | the contract is an assumption |
 | `unsupported` | the verifier does not cover a construct |
 
+For `unproved` and `unknown`, `adder check --level L3 --suggest` looks for clauses that are missing: invariants and measures of
+the loops, and postconditions of the functions that are called.
+
+```
+search.py:12:1: add to this loop: decreases(len(xs) - i)
+search.py:12:1: add to this loop: invariant(wanted not in xs[:i])
+    the checker proves these, and with them find
+```
+
+It guesses from the text of the loop and of the contract, and prints only what it has proved, so it never changes a verdict.
+
 `f is proved if these functions are: g` names functions of other modules. Check the whole package to see their verdicts.
 
 ## Ordinary Python on either side

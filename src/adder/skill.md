@@ -23,14 +23,18 @@ does not have; the message says what to write instead.
 |---|---|---|
 | `proved` | holds for all arguments, if the functions it names are proved too | nothing |
 | `refuted` | the call that is shown fails when it is run | change the code, the invariant or the contract that is wrong |
-| `unproved` | not proved, and no call was found that fails | strengthen an invariant or a callee's contract, or add a lemma |
+| `unproved` | not proved, and no call was found that fails | run again with `--suggest`; then strengthen an invariant or a callee's contract, or add a lemma |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
 | `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `adder test --run-trusted`, if you may run the body |
 | `unsupported` | the verifier does not cover a construct yet: a refinement inside `Callable[...]`, comparing lists of records that contain dictionaries | rewrite it, or report it; it is not verified |
 
 `--json` prints one JSON object per line: `adder.diag/1` (rule code, span, message, rewrite, autofix edits),
-`adder.verdict/1`, `adder.goal/1` (with the counterexample) and, from `adder test`, `adder.test/1`.
+`adder.verdict/1`, `adder.goal/1` (with the counterexample), `adder.suggestion/1` and, from `adder test`, `adder.test/1`.
+
+`adder check --level L3 --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
+prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
+minute, and "goals are still open" means that you have to find the rest.
 
 When a goal stays open, look for these first:
 

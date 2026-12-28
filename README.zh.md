@@ -73,7 +73,7 @@ guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_r
 adder skill >> AGENTS.md
 ```
 
-报错带有改写方法，证不出来时给出会失败的调用，`--json` 输出机器可读的结论。
+报错带有改写方法，证不出来时给出会失败的调用，`--suggest` 会寻找缺少的循环不变量并只报告已经证明的，`--json` 输出机器可读的结论。
 
 ## 文档
 

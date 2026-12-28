@@ -20,7 +20,8 @@ from adder.tool.rules import RULES, rules_markdown
 from adder.tool.replay.program import RUN_STEPS
 from adder.tool.replay.triage import Outcome
 from adder.tool.source import SourceFile, Span
-from adder.tool.stages import check, prove, run_contracts
+from adder.tool.stages import advise, check, prove, run_contracts
+from adder.tool.suggest import Advice
 from adder.tool.surface import fixes
 from adder.tool.vc.module import MODULE
 from adder.tool.vc.solver import SolverMissing
@@ -64,8 +65,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     if args.level == "L3" and args.syntax_only:
         print("--syntax-only and --level L3 exclude each other", file=sys.stderr)
         return 2
+    if args.suggest and args.level != "L3":
+        print("--suggest needs --level L3", file=sys.stderr)
+        return 2
     all_diags: list[Diagnostic] = []
     reports: list[tuple[Path, Report]] = []
+    advice: dict[tuple[Path, str], Advice] = {}
     checked = 0
     for path, explicit in iter_files(args.paths):
         src = load(path)
@@ -77,7 +82,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.level == "L3" and not diags:
-            reports += [(path, r) for r in prove(src, args.fn) if r.function != MODULE or r.verdict != "proved"]
+            found = [r for r in prove(src, args.fn) if r.function != MODULE or r.verdict != "proved"]
+            reports += [(path, r) for r in found]
+            if args.suggest:
+                advice |= {(path, name): each for name, each in advise(src, found).items()}
     if not checked and nothing_found(args.paths):
         return 2
     reports = settled(reports)
@@ -91,11 +99,17 @@ def cmd_check(args: argparse.Namespace) -> int:
         for path, report in reports:
             for record in proof_records(path, report):
                 print(json.dumps(record, ensure_ascii=False))
+            if (each := advice.get((path, report.function))) is not None:
+                for clause in each.clauses:
+                    print(json.dumps({"schema": "adder.suggestion/1", "for": f"{path.stem}.{report.function}", "file": str(path),
+                                      **asdict(clause), "open_after": each.left}, ensure_ascii=False))
     else:
         for diag in all_diags:
             print(diag.render())
         for path, report in reports:
             print(proof_text(report), end="")
+            if (each := advice.get((path, report.function))) is not None:
+                print(advice_text(path, report, each), end="")
             if report.verdict == "trusted":
                 print(trust_text(report, [r for p, r in reports if p == path]))
         files = "file" if checked == 1 else "files"
@@ -143,10 +157,19 @@ def proof_text(report: Report) -> str:
         lines.append(f"{at}: {report.function} relies on something that is not true, perhaps the contract of a function that it calls")
         lines.append(f"    {report.fails.call}: {report.fails.what}")
     elif report.tried and report.verdict in ("unproved", "unknown"):
-        lines.append(f"{at}: {report.tried} runs of {report.function} broke nothing; an invariant or a contract may be too weak")
+        lines.append(f"{at}: {report.tried} runs of {report.function} broke nothing; an invariant or a contract may be too weak"
+                     "; `--suggest` looks for what is missing")
     if report.verdict == "proved" and report.relies_on:
         lines.append(f"{at}: {report.function} is proved if these functions are: {', '.join(report.relies_on)}")
     lines += [f"{s.file}:{s.line}:{s.col}: {report.function} relies on this assumption" for s in report.assumed]
+    return "".join(f"{line}\n" for line in lines)
+
+
+def advice_text(path: Path, report: Report, advice: Advice) -> str:
+    lines = [f"{path}:{c.line}:1: add to {'this loop' if c.in_loop else c.function}: {c.clause}" for c in advice.clauses]
+    goals = "goal is" if advice.left == 1 else "goals are"
+    lines.append(f"    the checker proves {'this' if len(lines) == 1 else 'these'}"
+                 + (f", and with {'it' if len(lines) == 1 else 'them'} {report.function}" if not advice.left else f"; {advice.left} {goals} still open"))
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -298,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     checking.add_argument("--syntax-only", action="store_true", help="run only the syntax stage")
     checking.add_argument("--level", choices=("L0", "L3"), default="L0", help="L3 also proves the contracts")
     checking.add_argument("--fn", action="append", metavar="NAME", help="with L3: verify only this function")
+    checking.add_argument("--suggest", action="store_true", help="with L3: look for clauses that are missing in functions without a proof")
     checking.set_defaults(run=cmd_check)
 
     testing = sub.add_parser("test", help="run functions on small arguments and check their contracts")

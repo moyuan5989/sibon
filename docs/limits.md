@@ -54,6 +54,7 @@ write `all(x >= 0 for x in xs)` in the contract.
 - `calls(c.m)` says what a function asked for, not what happened in the world: a call can fail after its effect.
 - A contract cannot compare the order of calls of two methods. An `assert` between them can. Nothing is known about how many
   calls the children of `gather` make together if they share a capability.
+- `calls`, `old`, `done`, `implies` and the clauses are words of the language. No function can have one of these names.
 - `guarded` does not check contracts about calls. They are statements about proved code.
 - Nothing is proved about cancellation, timeouts and the time a call takes.
 
@@ -67,3 +68,5 @@ write `all(x >= 0 for x in xs)` in the contract.
 - `adder test --run-trusted` runs the bodies of trusted functions with your permissions. There is no sandbox.
 - `guarded` checks all arguments, so it takes time proportional to their size.
 - Proofs are not cached. A module is verified again each time.
+- `--suggest` finds the usual invariants of simple loops. It rarely finds everything for nested loops, does not look into
+  imported modules, and takes up to about half a minute for a function.

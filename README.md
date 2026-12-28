@@ -97,7 +97,7 @@ truth values of non-booleans, floating-point numbers.
 | command | does |
 |---|---|
 | `adder check PATH` | checks syntax, types and ownership; takes well under a second for a file |
-| `adder check --level L3 PATH` | also proves the contracts; `--fn NAME` for one function |
+| `adder check --level L3 PATH` | also proves the contracts; `--fn NAME` for one function, `--suggest` to look for missing invariants |
 | `adder test PATH` | runs the functions on small and random arguments and checks their contracts |
 | `adder fix PATH` | applies the mechanical rewrites; `--diff` only shows them |
 | `adder rules CODE` | explains a rule |

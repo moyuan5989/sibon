@@ -30,6 +30,9 @@
     arguments that differ between the calls.
 - Fixed: `guarded` passed a call on without the default arguments of the capability's declaration, so an implementation with
   other defaults got other values than the ones in the proof.
+- `adder check --level L3 --suggest` looks for missing invariants, measures and postconditions, and reports only clauses
+  that the checker has proved.
+- A capability is used only by the name of its parameter; it cannot be chosen with `a if c else b` or bound again.
 - The checker proves sums and counts of repeated sequences: `sum((x,) * n) == x * n`.
 - Fixed: a definition that uses a name defined below it is rejected with `S402`; before, importing the module failed. An
   annotation on `self`, and a method without a positional `self`, are rejected with `S404`.

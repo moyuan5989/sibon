@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Collection, Generator
+from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 
 from adder.tool.bir.borrow import check_borrows
@@ -10,9 +10,11 @@ from adder.tool.bir.lower import lower_module
 from adder.tool.diag import Diagnostic
 from adder.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from adder.tool.source import SourceFile, Span
+from adder.tool.suggest import Advice, Stages, suggest
 from adder.tool.surface.link import load_imports, parts
 from adder.tool.surface.subset import check_source
 from adder.tool.types.check import check_types
+from adder.tool.vc.module import MODULE
 from adder.tool.vc.verify import Report, verify
 
 
@@ -58,6 +60,21 @@ def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
         src = load_imports(src)[0]
         typed = check_types(src)
         return refute(src, typed, verify(src, typed, only))
+
+
+def advise(src: SourceFile, reports: Sequence[Report]) -> dict[str, Advice]:
+    """Clauses that are missing in the functions that are not proved, although no run breaks a goal."""
+    def verified(src: SourceFile, only: Sequence[str]) -> list[Report]:
+        src = load_imports(src)[0]
+        return verify(src, check_types(src), only)
+
+    waiting = [r for r in reports if r.verdict in ("unproved", "unknown") and r.fails is None and r.function != MODULE]
+    if not waiting:
+        return {}
+    with deep_recursion():
+        typed = check_types(load_imports(src)[0])
+        found = {r.function: suggest(src, typed, r, Stages(check, verified, run_contracts)) for r in waiting}
+    return {name: advice for name, advice in found.items() if advice.clauses}
 
 
 def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trusted: bool = False) -> dict[str, Outcome]:
