@@ -246,6 +246,7 @@ class Checker(Expressions):
             self.ghost, self.old_allowed = saved
 
     def _contract(self, block: ast.If, fn: Function) -> None:
+        changes = [(p.name, BELOW) for p in fn.params if p.mode != "ro"]
         for call in _clauses(block):
             name = call.func.id if isinstance(call.func, ast.Name) else ""
             args = call.args
@@ -256,15 +257,16 @@ class Checker(Expressions):
             elif name == "decreases":
                 self._measure(call)
             elif name == "ensures" and self.arguments(call, 1, 1):
-                self._postcondition(args[0], fn.result)
+                self._postcondition(args[0], fn.result, changes)
             elif name == "raises" and self.arguments(call, 1, 2, ("then",)):
-                self._raises_clause(call)
+                self._raises_clause(call, changes)
             elif name == "diverges":
                 self.reporter.later(call, "`diverges()`")
 
-    def _postcondition(self, expr: ast.expr, result: Ty) -> None:
+    def _postcondition(self, expr: ast.expr, result: Ty, changes: Iterable[Path]) -> None:
+        """What `requires` says about the type of a field is true before the call. The function can change the field."""
         self.in_postcondition = True
-        with self.specification(old=True), self.under(self.state):
+        with self.specification(old=True), self.under(self.state.forget(changes)):
             if isinstance(expr, ast.Lambda):
                 names = [a.arg for a in expr.args.posonlyargs + expr.args.args]
                 if len(names) != 1:
@@ -276,13 +278,13 @@ class Checker(Expressions):
                 self.condition(expr)
         self.in_postcondition = False
 
-    def _raises_clause(self, call: ast.Call) -> None:
+    def _raises_clause(self, call: ast.Call, changes: Iterable[Path]) -> None:
         info = self._exception_class(call.args[0])
         if len(call.args) == 2:
             with self.specification(old=False):
                 self.condition(call.args[1])
         for kw in call.keywords:
-            self._postcondition(kw.value, Exc(info.name) if info is not None else UNKNOWN)
+            self._postcondition(kw.value, Exc(info.name) if info is not None else UNKNOWN, changes)
 
     def _measure(self, call: ast.Call) -> None:
         with self.specification(old=False):
