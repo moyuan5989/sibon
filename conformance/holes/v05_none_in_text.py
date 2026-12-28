@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V5
 # title: `None in text` is not False but an error
-# source: implementation review
 # cause: builtin-table
 # stage: types
 # expect: S411

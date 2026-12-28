@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V8
 # title: a name assigned on one path through `finally` counts as assigned
-# source: implementation review
 # cause: flow-state
 # stage: types
 # expect: S402

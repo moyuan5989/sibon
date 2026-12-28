@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A10
 # title: order of effects inside one statement on exception exits
-# source: design review
 # cause: effect-order
 # stage: spec
 # expect: accept

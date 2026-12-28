@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AA1
 # title: when are the children's arguments evaluated?
-# source: review of the async design
 # cause: effect-order
 # stage: async
 # expect: accept

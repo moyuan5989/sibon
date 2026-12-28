@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V21
 # title: `requires` narrows a field, the function changes it, and `ensures` still uses the narrow type
-# source: independent review of version 0.2
 # cause: flow-state
 # stage: verify
 # expect: unproved
-# fix: a postcondition forgets the narrowed fields of the parameters that the function can change (done)
+# fix: a postcondition forgets the narrowed fields of the parameters that the function can change
 # run: after(P(3))
 # cpython: None
 # model: 3

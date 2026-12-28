@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R7
 # title: the exception field `args` is stored as a tuple
-# source: review of the semantics
 # cause: representation
 # stage: types
 # expect: S403

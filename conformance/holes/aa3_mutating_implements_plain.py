@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AA3
 # title: a @mutating method implements a plain Protocol method
-# source: review of the async design
 # cause: non-name-reference
 # stage: types
 # expect: S410

@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H3
 # title: raise in finally replaces an in-flight RecursionError
-# source: design review
 # cause: abort-replaced
 # stage: L0
 # expect: S120

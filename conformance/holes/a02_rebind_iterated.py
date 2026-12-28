@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A2
 # title: the iterated variable is moved and rebound inside its own loop
-# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S502

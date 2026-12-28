@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AA4b
 # title: a module reachable through adder.aio is importable by name
-# source: review of the async design
 # cause: name-binding
 # stage: L0
 # expect: S104

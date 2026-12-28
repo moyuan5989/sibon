@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V15
 # title: the condition of `tuple[T, ...]` is checked for the first component of a fixed tuple only
-# source: external review of version 0.2
 # cause: representation
 # stage: verify
 # expect: unproved
-# fix: every component has to satisfy it (done)
+# fix: every component has to satisfy it
 # run: f()
 # cpython: 2
 # model: 1

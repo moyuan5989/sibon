@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R10
 # title: a call that takes ownership changes an operand already evaluated
-# source: review of the semantics
 # cause: effect-order
 # stage: borrow
 # expect: S501

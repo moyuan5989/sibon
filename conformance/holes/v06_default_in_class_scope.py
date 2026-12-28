@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V6
 # title: a field default names a member of the class, not the constant
-# source: implementation review
 # cause: name-binding
 # stage: types
 # expect: S403

@@ -1,7 +1,6 @@
 # adder: 2027
 # id: SC4
 # title: string repetition overflows although the count fits a machine word
-# source: design review
 # cause: builtin-table
 # stage: L0
 # expect: S117

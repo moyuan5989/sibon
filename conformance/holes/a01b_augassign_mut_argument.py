@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A1b
 # title: augmented assignment stores into a row its right-side call replaced
-# source: design review
 # cause: non-name-reference
 # stage: types
 # expect: S416

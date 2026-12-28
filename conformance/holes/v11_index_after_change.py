@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V11
 # title: a change is written back through an index that the call itself has changed
-# source: external review of version 0.2
 # cause: effect-order
 # stage: verify
 # expect: unproved
-# fix: an index is evaluated once, before the call (done)
+# fix: an index is evaluated once, before the call
 # run: f()
 # cpython: raises IndexError
 # model: 0

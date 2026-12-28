@@ -1,7 +1,6 @@
 # adder: 2027
 # id: SC3
 # title: a builtin method outside the whitelist raises an unmodelled exception
-# source: design review
 # cause: builtin-table
 # stage: types
 # expect: S414

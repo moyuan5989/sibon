@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V9
 # title: a condition on one member of a union is taken for all of them
-# source: conformance/holes, review of refined unions
 # cause: representation
 # stage: types
 # expect: S405
-# fix: two members with the same type are rejected if one has a condition (done)
+# fix: two members with the same type are rejected if one has a condition
 # run: least(0)
 # cpython: 0
 # model: at least 5

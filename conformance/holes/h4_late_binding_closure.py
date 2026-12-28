@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H4
 # title: a closure captures a loop-body variable, CPython binds late
-# source: design review
 # cause: non-name-reference
 # stage: L0
 # expect: S112

@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V22
 # title: a class invariant with a quantifier captures the index of the results of `gather_all`
-# source: independent review of version 0.2
 # cause: name-binding
 # stage: verify
 # expect: unproved
-# fix: substitution renames a bound variable that is free in the new term (done)
+# fix: substitution renames a bound variable that is free in the new term
 # run: both()
 # cpython: 2
 # model: 5

@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H1
 # title: union members are not disjoint at run time
-# source: design review
 # cause: representation
 # stage: types
 # expect: S405

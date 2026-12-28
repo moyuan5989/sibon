@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A9
 # title: a name assigned in a dead spec block is still a CPython local
-# source: design review
 # cause: name-binding
 # stage: L0
 # expect: S124

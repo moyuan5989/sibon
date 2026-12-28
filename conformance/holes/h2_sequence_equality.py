@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H2
 # title: == on two Sequence parameters compares a list with a tuple
-# source: design review
 # cause: representation
 # stage: types
 # expect: S411

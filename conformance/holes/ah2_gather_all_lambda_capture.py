@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AH2
 # title: a lambda inside the gather_all generator captures the generator's variable
-# source: review of the async design
 # cause: non-name-reference
 # stage: L0
 # expect: S134

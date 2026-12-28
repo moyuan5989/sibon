@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V17
 # title: a method takes `self` by keyword only
-# source: external review of version 0.2
 # cause: name-binding
 # stage: types
 # expect: S404
-# fix: the first parameter of a method is positional (done)
+# fix: the first parameter of a method is positional
 # run: f()
 # cpython: raises TypeError
 # model: 1

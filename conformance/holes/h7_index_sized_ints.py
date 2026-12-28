@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H7
 # title: integers of 2**63 or more as a count or position raise OverflowError
-# source: design review
 # cause: builtin-table
 # stage: verify
 # expect: reject

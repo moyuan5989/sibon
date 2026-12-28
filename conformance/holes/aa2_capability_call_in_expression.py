@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AA2
 # title: plain capability methods called in expression position
-# source: review of the async design
 # cause: effect-order
 # stage: types
 # expect: S416

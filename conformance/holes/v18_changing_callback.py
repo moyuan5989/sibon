@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V18
 # title: a method that changes its object is passed as a function value
-# source: external review of version 0.2
 # cause: non-name-reference
 # stage: types
 # expect: S417
-# fix: only methods that change nothing are function values (done)
+# fix: only methods that change nothing are function values
 # run: f()
 # cpython: 2
 # model: 0

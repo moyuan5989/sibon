@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R12
 # title: a returned call changes the dictionary that the loop iterates over
-# source: review of the semantics
 # cause: effect-order
 # stage: borrow
 # expect: S502

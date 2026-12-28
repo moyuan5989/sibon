@@ -1,7 +1,6 @@
 # adder: 2027
 # id: SC1
 # title: an argument lambda captures a variable passed as Mut in the same call
-# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S503

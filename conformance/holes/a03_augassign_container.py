@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A3
 # title: += on a borrowed list writes through to the caller
-# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S505

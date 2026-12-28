@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V14
 # title: a child that raises is assumed to have a result
-# source: external review of version 0.2
 # cause: invariant
 # stage: verify
 # expect: unproved
-# fix: only a normal return has a result (done)
+# fix: only a normal return has a result
 # run: f()
 # cpython: 1
 # model: 0

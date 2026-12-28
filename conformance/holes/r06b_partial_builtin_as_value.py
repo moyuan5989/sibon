@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R6b
 # title: a builtin that can fail is passed as a function value
-# source: review of the semantics
 # cause: outside-model
 # stage: types
 # expect: S417

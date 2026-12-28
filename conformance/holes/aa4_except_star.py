@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AA4
 # title: except* hands the handler an exception group
-# source: review of the async design
 # cause: representation
 # stage: L0
 # expect: S119

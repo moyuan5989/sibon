@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H5
 # title: sorted with a key over a set leaks iteration order through ties
-# source: design review
 # cause: representation
 # stage: types
 # expect: S429

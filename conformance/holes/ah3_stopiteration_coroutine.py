@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AH3
 # title: StopIteration cannot cross a coroutine frame
-# source: review of the async design
 # cause: builtin-table
 # stage: L0
 # expect: S118

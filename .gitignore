@@ -8,8 +8,3 @@ build/
 dist/
 *.egg-info/
 *.so
-
-# not published
-/internal/
-/experiments/
-*.local.md

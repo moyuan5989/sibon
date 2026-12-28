@@ -47,7 +47,7 @@ KNOWN = (
     | {"A1b", "AA1", "AA2", "AA3", "AA4", "AA4b", "R6b", "R11b"}
 )
 
-HOLE_KEYS = ("id", "title", "source", "cause", "stage", "expect", "fix", "cpython", "model")
+HOLE_KEYS = ("id", "title", "cause", "stage", "expect", "fix", "cpython", "model")
 ACCEPT_KEYS = ("id", "title", "run", "cpython", "model")
 
 _META = re.compile(r"#\s*([a-z]+):\s*(.*)")

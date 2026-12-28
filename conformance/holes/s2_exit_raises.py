@@ -1,7 +1,6 @@
 # adder: 2027
 # id: SC2
 # title: __exit__ raises and replaces an in-flight RecursionError
-# source: design review
 # cause: abort-replaced
 # stage: L0
 # expect: S106

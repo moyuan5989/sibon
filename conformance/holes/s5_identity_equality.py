@@ -1,7 +1,6 @@
 # adder: 2027
 # id: SC5
 # title: a record without a generated __eq__ compares by identity
-# source: design review
 # cause: representation
 # stage: L0
 # expect: S129

@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H8
 # title: the 4300-digit limit also applies to int(s)
-# source: design review
 # cause: builtin-table
 # stage: verify
 # expect: reject

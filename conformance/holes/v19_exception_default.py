@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V19
 # title: the default of an exception field means a member of the class
-# source: external review of version 0.2
 # cause: name-binding
 # stage: types
 # expect: S403
-# fix: defaults of exceptions are checked like those of data classes (done)
+# fix: defaults of exceptions are checked like those of data classes
 # run: f()
 # cpython: 2
 # model: 1

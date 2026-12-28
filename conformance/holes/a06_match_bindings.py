@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A6
 # title: a match capture reuses a live local and survives a failed guard
-# source: design review
 # cause: non-name-reference
 # stage: L0
 # expect: S126

@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V1
 # title: `break` keeps what was known before the `finally` block that it runs
-# source: implementation review
 # cause: flow-state
 # stage: borrow
 # expect: S503

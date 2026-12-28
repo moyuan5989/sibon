@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A5
 # title: a @mutating method calls a method of self while the invariant is broken
-# source: design review
 # cause: invariant
 # stage: verify
 # expect: unproved

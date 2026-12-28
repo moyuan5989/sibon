@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V12
 # title: the target of a generator hides the variable that its iterable reads
-# source: external review of version 0.2
 # cause: name-binding
 # stage: borrow
 # expect: S503
-# fix: the first iterable of a generator belongs to the scope around it (done)
+# fix: the first iterable of a generator belongs to the scope around it
 # run: f()
 # cpython: [2]
 # model: [1]

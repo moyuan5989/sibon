@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V20
 # title: a function value is called by position, but its parameter is keyword-only
-# source: external review of version 0.2
 # cause: name-binding
 # stage: types
 # expect: S417
-# fix: functions with keyword-only parameters are not function values (done)
+# fix: functions with keyword-only parameters are not function values
 # run: f()
 # cpython: raises TypeError
 # model: [1, 2]

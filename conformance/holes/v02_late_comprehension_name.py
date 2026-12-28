@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V2
 # title: a clause reads a name that a later clause binds
-# source: implementation review
 # cause: name-binding
 # stage: types
 # expect: S402

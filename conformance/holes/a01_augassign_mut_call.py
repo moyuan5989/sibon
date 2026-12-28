@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A1
 # title: augmented assignment stores into a container its right-side call replaced
-# source: design review
 # cause: non-name-reference
 # stage: types
 # expect: S416

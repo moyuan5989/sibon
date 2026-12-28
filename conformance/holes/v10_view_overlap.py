@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V10
 # title: a view of an element overlaps a changed element with an unknown index
-# source: external review of version 0.2
 # cause: representation
 # stage: borrow
 # expect: S503
-# fix: a view and an element with an index that is not literal count as overlapping (done)
+# fix: a view and an element with an index that is not literal count as overlapping
 # run: f()
 # cpython: 1
 # model: 0

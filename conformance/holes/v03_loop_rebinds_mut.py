@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V3
 # title: a loop variable takes the name of a `Mut` parameter
-# source: implementation review
 # cause: name-binding
 # stage: L0
 # expect: S139

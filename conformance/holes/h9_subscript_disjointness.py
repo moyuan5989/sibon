@@ -1,7 +1,6 @@
 # adder: 2027
 # id: H9
 # title: O5 written as i != j admits grid[1] and grid[-1]
-# source: design review
 # cause: non-name-reference
 # stage: verify
 # expect: reject

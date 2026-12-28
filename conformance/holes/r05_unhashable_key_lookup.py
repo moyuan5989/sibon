@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R5
 # title: `in` on a dictionary hashes a mutable left operand
-# source: review of the semantics
 # cause: builtin-table
 # stage: types
 # expect: S411

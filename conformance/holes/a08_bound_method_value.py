@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A8
 # title: a bound method of a mutable value is kept as a value
-# source: design review
 # cause: non-name-reference
 # stage: types
 # expect: S417

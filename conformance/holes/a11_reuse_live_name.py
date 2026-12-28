@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A11
 # title: a for target reuses a live local
-# source: design review
 # cause: name-binding
 # stage: L0
 # expect: S126

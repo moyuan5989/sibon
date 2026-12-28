@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A4
 # title: recursion through a function value escapes the termination check
-# source: design review
 # cause: termination
 # stage: types
 # expect: S418

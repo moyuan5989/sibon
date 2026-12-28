@@ -1,7 +1,6 @@
 # adder: 2027
 # id: V4
 # title: an argument next to a generator expression changes what it iterates over
-# source: implementation review
 # cause: effect-order
 # stage: L0
 # expect: S116

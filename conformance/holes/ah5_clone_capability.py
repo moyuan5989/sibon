@@ -1,7 +1,6 @@
 # adder: 2027
 # id: AH5
 # title: clone duplicates a @mutating capability
-# source: review of the async design
 # cause: representation
 # stage: types
 # expect: S406

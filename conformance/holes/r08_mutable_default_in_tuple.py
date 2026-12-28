@@ -1,7 +1,6 @@
 # adder: 2027
 # id: R8
 # title: a default tuple contains a list
-# source: review of the semantics
 # cause: non-name-reference
 # stage: L0
 # expect: S113

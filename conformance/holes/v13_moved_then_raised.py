@@ -1,11 +1,10 @@
 # adder: 2027
 # id: V13
 # title: a call takes a value over, raises, and the handler reads the value
-# source: external review of version 0.2
 # cause: flow-state
 # stage: borrow
 # expect: S501
-# fix: an exception leaves a call after its arguments are handed over and before its result is bound (done)
+# fix: an exception leaves a call after its arguments are handed over and before its result is bound
 # run: f()
 # cpython: 1
 # model: 0

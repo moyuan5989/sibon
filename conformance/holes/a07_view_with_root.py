@@ -1,7 +1,6 @@
 # adder: 2027
 # id: A7
 # title: a view is passed together with its root as Mut
-# source: design review
 # cause: non-name-reference
 # stage: borrow
 # expect: S503
