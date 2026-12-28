@@ -15,10 +15,13 @@ from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
-from sibon.tool.surface.blocks import is_spec_block
+from sibon.tool.surface.blocks import contract_block, is_spec_block
 from sibon.tool.surface.link import load_imports, parts
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
+from sibon.tool.types.symbols import Function
+from sibon.tool.types.ty import NONE
+from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.verify import Report, verify
 
@@ -95,7 +98,23 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred}
-    return [_shown(linked, _without(r, proved)) for r in reports]
+    bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
+    return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare) for r in reports]
+
+
+def _is_bare(fn: Function) -> bool:
+    """Whether a function returns or changes something, and its contract does not say what."""
+    block = contract_block(fn.node)
+    said = block is not None and any(name == "ensures" for name, _ in clauses(block.body))
+    return not (said or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
+
+
+def _definitions(typed: TypedModule) -> set[str]:
+    """The functions that a contract calls and that have no loops. Their bodies say what they do."""
+    called = {getattr(n.func, "id", getattr(n.func, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
+              for n in ast.walk(block) if isinstance(n, ast.Call)}
+    return {n for n, fn in typed.module.written.items()
+            if n.split(".")[-1] in called and not any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(fn.node))}
 
 
 def _without(report: Report, proved: Collection[str]) -> Report:
@@ -151,9 +170,7 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
-        called = {getattr(n.func, "id", getattr(n.func, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
-                  for n in ast.walk(block) if isinstance(n, ast.Call)}
-        used = {n for n in names if n.split(".")[-1] in called and not any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(functions[n].node))}
+        used = _definitions(typed)
         found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used)
                                  for n in names])
         outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]

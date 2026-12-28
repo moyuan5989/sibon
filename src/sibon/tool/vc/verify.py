@@ -64,6 +64,7 @@ class Report:
     unfinished: str | None = None                   # a call that did not end in that search
     fails: Counterexample | None = None             # a call that fails at none of the open goals
     inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops
+    bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
 
 
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:

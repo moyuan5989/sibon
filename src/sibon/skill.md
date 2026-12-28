@@ -36,7 +36,8 @@ does not have; the message says what to write instead.
 
 `--json` prints one JSON object per line: `sibon.diag/1` (rule code, span, message, rewrite, autofix edits),
 `sibon.verdict/1`, `sibon.goal/1` (with the counterexample), `sibon.suggestion/1`, at the end `sibon.end/1` (its `status` is
-`proved` when nothing is left, or `proved under assumptions` with the names of trusted functions) and, from `sibon test`, `sibon.test/1`.
+`proved` when nothing is left, or `proved under assumptions` with the names of trusted functions; `bare` names the functions without
+`ensures`, for which only the absence of errors is proved) and, from `sibon test`, `sibon.test/1`.
 
 `sibon check --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
 prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a

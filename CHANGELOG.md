@@ -26,6 +26,7 @@
   `--against REVISION` it prints what is different from a git revision, and exits with 1 if anything is.
 - `sibon test` shows where a contract says too little: a call, what it returns, and another result that the contract allows. For a
   function with capabilities it also shows what they answered.
+- `sibon check` counts the functions without `ensures`, for which only the absence of errors is proved.
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 

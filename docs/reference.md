@@ -593,6 +593,9 @@ arguments and what is left behind by an exception are compared. If the function 
 same calls and answers. The exit code stays 0. A function that a contract calls is not reported, because its body is a definition.
 There is no search if the result depends on a `@trusted` function, and the output says so.
 
+If a function has no `ensures`, only the absence of errors is proved. The last line of `sibon check` counts these functions, and the
+last record of `--json` names them (`bare`).
+
 ## What a person has to read
 
 A proof takes the place of reading a body, but nobody can prove that a contract is the right one. `sibon contracts FILE` prints the

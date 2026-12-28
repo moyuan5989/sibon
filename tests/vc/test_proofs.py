@@ -656,7 +656,7 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert code == 1 and verdict["verdict"] == "refuted"
     assert goal["id"] == "bad.f/no-ZeroDivisionError#1" and goal["status"] == "refuted" and goal["counterexample"]["call"] == "f(0)"
     assert end == {"schema": "sibon.end/1", "status": "not proved", "files": [str(bad)], "skipped": [], "diagnostics": 0, "verdicts": {"refuted": 1},
-                   "left": ["f"], "trusted": [], "assume": []}
+                   "left": ["f"], "trusted": [], "assume": [], "bare": []}
     assert run(capsys, "--fast", str(bad)) == (0, "")
 
 

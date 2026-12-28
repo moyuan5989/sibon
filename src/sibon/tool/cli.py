@@ -151,13 +151,17 @@ def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], skipped:
         "only some files checked" if skipped else "proved under assumptions" if trusted or assumed else "proved"
     return {"schema": "sibon.end/1", "status": status, "files": [s.path for s in sources], "skipped": [*skipped], "diagnostics": len(diags),
             "verdicts": dict(Counter(r.verdict for _, r in reports)), "left": [r.function for r in left],
-            "trusted": sorted(trusted), "assume": sorted(assumed)}
+            "trusted": sorted(trusted), "assume": sorted(assumed),
+            "bare": [r.function for _, r in reports if r.bare and r.verdict == "proved"]}
 
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
     counts = Counter(r.verdict for _, r in reports)
     found = sum(bool(r.inferred) for _, r in reports)
-    note = f" ({found} with clauses that the checker found; `--suggest` shows them)" if found else ""
+    bare = sum(r.bare and r.verdict == "proved" for _, r in reports)
+    notes = [f"{found} with clauses that the checker found; `--suggest` shows them"] * bool(found) \
+        + [f"{bare} without `ensures`: only that no error occurs"] * bool(bare)
+    note = "".join(f" ({n})" for n in notes)
     return ", ".join(f"{n} {v}{note if v == 'proved' else ''}" for v, n in counts.items()) or "none"
 
 
@@ -255,7 +259,7 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
            "trusts": report.trusts, "tried": report.tried, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],
-           "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
+           "bare": report.bare, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
     for item in report.open:
         yield {"schema": "sibon.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
                "span": asdict(item.goal.span), "clause": item.goal.text,
