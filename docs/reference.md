@@ -598,8 +598,9 @@ def total(items: tuple[Item, ...]) -> Cents:
     ...
 ```
 
-It keeps the bodies that nothing checks (`@trusted`), those with an `assume`, and those that a contract depends on. Private functions
-that no contract calls are left out.
+It keeps the bodies that nothing checks (`@trusted`), those with an `assume`, and those that a contract depends on. `...  # relies on
+read` says that the proof uses the contract of a trusted function. Imported Sibon modules are printed too. Private functions that no
+contract calls are left out.
 
 `sibon contracts --against main FILE` prints what is different from a git revision, and exits with 1 if anything is. After a change
 that is only meant to touch bodies, it prints nothing.

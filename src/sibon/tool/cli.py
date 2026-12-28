@@ -6,7 +6,6 @@ Exit codes: 0 nothing to report, 1 diagnostics or something without a proof, 2 u
 from __future__ import annotations
 
 import argparse
-import ast
 import difflib
 import json
 import sys
@@ -23,7 +22,7 @@ from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.stages import advise, check, imported, prove, prove_lines, run_contracts
+from sibon.tool.stages import advise, check, deep_recursion, imported, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
@@ -374,39 +373,31 @@ def cmd_rules(args: argparse.Namespace) -> int:
 
 def cmd_contracts(args: argparse.Namespace) -> int:
     """Exit code 1: something is different from the revision, or a file has mistakes."""
-    sources = [*modules(args.paths)]
-    diags = [d for _, src in sources for d in check(src)]
+    now = dict(modules(args.paths))
+    diags = [d for src in now.values() for d in check(src)]
     if diags:
-        print(to_json_lines(diags) if args.json else "\n".join(d.render() for d in diags))
+        print(to_json_lines(diags) if args.json else "\n".join(d.render() for d in dict.fromkeys(diags)))
         return 1
+    named = {p.resolve() for p in now}
+    for file in dict.fromkeys(file for src in now.values() for file in imported(src)):
+        if Path(file).resolve() not in named:                      # a contract can use what the module imports
+            now[Path(file)] = load(Path(file))
     old: dict[Path, SourceFile] = {}
     if args.against is not None:
         gone = [p for raw in args.paths if Path(raw).is_dir() for p in outline.removed(Path(raw), args.against)]
-        for path in [p for p, _ in sources] + gone:
-            text = outline.at_revision(path, args.against)
-            before = SourceFile(str(path), text or "")
+        for path in dict.fromkeys([*now, *(p for p, _ in iter_files(args.paths)), *gone]):       # also files that are no longer modules
+            before = SourceFile(str(path), outline.at_revision(path, args.against) or "")
             if before.edition is not None and fixes.parses(before.text):
                 old[path] = before
-    words = outline.vocabulary([ast.parse(src.text) for _, src in sources])
-    old_words = outline.vocabulary([ast.parse(src.text) for src in old.values()])
-    now = {path: outline.outline(src, words) for path, src in sources}
-    changed = False
-    for path in [*now, *(p for p in old if p not in now)]:
-        text = now.get(path, "")
-        if args.against is not None:
-            text = outline.difference(outline.outline(old[path], old_words) if path in old else "", text, path, args.against)
-            changed |= bool(text)
-        elif len(now) > 1 and not args.json:
-            text = f"# --- {path}\n{text}\n"
+    texts, old_texts = ({p: made.of(src) for p, src in sources.items()} for sources in (now, old) for made in (outline.Outlines(sources.values()),))
+    if args.against is not None:
+        texts = {p: outline.difference(old_texts.get(p, ""), texts.get(p, ""), p, args.against) for p in dict.fromkeys([*now, *old])}
+    for path, text in texts.items():
         if args.json:
             print(json.dumps({"schema": "sibon.contracts/1", "file": str(path), "against": args.against, "text": text}, ensure_ascii=False))
         else:
-            print(text, end="")
-    known = {p.resolve() for p in now}
-    others = sorted({file for _, src in sources for file in imported(src) if Path(file).resolve() not in known})
-    if others:
-        print(f"not shown: {', '.join(others)}, which this imports", file=sys.stderr)
-    return int(changed)
+            print(f"# --- {path}\n{text}" if len(texts) > 1 and args.against is None else text, end="")
+    return int(args.against is not None and any(texts.values()))
 
 
 def cmd_skill(_: argparse.Namespace) -> int:
@@ -466,7 +457,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exit_:
         return 2 if exit_.code not in (0, None) else 0
     try:
-        code: int = args.run(args)
+        with deep_recursion():                                      # also to look for constants, and to print
+            code: int = args.run(args)
     except (Unreadable, NothingToDo, SolverMissing, outline.NoRevision) as error:
         print(error, file=sys.stderr)
         return 2

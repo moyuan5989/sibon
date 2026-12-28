@@ -3,14 +3,15 @@
 The outline is Python too. It keeps signatures, contracts, classes with their invariants, constants and types. It also keeps the
 bodies that nothing checks (`@trusted` functions), those with an `assume`, and those that give the contracts their meaning
 (`@ghost` functions, invariants, special methods such as `__lt__`, and every function that a contract, a default or a constant
-calls, directly or through others).
+calls, directly or through others). A comment says which trusted functions a proof relies on. In doubt, a body is kept.
 """
 from __future__ import annotations
 
 import ast
 import difflib
+import re
 import subprocess
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from sibon.tool.replay.instrument import decorated
@@ -26,8 +27,12 @@ def _contract(node: FunctionNode) -> ast.stmt | None:
     return body[0] if body and is_spec_block(body[0]) else None
 
 
+def _special(node: FunctionNode) -> bool:
+    return node.name.startswith("__") and node.name.endswith("__")
+
+
 def _whole(node: FunctionNode) -> bool:
-    return node.name.startswith("__") and node.name.endswith("__") or any(decorated(node, d) for d in _WHOLE)
+    return _special(node) or any(decorated(node, d) for d in _WHOLE)
 
 
 def _functions(tree: ast.Module) -> Iterator[FunctionNode]:
@@ -48,47 +53,70 @@ def _assumes(node: FunctionNode) -> bool:
     return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "assume" for n in ast.walk(node))
 
 
-def vocabulary(trees: Sequence[ast.Module]) -> set[str]:
-    """The names that the meaning of the contracts depends on."""
-    functions = [f for tree in trees for f in _functions(tree)]
-    found = {f.name for f in functions if _whole(f)}
-    waiting: list[tuple[ast.AST, FunctionNode | None]] = [(b, f) for f in functions if (b := _contract(f)) is not None]
-    waiting += [(f, f) for f in functions if f.name in found]
-    waiting += [(s, None) for tree in trees for n in tree.body for s in (n.body if isinstance(n, ast.ClassDef) else [n])
-                if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    while waiting:
-        new = {name for node, owner in waiting for name in _names(node, owner)} - found
-        found |= new
-        waiting = [(f, f) for f in functions if f.name in new]
-    return found
+class Outlines:
+    """The modules of a program. The bodies of the functions in `words` belong to the meaning of the contracts."""
 
+    def __init__(self, sources: Iterable[SourceFile]) -> None:
+        self.modules = [(src, ast.parse(src.text)) for src in sources]
+        self.functions = [f for _, tree in self.modules for f in _functions(tree)]
+        self.uses: dict[str, set[str]] = {}                        # the names in everything that has a name
+        everywhere: set[str] = set()                               # what no name leads to: operators, `len`, `str`, creating objects
+        outside: set[str] = set()
+        for _, tree in self.modules:
+            for node in tree.body:
+                if isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        self._add(alias.asname or alias.name, {alias.name})
+                for part in node.body if isinstance(node, ast.ClassDef) else [node]:
+                    if not isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        outside |= _names(part, None)
+        for node in self.functions:
+            names = _names(node, node)
+            self._add(node.name, names)
+            if _special(node) or decorated(node, "invariant"):
+                everywhere |= names | {node.name}
+        contracts = {n for f in self.functions if (b := _contract(f)) is not None for n in _names(b, f)}
+        self.words = self._reached({f.name for f in self.functions if _whole(f)} | contracts | outside)
+        self.unproved = {f.name for f in self.functions if decorated(f, "trusted") or _assumes(f)}
+        self.always = self._reached(everywhere | outside) & self.unproved
 
-def outline(src: SourceFile, words: Collection[str]) -> str:
-    """`words`: the functions whose bodies belong to the meaning of the contracts."""
-    tree = ast.parse(src.text)
-    lines = src.text.splitlines()
-    for node in sorted(_functions(tree), key=lambda f: f.lineno, reverse=True):
-        end = node.end_lineno or node.lineno
-        if node.name in words or _whole(node) or _assumes(node):
-            continue
-        block = _contract(node)
-        kept = [s for s in node.body[:int(has_docstring(node.body))] + ([block] if block is not None else [])]
-        rest = [s for s in node.body if s not in kept]
-        header = max((k.end_lineno or 0 for k in kept), default=0) or rest[0].lineno - 1 if rest else end
-        if not rest or rest[0].lineno <= max(header, node.lineno):                 # nothing to leave out, or all on one line
-            continue
-        if node.name.startswith("_"):                              # only the module itself uses it
-            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-            del lines[first - 1:end]
-            continue
-        while not kept and header > node.lineno and lines[header - 1].lstrip().startswith("#"):
-            header -= 1
-        lines[header:end] = [" " * rest[0].col_offset + "..."]
-    made: list[str] = []
-    for line in lines:                                             # what is left out can leave several empty lines
-        if line.strip() or len(made) < 2 or made[-1].strip() or made[-2].strip():
-            made.append(line)
-    return "\n".join(made).rstrip() + "\n"
+    def _add(self, name: str, names: set[str]) -> None:
+        self.uses.setdefault(name, set()).update(names)
+
+    def _reached(self, names: set[str]) -> set[str]:
+        found, waiting = {*names}, [*names]
+        while waiting:
+            new = self.uses.get(waiting.pop(), set()) - found
+            found |= new
+            waiting += new
+        return found
+
+    def of(self, src: SourceFile) -> str:
+        tree = next(tree for other, tree in self.modules if other is src)
+        lines = re.split("\r\n|\r|\n", src.text)                   # `splitlines` also splits at form feeds, which the parser does not
+        for node in sorted(_functions(tree), key=lambda f: f.lineno, reverse=True):
+            if node.name in self.words or _whole(node) or _assumes(node):
+                continue
+            block = _contract(node)
+            kept = [*node.body[:int(has_docstring(node.body))], *([block] if block is not None else [])]
+            rest = [s for s in node.body if s not in kept]
+            if not rest:
+                continue
+            start, end = rest[0].lineno - 1, node.end_lineno or node.lineno
+            header = kept[-1].end_lineno or start if kept else start
+            if lines[start][:rest[0].col_offset].strip() or header > start:    # it shares a line with something that stays
+                continue
+            if node.name.startswith("_") and node in tree.body:    # no other module can import it
+                first = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+                while first > 0 and not lines[first - 1].strip():
+                    first -= 1
+                del lines[first:end]
+                continue
+            while not kept and lines[header - 1].lstrip().startswith("#"):
+                header -= 1
+            relies = sorted((self._reached({node.name}) & self.unproved) | self.always)
+            lines[header:end] = [" " * rest[0].col_offset + "..." + (f"  # relies on {', '.join(relies)}" if relies else "")]
+        return "\n".join(lines).rstrip() + "\n"
 
 
 class NoRevision(Exception):

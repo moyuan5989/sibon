@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from sibon.tool.cli import main
-from sibon.tool.outline import outline, vocabulary
+from sibon.tool.outline import Outlines
 from sibon.tool.source import SourceFile
 
 ROOT = Path(__file__).parents[1]
@@ -80,7 +80,8 @@ def short(n: int) -> int: return n
 
 
 def shown(text: str) -> str:
-    return outline(SourceFile("m.py", text), vocabulary([ast.parse(text)]))
+    src = SourceFile("m.py", text)
+    return Outlines([src]).of(src)
 
 
 def test_what_is_kept() -> None:
@@ -149,3 +150,52 @@ def test_an_unknown_revision(repository: Path, capsys: pytest.CaptureFixture[str
     for revision in ("nothing", "--output=x"):
         assert main(["contracts", f"--against={revision}", "m.py"]) == 2
         assert "git has no revision" in capsys.readouterr().err
+
+
+HEADER = "# sibon: 2027\nfrom dataclasses import dataclass\nfrom sibon import SPEC, ensures, trusted\n"
+READ = "@trusted\ndef read() -> int:\n    if SPEC:\n        ensures(lambda r: r > 0)\n    return 1\n\n"
+
+
+def files(*texts: str) -> dict[str, str]:
+    return dict(zip(texts[::2], texts[1::2], strict=True))
+
+
+@pytest.mark.parametrize(("old", "new", "line"), [
+    (files("m.py", HEADER + "from lib import small as little\ndef f() -> int:\n    if SPEC:\n        ensures(lambda r: little(r))\n    return 1\n",
+           "lib.py", HEADER + "def small(n: int) -> bool:\n    return n < 9\n"),
+     files("lib.py", HEADER + "def small(n: int) -> bool:\n    return n < 99\n"), "+    return n < 99"),
+    (files("m.py", HEADER + "# \f\f\f\n#\ndef f() -> int: return 1\n\ndef g() -> int:\n    return 1\n"),
+     files("m.py", HEADER + "# \f\f\f\n@trusted\ndef f() -> int: return 1\n\ndef g() -> int:\n    return 1\n"), "+@trusted"),
+    (files("m.py", HEADER + "def f() -> int:\n    return 1\n", "other.py", HEADER), files("m.py", "def f() -> int:\n    return 1\n"), "-def f() -> int:"),
+    (files("m.py", HEADER + "def f(\n    n: int\n) -> int: return 1\n"), files("m.py", HEADER + "def f(\n    n: int\n) -> str: return ''\n"), "+) -> str: return ''"),
+    (files("m.py", HEADER + "def f() -> str:\n    if SPEC:\n        ensures(lambda r: r == \"\"\"\n\n\n\"\"\")\n    return \"\\n\\n\\n\"\n"),
+     files("m.py", HEADER + "def f() -> str:\n    if SPEC:\n        ensures(lambda r: r == \"\"\"\n\n\n\n\"\"\")\n    return \"\\n\\n\\n\\n\"\n"), "+"),
+    (files("m.py", HEADER + READ + "def g() -> int:\n    return 1\n\ndef f() -> int:\n    k = g()\n    return k\n"),
+     files("m.py", HEADER + READ + "def g() -> int:\n    return read()\n\ndef f() -> int:\n    k = g()\n    return k\n"), "+    ...  # relies on read"),
+    (files("m.py", HEADER + "@dataclass(slots=True)\nclass A:\n    def _f(self) -> int:\n        if SPEC:\n            ensures(lambda r: r < 9)\n        return 1\n"),
+     files("m.py", HEADER + "@dataclass(slots=True)\nclass A:\n    def _f(self) -> int:\n        if SPEC:\n            ensures(lambda r: r < 99)\n        return 1\n"),
+     "+            ensures(lambda r: r < 99)"),
+], ids=["an imported word", "form feeds", "no longer a module", "one line", "empty lines in a text", "a proof that trusts more", "a private method"])
+def test_what_cannot_change_silently(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+                                     old: dict[str, str], new: dict[str, str], line: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name, text in old.items():
+        (tmp_path / name).write_text(text)
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "first"]):
+        subprocess.run(["git", *args], check=True)
+    paths = ["."] if "other.py" in old else ["m.py"]
+    assert main(["contracts", "--against", "HEAD", *paths]) == 0
+    assert main(["contracts", *paths]) == 0
+    for part in capsys.readouterr().out.split("# --- "):
+        ast.parse(part.partition("\n")[2])
+    for name, text in new.items():
+        (tmp_path / name).write_text(text)
+    assert main(["contracts", "--against", "HEAD", *paths]) == 1
+    assert line in capsys.readouterr().out.split("\n")
+
+
+def test_long_expressions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "m.py"
+    file.write_text(HEADER + f"def f() -> int:\n    return {' + '.join(['1'] * 700)}\n")
+    assert main(["contracts", str(file)]) == 0 and capsys.readouterr().out.endswith("def f() -> int:\n    ...\n")
+    assert main(["check", "--fast", str(file)]) == 0
