@@ -6,7 +6,8 @@ A failure is a function that the verifier accepts and that breaks its contract, 
 fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
 proved, its runs may fail, but not at a goal that is proved. It is also a failure if the solver is asked something else
 about the function when the rest of its module is verified too. `--generate` takes programs without contracts from another
-generator: a proof then says that a function ends without an exception. `--trust` marks functions that the changed one
+generator: a proof then says that a function ends without an exception. `--infer` takes away what the changed function
+ensures and the clauses of its loops, and lets the checker look for the ones that it needs. `--trust` marks functions that the changed one
 calls as trusted: the proof must then hold for everything that their contracts allow. Programs of the generators
 "ownership" and "names" only call functions with mutable parameters, which cannot be trusted. `--defect` breaks the
 verifier on purpose, to show that the fuzzer notices.
@@ -38,7 +39,7 @@ from sibon.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
 from sibon.tool.replay.triage import recursive_callees  # noqa: E402
 from sibon.tool.replay.values import Values  # noqa: E402
 from sibon.tool.source import SourceFile  # noqa: E402
-from sibon.tool.stages import check, deep_recursion  # noqa: E402
+from sibon.tool.stages import check, deep_recursion, prove  # noqa: E402
 from sibon.tool.surface.blocks import FunctionNode  # noqa: E402
 from sibon.tool.types.check import check_types  # noqa: E402
 from sibon.tool.types.ty import is_value  # noqa: E402
@@ -306,6 +307,16 @@ def trusting(name: str, text: str, rng: random.Random) -> str:
     return "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
 
 
+def bare(name: str, text: str) -> str:
+    """The program without what `name` ensures and without the clauses of its loops."""
+    tree = ast.parse(text)
+    gone = {"ensures", "invariant", "decreases"}
+    for block in [n for n in ast.walk(dict(functions_of(tree))[name]) if isinstance(n, ast.If) and ast.unparse(n.test) == "SPEC"]:
+        block.body = [s for s in block.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+                                                    and isinstance(s.value.func, ast.Name) and s.value.func.id in gone)] or [ast.Pass()]
+    return "# sibon: 2027\n" + ast.unparse(tree) + "\n"
+
+
 def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     """What the verifier says about the function and everything that its proof relies on, and the goals of the function
     with the positions of the open ones."""
@@ -399,15 +410,22 @@ def _largest(value: Any) -> int:
     return abs(value) if isinstance(value, int) else 0
 
 
-def attempt(kind: str | None, trust: bool, seed: int) -> tuple[str, int, str]:
+def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str, int, str]:
     rng = random.Random(seed)
     name, text = mutant(rng) if kind is None else generated(kind, rng)
     if name and trust:
         text = trusting(name, text, rng) if not check(SourceFile("program.py", text)) else ""
     if not name or not text:
         return "rejected", 0, ""
+    if infer:
+        if any(d.code == "X001" for d in check(SourceFile("program.py", text), syntax_only=True)):
+            return "rejected", 0, ""
+        text = bare(name, text)
     try:
         outcome, claims, open_ = verdict(name, text)
+        inferred = infer and outcome == "unproved" and any(r.inferred for r in prove(SourceFile("program.py", text), [name]))
+        if inferred:
+            outcome, open_ = "proved", set[int]()
     except Exception as error:
         return "crashed", 0, f"seed {seed}: the verifier fails: {error!r}\n{_text_of(name, text)}\n"
     if outcome not in ("proved", "unproved") or outcome == "unproved" and not open_:
@@ -418,7 +436,7 @@ def attempt(kind: str | None, trust: bool, seed: int) -> tuple[str, int, str]:
     wrong, runs = false_claim(name, text, rng, claims, open_)
     if wrong is not None:
         return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
-    return outcome if outcome == "unproved" else "accepted" if runs >= 10 else "hardly_run", runs, ""
+    return outcome if outcome == "unproved" else "hardly_run" if runs < 10 else "inferred" if inferred else "accepted", runs, ""
 
 
 def _text_of(name: str, text: str) -> str:
@@ -530,6 +548,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--generate", choices=GENERATORS)
     parser.add_argument("--trust", action="store_true")
+    parser.add_argument("--infer", action="store_true")
     parser.add_argument("--defect", choices=DEFECTS)
     parser.add_argument("--module", choices=[p.stem for p in PROOFS], help="change only programs from this file in proofs/")
     options = parser.parse_args()
@@ -544,7 +563,7 @@ def main() -> int:
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
     context = multiprocessing.get_context("fork")
     with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust), seeds, chunksize=4):
+        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust, options.infer), seeds, chunksize=4):
             counts["programs"] += 1
             counts[outcome] += 1
             counts["runs"] += runs
