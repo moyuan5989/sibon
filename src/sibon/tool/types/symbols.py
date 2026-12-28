@@ -1026,6 +1026,18 @@ def unfit(ty: Ty, variable: Var, name: str) -> tuple[str, str] | None:
     return None
 
 
+def defaults_of(fn: Function) -> dict[str, ast.expr]:
+    args = fn.node.args
+    positional = args.posonlyargs + args.args
+    found = dict(zip((a.arg for a in positional[len(positional) - len(args.defaults):]), args.defaults, strict=True))
+    return found | {a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None}
+
+
+def field_defaults(node: ast.ClassDef) -> dict[str, ast.expr]:
+    return {s.target.id: s.value for s in node.body
+            if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.value is not None}
+
+
 def int_literal(expr: ast.expr) -> int | None:
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
         inner = int_literal(expr.operand)

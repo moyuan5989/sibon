@@ -13,7 +13,7 @@ This page lists the assumptions behind that, how the checker is tested, and wher
   not, unless they go through `guarded`.
 - **Nobody changes Sibon's objects from outside**, with `setattr` or from another thread for example.
 - **There is enough memory and stack.** A proved function can still end with `MemoryError` or `RecursionError`, and with
-  `OverflowError` for a sequence repeated more than 2**63 times.
+  `OverflowError` where Python cannot store the result, such as `1 << 2**64` or a sequence repeated 2**63 times.
 - **The cache is yours.** `~/.cache/sibon` holds the solver's answers, and whoever can write to it can make a function look
   proved. Run CI with `--no-cache`.
 
@@ -30,7 +30,7 @@ A proof shows that the code meets its contract. Whether the contract says what y
 ## Known failures
 
 `conformance/holes` has a small program for each case in which an earlier version of the rules or of the verifier was wrong.
-The header of each file says what CPython returns, what the checker believed, and what was changed. Three recent ones:
+The header of each file says what CPython returns, what the checker believed, and what was changed. The most recent ones:
 
 - [V21](../conformance/holes/v21_narrowed_field_changes.py): after `requires(p.x is not None)`, `ensures` still treated
   `p.x` as not `None`, although the function had set it to `None`.
@@ -38,5 +38,7 @@ The header of each file says what CPython returns, what the checker believed, an
   `gather_all`, and its variable was confused with the index of the result.
 - [V23](../conformance/holes/v23_equation_of_another_function.py): an assignment such as `following = page + 1` in one
   function was a fact in the next function of the file, if that has variables with the same names.
+- [V24](../conformance/holes/v24_recursion_in_a_default.py): a function that creates an object whose
+  `default_factory` is the function itself never ends, but it was not treated as recursive.
 
 They are part of the test suite.

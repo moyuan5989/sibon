@@ -1226,6 +1226,8 @@ class Executor:
             self.state = self.now.branch(not_(condition)) or self.now.knowing(FALSE)
 
     def check_decrease(self, name: str, given: Mapping[str, Val], span: Span, text: str) -> None:
+        if name not in self.context.typed.calls.get(self.function, ()):
+            raise Unsupported(f"a call of `{name}` that the call graph does not have")      # it could be a recursion
         if not self.context.recursive(self.function, name):
             return
         smaller = self.context.measure(self, name, given)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
@@ -13,8 +13,8 @@ from sibon.tool.surface.names import BUILTIN_NAMES
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.symbols import (
-    LONGEST_INSTANCE, UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, int_literal,
-    record_of_calls, unfit,
+    LONGEST_INSTANCE, UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, defaults_of,
+    field_defaults, int_literal, record_of_calls, unfit,
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
@@ -1078,7 +1078,7 @@ class Expressions:
             self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "
                                       f"one in flight")
         params = fn.params if receiver is None else fn.params[1:]
-        self.bind_arguments(expr, fn.name, params)
+        self.bind_arguments(expr, fn.name, params, defaults_of(fn))
         return fn.result
 
     def _instance_for(self, expr: ast.Call, fn: Function) -> Function | None:
@@ -1158,7 +1158,7 @@ class Expressions:
                 self.bind_arguments(expr, info.name, [replace(f, ty=substitute(f.ty, unknown)) for f in info.fields])
                 return UNKNOWN
             info = self.module.records[ty.name]
-        self.bind_arguments(expr, info.ty.cls, info.fields)
+        self.bind_arguments(expr, info.ty.cls, info.fields, field_defaults(info.node))
         return info.ty
 
     def expected_object(self, expr: ast.Call, want: Ty) -> Ty | None:
@@ -1183,8 +1183,8 @@ class Expressions:
             self.report("S416", expr, f"`{name}` {what}, so the call must be a statement of its own, a "
                                       f"whole return value, or the whole right side of an assignment to a name")
 
-    def bind_arguments(self, expr: ast.Call, name: str, params: Sequence[ParamInfo]) -> None:
-        """Match arguments with parameters and check each one (S415)."""
+    def bind_arguments(self, expr: ast.Call, name: str, params: Sequence[ParamInfo], defaults: Mapping[str, ast.expr] | None = None) -> None:
+        """Match arguments with parameters and check each one (S415). `defaults`: what the others are."""
         positional = [p for p in params if not p.keyword_only]
         if len(expr.args) > len(positional):
             self.report("S415", expr, f"`{name}` takes at most {len(positional)} positional arguments, not "
@@ -1206,9 +1206,19 @@ class Expressions:
         missing = [p.name for p in params if p.name not in bound and not p.has_default]
         if missing:
             self.report("S415", expr, f"`{name}` needs a value for {', '.join(f'`{m}`' for m in missing)}")
+        self._calls_in((d for n, d in (defaults or {}).items() if n not in bound), set())
         types = {p.name: p for p in params}
         for param_name, arg in bound.items():
             self._argument(arg, types[param_name])
+
+    def _calls_in(self, defaults: Iterable[ast.expr], seen: set[str]) -> None:
+        """The function that is checked calls what the defaults call, also those of the objects that they make."""
+        for name in [n.id for d in defaults for n in ast.walk(d) if isinstance(n, ast.Name)]:
+            if name in self.module.functions:
+                self.calls.setdefault(self.function_name, set()).add(name)
+            elif name in self.module.records and name not in seen:
+                seen.add(name)
+                self._calls_in(field_defaults(self.module.records[name].node).values(), seen)
 
     def _argument(self, arg: ast.expr, param: ParamInfo) -> None:
         want = param.ty

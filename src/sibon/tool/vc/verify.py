@@ -7,19 +7,18 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from sibon.tool.bir.lower import defaults_of, field_defaults
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.types.check import TypedModule
-from sibon.tool.types.symbols import Function
+from sibon.tool.types.symbols import Function, defaults_of, field_defaults
 from sibon.tool.types.ty import NONE, Exc
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.solver import Answer, query, solve_all
 from sibon.tool.vc.state import Exit, State
-from sibon.tool.vc.terms import FALSE, TRUE, Term, conjuncts, not_, or_
-from sibon.tool.vc.theory import Axiom, Unsupported
+from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, conjuncts, not_, or_
+from sibon.tool.vc.theory import Axiom
 from sibon.tool.vc.values import Binding, Val
 
 # trusted: assumed, and at least its contract makes sense. refuted: a call in CPython breaks some goal. unproved: some

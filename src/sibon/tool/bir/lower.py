@@ -13,7 +13,7 @@ from sibon.tool.surface.blocks import LoopNode, body_after_docstring, bound_name
 from sibon.tool.types import table
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.exprs import is_none
-from sibon.tool.types.symbols import Function, ParamInfo, int_literal, loop_counter
+from sibon.tool.types.symbols import Function, ParamInfo, defaults_of, field_defaults, int_literal, loop_counter
 from sibon.tool.types.ty import (
     UNKNOWN, Cap, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
 )
@@ -923,16 +923,3 @@ def _is_stable_index(expr: ast.expr) -> bool:
 
 def _target_names(target: ast.expr) -> list[str]:
     return [n.id for n in ast.walk(target) if isinstance(n, ast.Name) and n.id != "_"]
-
-
-def defaults_of(fn: Function) -> dict[str, ast.expr]:
-    args = fn.node.args
-    positional = args.posonlyargs + args.args
-    found = dict(zip((a.arg for a in positional[len(positional) - len(args.defaults):]), args.defaults, strict=True))
-    return found | {a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None}
-
-
-def field_defaults(node: ast.ClassDef) -> dict[str, ast.expr]:
-    return {s.target.id: s.value for s in node.body
-            if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.value is not None}
-
