@@ -778,3 +778,48 @@ def f(n: int) -> int:
 """)["f"]
     assert [o.goal.kind for o in report.open] == ["invariant preserved"]
     assert report.verdict == "refuted" and report.fails is None
+
+
+def test_a_measure_is_defined_after_a_round() -> None:
+    report = reports(HEADER + """\
+def f() -> int:
+    x = 1
+    while x == 1:
+        if SPEC:
+            decreases(x, 1 // x)
+        x = 0
+    return x
+""")["f"]
+    assert "no ZeroDivisionError: 1 // x" in open_goals(report)
+
+
+def test_a_loop_in_a_place_that_is_never_left_normally() -> None:
+    report = reports(HEADER + """\
+def f(k: int) -> int:
+    for _ in range(2):
+        try:
+            k += 1
+        finally:
+            while k < 3:
+                k += 1
+                if k > 3:
+                    break
+                continue
+    return k
+""")["f"]
+    assert report.verdict == "proved"
+
+
+def test_defaults_of_exception_classes_are_checked() -> None:
+    report = reports(HEADER + "@dataclass(eq=False)\nclass Bad(Exception):\n    code: int = 1 // 0\n\n\ndef f() -> None:\n    pass\n")["<module>"]
+    assert open_goals(report) == ["no ZeroDivisionError: 1 // 0"]
+
+
+def test_the_result_can_have_the_name_of_a_parameter() -> None:
+    (left,) = reports(HEADER + "def f(x: int) -> int:\n    if SPEC:\n        ensures(lambda x: x == 0)\n    return x\n")["f"].open
+    assert left.status == "refuted"
+
+
+def test_large_integers_do_not_stop_the_search() -> None:
+    report = reports(HEADER + f"def f(x: int) -> int:\n    if x == 0x1{'0' * 3600}:\n        return 1\n    return 0\n")["f"]
+    assert report.verdict == "unsupported" and "13000 bits" in report.reason

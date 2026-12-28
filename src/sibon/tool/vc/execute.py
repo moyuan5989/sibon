@@ -1937,6 +1937,8 @@ class Executor:
                     self.missing("termination", stmt.span, "the loop needs `decreases(...)`")
                     return state
                 with self.aside(state, pure=False):
+                    for formula in measure:
+                        self.defined(formula, self.now.env)
                     ended = [self.context.weight(self.meaning(f, self.now.env)) for f in measure]
                     self.prove("termination", lexicographic(ended, started), stmt.span, "the loop ends: `decreases(...)` gets smaller")
             return state

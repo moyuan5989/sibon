@@ -80,7 +80,8 @@ def _module_obligations(context: Context) -> Obligations:
     nodes = [n for n in module.constant_nodes if own(n)]
     expressions = [n.value for n in nodes if n.value is not None]
     expressions += [d for fn in context.functions.values() for d in defaults_of(fn).values() if own(d)]
-    expressions += [d for r in module.records.values() for d in field_defaults(r.node).values() if own(d)]
+    classes = [r.node for r in module.records.values()] + [e.node for e in module.exceptions.values() if e.node is not None]
+    expressions += [d for node in classes for d in field_defaults(node).values() if own(d)]
     executor = Executor(context, MODULE)
     span = Span(context.src.path, 1, 1, 1, 1)
     try:

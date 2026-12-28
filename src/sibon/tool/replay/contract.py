@@ -93,11 +93,12 @@ class Contract:
                               self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
 
     def _clause(self, expr: ast.expr) -> Clause:
-        result = "_sibon_result"
+        result, params = "_sibon_result", self.params
         if isinstance(expr, ast.Lambda):
             args = expr.args.posonlyargs + expr.args.args
             result, expr = args[0].arg, expr.body
-        body = function([BEFORE, *self.params, result], self.formula(self.params, {}).of(expr))
+            params = ["_sibon_hidden" if p == result else p for p in params]
+        body = function([BEFORE, *params, result], self.formula(params, {}).of(expr))
         whole = ast.fix_missing_locations(ast.Expression(ast.copy_location(body, expr)))
         return Clause(self.src.span(expr), self.src.segment(expr), eval(compile(whole, self.src.path, "eval"), self.namespace))
 

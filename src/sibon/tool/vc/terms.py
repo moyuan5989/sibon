@@ -74,7 +74,7 @@ def var(name: str, sort: str) -> Term:
 
 def num(value: int) -> Term:
     if value.bit_length() > MOST_BITS:
-        raise Unsupported("an integer of more than 4000 digits")
+        raise Unsupported(f"an integer of more than {MOST_BITS} bits")
     return Term(str(value), (), INT)
 
 

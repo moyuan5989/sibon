@@ -16,6 +16,7 @@ from sibon.tool.replay.failure import Claim, Counterexample
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
+from sibon.tool.vc.terms import MOST_BITS
 from sibon.tool.vc.verify import Report
 
 SECONDS = 15                                    # the search ends by itself before that, if it can
@@ -74,7 +75,7 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
 
 def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
     constants = [n.value for n in ast.walk(ast.parse(src.text)) if isinstance(n, ast.Constant)]
-    shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int}),
+    shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
               "texts": sorted({c for c in constants if isinstance(c, str)})}
     requests = [json.dumps(shared | asdict(task)) for task in tasks]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
