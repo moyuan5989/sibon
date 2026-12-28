@@ -30,11 +30,13 @@ A proof shows that the code meets its contract. Whether the contract says what y
 ## Known failures
 
 `conformance/holes` has a small program for each case in which an earlier version of the rules or of the verifier was wrong.
-The header of each file says what CPython returns, what the checker believed, and what was changed. Two recent ones:
+The header of each file says what CPython returns, what the checker believed, and what was changed. Three recent ones:
 
 - [V21](../conformance/holes/v21_narrowed_field_changes.py): after `requires(p.x is not None)`, `ensures` still treated
   `p.x` as not `None`, although the function had set it to `None`.
 - [V22](../conformance/holes/v22_invariant_of_each_result.py): a class invariant with `any(...)` was used for each result of
   `gather_all`, and its variable was confused with the index of the result.
+- [V23](../conformance/holes/v23_equation_of_another_function.py): an assignment such as `following = page + 1` in one
+  function was a fact in the next function of the file, if that has variables with the same names.
 
 They are part of the test suite.

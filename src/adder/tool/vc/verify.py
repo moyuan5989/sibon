@@ -96,7 +96,7 @@ def _module_obligations(context: Context) -> Obligations:
 
 
 def _function_obligations(context: Context, fn: Function) -> Obligations:
-    context.counter = 0
+    context.restart()
     span = context.src.header(fn.node)
     try:
         if not fn.supported:

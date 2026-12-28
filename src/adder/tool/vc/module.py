@@ -66,6 +66,14 @@ class Context:
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
 
+    def restart(self) -> None:
+        """Number the constants of the next function from 1, so that its queries do not depend on the ones before it.
+
+        They can get the names of earlier constants, so what is known about those must go.
+        """
+        self.counter = 0
+        self.definitions.clear()
+
     def fresh(self, name: str, sort: str) -> Term:
         self.counter += 1
         return app(f"{name}!{self.counter}", (), sort)
