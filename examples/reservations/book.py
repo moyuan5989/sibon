@@ -109,12 +109,14 @@ class Book:
     def reserve(self, name: str, lines: tuple[Line, ...]) -> Order:
         """Give each line what is still there. A repeated order gets the first answer again."""
         if SPEC:
-            raises(Conflict, name in self.orders and self.orders[name].lines != lines)
+            raises(Conflict, name in self.orders and self.orders[name].lines != lines, then=self == old(self))
             ensures(lambda o: o.lines == lines and self.orders.get(name) == o)
             ensures(self.shelf == old(self.shelf))
             ensures(implies(name in old(self.orders), self.orders == old(self.orders) and self.held == old(self.held)))
             ensures(lambda o: name in old(self.orders) or o.state == State.HELD and self.orders == old(self.orders) | {name: o})
             ensures(lambda o: name in old(self.orders) or fair(old(self), lines, o.granted))
+            ensures(all(sku in self.held for sku in old(self.held)))
+            ensures(all(sku in old(self.held) or any(line.sku == sku for line in lines) for sku in self.held))
         if name in self.orders:
             if self.orders[name].lines != lines:
                 raise Conflict()
@@ -126,6 +128,7 @@ class Book:
                 invariant(len(granted) == len(done(lines)))
                 invariant(all(n <= line.count for line, n in zip(done(lines), granted, strict=True)))
                 invariant(all(sku in held for sku in self.held) and all(line.sku in held for line in done(lines)))
+                invariant(all(sku in self.held or any(line.sku == sku for line in lines) for sku in held))
                 invariant(all(0 <= n <= self.shelf.get(sku, 0) for sku, n in held.items()))
                 invariant(all(n == set_aside(tuple(self.orders.values()), sku) + amount(done(lines), granted, sku)
                               for sku, n in held.items()))
@@ -143,10 +146,11 @@ class Book:
     @mutating
     def cancel(self, name: str) -> None:
         if SPEC:
-            raises(UnknownOrder, name not in self.orders)
-            raises(Closed, name in self.orders and self.orders[name].state == State.SHIPPED)
+            raises(UnknownOrder, name not in self.orders, then=self == old(self))
+            raises(Closed, name in self.orders and self.orders[name].state == State.SHIPPED, then=self == old(self))
             ensures(self.shelf == old(self.shelf))
             ensures(self.orders == old(self.orders) | {name: replace(old(self.orders)[name], state=State.CANCELLED)})
+            ensures(all(sku in self.held for sku in old(self.held)) and all(sku in old(self.held) for sku in self.held))
         order = self.order(name)
         if order.state == State.SHIPPED:
             raise Closed()
@@ -163,6 +167,7 @@ class Book:
             ensures(all(n == old(self.shelf).get(sku, 0) - old(self.orders)[name].holds(sku) for sku, n in self.shelf.items()))
             ensures(all(sku in self.shelf for sku in old(self.shelf)))
             ensures(all(sku in old(self.shelf) or any(line.sku == sku for line in old(self.orders)[name].lines) for sku in self.shelf))
+            ensures(all(sku in self.held for sku in old(self.held)) and all(sku in old(self.held) for sku in self.held))
         order = self.orders[name]
         self.shelf = less(self.shelf, order)
         self.held = less(self.held, order)
