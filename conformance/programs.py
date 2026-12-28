@@ -198,6 +198,18 @@ class Generator:
                 for mode, t in fn.params]
         return f"{fn.name}({', '.join(args)})"
 
+    def change(self) -> str:
+        """A number that starts with a call that changes something. The statement must not evaluate anything before it."""
+        rng = self.rng
+        call = rng.choice((
+            lambda: f"{self.target(ROW)}.pop()", lambda: f"grow({self.target(ROW)}, {self.number(1)})",
+            lambda: f"sum({self.target(GRID)}.pop())", lambda: f"{self.target(GRID)}.pop()[{self.index()}]",
+            lambda: f"len({self.target(TABLE)}.pop({self.index()}, {self.value(ROW)}))"))()
+        return rng.choice((
+            lambda: f"{call} + {self.number(1)}", lambda: f"max({call}, {self.number(1)})", lambda: f"abs(-{call})",
+            lambda: f"({self.number(1)} if {call} > {self.number(1)} else {self.number(1)})",
+            lambda: f"int({call} > 1 and {self.condition()})", lambda: f"sum([{call}, {self.number(1)}])"))()
+
     # --- statements ---------------------------------------------------------------------------------
 
     def bind(self, ty: str) -> str:
@@ -264,7 +276,7 @@ class Generator:
 
     def simple(self) -> list[str]:
         rng = self.rng
-        match rng.randrange(19):
+        match rng.randrange(20):
             case 0 | 1 | 2:
                 ty = rng.choice(MUTABLE)
                 return self.assign(ty, self.value(ty))
@@ -311,6 +323,13 @@ class Generator:
                 name = self.bind(ty)
                 self.assign(ty, "", name)
                 return [f"if {test}:", f"    {name} = {first}", "else:", f"    {name} = {second}"]
+            case 16:
+                change = self.change()
+                names = [n for n in self.names(INT) if n not in self.fixed and n not in self.readonly]
+                return rng.choice((
+                    lambda: self.assign(INT, change), lambda: [f"{self.target(ROW)}[{self.index()}] = {change}"],
+                    lambda: [f"{rng.choice(names)} += {change}"] if names else [f"_ = {change}"],
+                    lambda: [f"if {change} > {self.number(1)}:", *self.block(2)]))()
             case _:
                 fn = rng.choice(self.functions)
                 call = self.call(fn)

@@ -27,6 +27,34 @@ from sibon.tool.types.ty import (
 )
 
 
+def _evaluated_first(stmt: ast.stmt) -> Iterator[ast.Call]:
+    """The calls before which Python evaluates no other part of the statement, except their own arguments.
+
+    They can change an object, because no value of the statement was read before.
+    """
+    part: ast.expr | None = None
+    match stmt:
+        case ast.Expr(value) | ast.Assign(_, value) | ast.Return(value) | ast.If(value) | ast.Match(value):
+            part = value
+        case ast.AnnAssign(value=value) | ast.AugAssign(target=ast.Name() | ast.Attribute(value=ast.Name()), value=value):
+            part = value                                           # the old value of `x.n` is a number or a text, and `x` stays
+        case _:
+            pass
+    while part is not None:
+        match part:
+            case ast.Call(func, args, keywords):
+                yield part
+                part = func.value if isinstance(func, ast.Attribute) else args[0] if args else keywords[0].value if keywords else None
+            case ast.Attribute(value) | ast.Subscript(value) | ast.Compare(value) | ast.BinOp(value) | ast.UnaryOp(_, value) \
+                    | ast.IfExp(value) | ast.BoolOp(_, [value, *_]) | ast.Tuple([value, *_]) | ast.List([value, *_]) \
+                    | ast.FormattedValue(value):
+                part = value
+            case ast.JoinedStr(values):
+                part = next((v for v in values if isinstance(v, ast.FormattedValue)), None)
+            case _:
+                part = None
+
+
 def _built(literal: ast.expr, ty: Ty) -> Ty:
     """The type of a literal for which an annotation promises only a read-only type."""
     match literal, ty:
@@ -393,6 +421,7 @@ class Checker(Expressions):
     def statement(self, stmt: ast.stmt) -> bool:
         if (made := self._by_class(stmt)) is not None:
             return self.statement(made)
+        self.first.update(_evaluated_first(stmt))
         match stmt:
             case ast.Expr():
                 return self._expression_statement(stmt.value)
@@ -551,8 +580,10 @@ class Checker(Expressions):
         elif isinstance(target, ast.Name):
             self._assign_name(target, value)
         else:
-            want = self._store_type(target)
+            with self.reporter.captured(), self.under(self.state):
+                want = self._store_type(target)
             self.check(value, want)
+            self._store_type(target)                               # Python evaluates the target after the value
             self._stored(target, self._assigned_type(value, want))
 
     def _stored(self, target: ast.expr, ty: Ty) -> None:

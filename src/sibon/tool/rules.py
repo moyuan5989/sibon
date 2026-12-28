@@ -149,8 +149,8 @@ _ALL: tuple[Rule, ...] = (
     Rule("S414", "S", "operation not in the subset", "use an operation that the type has", stage="types"),
     Rule("S415", "S", "arguments do not fit the parameters", "pass each parameter once; pass a variable to a "
          "Mut parameter", stage="types"),
-    Rule("S416", "S", "procedure called inside an expression", "give the call a statement of its own: "
-         "`y = xs.pop()`", stage="types"),
+    Rule("S416", "S", "a call that changes something, after another part of the statement",
+         "give the call a statement of its own, such as `y = xs.pop()`, or let it come first: `xs.pop() + n`", stage="types"),
     Rule("S417", "S", "function used as a value", "pass it directly as an argument; if it can fail, call "
          "it in a lambda", stage="types"),
     Rule("S418", "S", "recursion through a function value", "call the function directly and give it a "

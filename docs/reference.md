@@ -280,8 +280,9 @@ condition is a `bool`, so that a reader sees what is meant.
 Assignment, `if`, `while`, `for`, `match`, `try`, `raise`, `return`, `break`, `continue`, `assert`, `pass`; conditional
 expressions, comprehensions, comparison chains in one direction, f-strings of `str` and `int`, lambdas as arguments.
 
-- A call that changes an argument is a statement of its own, a whole `return` value, or the whole right side of an
-  assignment: `x = xs.pop()`.
+- A call that changes an argument must be the first thing that its statement evaluates. `return d.pop(k, None) is not None`,
+  `if xs.pop() > n:` and `total += xs.pop()` are accepted; `n + xs.pop()` is not, and neither is such a call in the test of a
+  `while`, in an `assert`, or after `and`.
 - Names from `for`, `except` and `case` end with their block.
 - `assert` is executed by Python, and has to be proved.
 - `zip` needs `strict=True`. Loops have no `else`. The only slice with a step is `[::-1]`, a reversed copy.
@@ -398,7 +399,7 @@ def add(store: Mut[Store], key: str, n: int) -> int:
 - A method with `@mutating` needs `Mut[Store]`, so two parts of a program cannot use it at the same time.
 - A capability can only be passed on. It cannot be stored, returned, copied or created. Its methods take and return
   immutable values.
-- A call with an effect is a statement of its own, a whole `return` value, or the whole right side of an assignment.
+- A call with an effect is the first thing that its statement evaluates, like a call that changes an argument.
   Specifications cannot contain one.
 
 A contract can say which calls a function makes. `calls(store.write)` is a tuple of the calls of this method through this

@@ -83,6 +83,7 @@ class Expressions:
         self.kept = 0                                               # how many values of expressions have got a name
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
+        self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
         self.instances: list[tuple[ast.AST, Function, list[Message]]] = []      # calls, and instances to check
@@ -1392,9 +1393,9 @@ class Expressions:
         what = "has an effect" if effect else "changes its argument"
         if self.ghost:
             self.report("S424", expr, f"`{name}` {what}; specifications and proofs cannot")
-        elif not statement:
-            self.report("S416", expr, f"`{name}` {what}, so the call must be a statement of its own, a "
-                                      f"whole return value, or the whole right side of an assignment to a name")
+        elif not statement and expr not in self.first:
+            self.report("S416", expr, f"`{name}` {what}, but Python evaluates something else of this statement before it; "
+                                      f"give the call a statement of its own")
 
     def bind_arguments(self, expr: ast.Call, name: str, params: Sequence[ParamInfo], defaults: Mapping[str, ast.expr] | None = None) -> None:
         """Match arguments with parameters and check each one (S415). `defaults`: what the others are."""
