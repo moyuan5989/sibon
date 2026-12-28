@@ -28,7 +28,7 @@ def lower_bound_off_by_one(xs: tuple[int, ...], target: int) -> int:
 
 
 def lower_bound_weak_invariant(xs: tuple[int, ...], target: int) -> int:
-    """Correct code, but one invariant was deleted: a proof gap, not a bug."""
+    """Correct code, but one invariant was deleted. The checker has to find it."""
     if SPEC:
         requires(is_sorted(xs))
         ensures(lambda r: 0 <= r <= len(xs))

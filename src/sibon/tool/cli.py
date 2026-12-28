@@ -95,7 +95,7 @@ def _check(args: argparse.Namespace) -> int:
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.proofs and not diags:
-            found = [r for r in prove(src, args.fn and [*args.fn, MODULE]) if r.function != MODULE or r.verdict != "proved"]
+            found = [r for r in prove(src, args.fn and [*args.fn, MODULE], short=args.suggest) if r.function != MODULE or r.verdict != "proved"]
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}

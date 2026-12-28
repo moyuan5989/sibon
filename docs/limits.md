@@ -29,8 +29,8 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
 
 ## Not proved, although true
 
-- **Loops.** The checker finds measures and bounds of simple loops. A loop that matters for a contract needs an `invariant`,
-  and `--suggest` finds the common ones.
+- **Loops.** The checker finds the invariants of common loops: sums, filters, searches, counters, and grouping by a key. Others
+  need an `invariant`.
 - **Induction.** A claim about all lists of a recursive function often needs a lemma that calls itself.
 - **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.
 - **Texts.** Little is known about the results of `upper`, `title`, `isdigit` and the like, of `strip()`, `split()` and

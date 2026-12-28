@@ -639,9 +639,10 @@ search.py:12:1: add to this loop: invariant(wanted not in xs[:i])
 
 It guesses from the text of the loop and of the contract, and prints only what it has proved.
 
-Without `--suggest`, the checker looks for the simple ones: the measure of a `while` loop, and comparisons of the numbers and
-lengths that a loop changes. If a function is proved with them, its verdict is `proved`, the last line of the output counts
-it, and `--suggest` and `--json` (`inferred`) show the clauses. The checker never adds a precondition or an exception.
+Without `--suggest`, the checker makes the same guesses for loops, but tries them only for a few rounds. If a function is
+proved with them, its verdict is `proved`, the last line of the output counts it, and `--json` shows the clauses that the proof
+used (`inferred`). `--suggest` leaves out the ones that are not needed, which takes longer. The checker never adds a
+precondition, a postcondition or an exception, so what a person has to read is always in the file.
 
 The solver's answers are kept in `~/.cache/sibon` (or `SIBON_CACHE_DIR`), and a question that was answered before is not asked
 again. The key is the whole question with the version of Z3, so a change of the code, of the checker or of Z3 asks again.

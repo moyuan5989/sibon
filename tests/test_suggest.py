@@ -23,7 +23,7 @@ from sibon import SPEC, Mut, ensures, old, requires
 def advice(text: str, function: str = "f") -> Advice | None:
     src = SourceFile("program.py", HEADER + text)
     assert check(src) == []
-    return advise(src, prove(src, [function])).get(function)
+    return advise(src, prove(src, [function], short=True)).get(function)
 
 
 def added(text: str, given: Advice) -> str:
@@ -236,6 +236,56 @@ def test_nothing_is_inferred_for_a_wrong_loop(change: tuple[str, str]) -> None:
     assert report.verdict != "proved" and not report.inferred
 
 
+FREE = """\
+# sibon: 2027
+from __future__ import annotations
+from dataclasses import dataclass
+from sibon import SPEC, ensures
+
+
+@dataclass(frozen=True)
+class Meeting:
+    room: str
+    start: int
+    end: int
+
+    def overlaps(self, other: Meeting) -> bool:
+        return self.room == other.room and self.start < other.end and other.start < self.end
+
+
+def free(meetings: list[Meeting], new: Meeting) -> bool:
+    if SPEC:
+        ensures(lambda r: r == all(not m.overlaps(new) for m in meetings))
+    for m in meetings:
+        if m.overlaps(new):
+            return False
+    return True
+
+
+def by_room(meetings: list[Meeting]) -> dict[str, list[Meeting]]:
+    if SPEC:
+        ensures(lambda r: all(m.room in r and m in r[m.room] for m in meetings))
+    rooms: dict[str, list[Meeting]] = {}
+    for m in meetings:
+        if m.room not in rooms:
+            rooms[m.room] = []
+        rooms[m.room].append(m)
+    return rooms
+"""
+
+
+def test_loops_that_a_contract_describes_need_no_clauses() -> None:
+    found = {r.function: r for r in prove(SourceFile("rooms.py", FREE))}
+    assert {n: (r.verdict, bool(r.inferred)) for n, r in found.items() if n in ("free", "by_room")} \
+        == {"free": ("proved", True), "by_room": ("proved", True)}
+
+
+@pytest.mark.parametrize("change", [("return False", "continue"), ("return True", "return len(meetings) < 2"), ("[m.room].append(m)", "[m.room] = [m]")])
+def test_a_wrong_loop_with_a_contract_is_refuted(change: tuple[str, str]) -> None:
+    found = {r.verdict for r in prove(SourceFile("rooms.py", FREE.replace(*change)))}
+    assert "refuted" in found
+
+
 def test_a_precondition_is_never_inferred() -> None:
     """`f` is right for every list that is not empty."""
     (report,) = prove(SourceFile("program.py", HEADER + """\
@@ -269,9 +319,9 @@ def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys:
 def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "total.py"
     file.write_text(HEADER + LOOPS["a sum"][0])
-    assert main(["check", "--suggest", str(file)]) == 1
+    assert main(["check", "--suggest", str(file)]) == 0
     assert f"{file}:9:1: add to this loop: invariant(t == sum(done(xs)))\n    the checker proves this, and with it f\n" in capsys.readouterr().out
-    assert main(["check", "--suggest", "--json", str(file)]) == 1
+    assert main(["check", "--suggest", "--json", str(file)]) == 0
     (record,) = [r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["schema"] == "sibon.suggestion/1"]
     assert (record["for"], record["line"], record["clause"], record["open_after"]) == ("total.f", 9, "invariant(t == sum(done(xs)))", 0)
     assert main(["check", "--fast", "--suggest", str(file)]) == 2

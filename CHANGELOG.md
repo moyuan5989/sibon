@@ -8,7 +8,8 @@
   record says whether anything is left to prove.
 - `sibon check` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
   files is a Sibon module.
-- `sibon check` finds measures and bounds of simple loops, so many loops need no clauses.
+- `sibon check` finds measures and invariants of common loops, such as sums, searches and grouping by a key, so many loops need
+  no clauses.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.

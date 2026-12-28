@@ -96,9 +96,8 @@ The rule that will surprise you is ownership. After `ys = xs`, the list belongs 
 Without this rule, a change through one name could break what was proved about another. When you break it, `sibon check`
 suggests a rewrite, and `sibon fix` can apply some of them for you.
 
-You don't have to write clauses for simple loops: Sibon finds out by itself that a counter stays in range and that the
-loop ends. If a contract says more about the result, the loop needs an invariant. For common loops,
-`sibon check --suggest` can find one.
+You don't have to write clauses for common loops. Sibon finds the invariants of sums, searches, filters and counters by
+itself, and `sibon check --suggest` prints them. Other loops need an `invariant`.
 
 If you work with a coding agent, `sibon skill` prints a guide to the language for it.
 

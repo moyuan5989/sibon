@@ -80,17 +80,20 @@ def _shown(src: SourceFile, report: Report) -> Report:
                    unfinished=None if report.unfinished is None else src.shown(report.unfinished))
 
 
-def prove(src: SourceFile, only: Collection[str] | None = None) -> list[Report]:
-    """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved."""
+def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = False) -> list[Report]:
+    """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved.
+
+    `short`: take the time to leave out what a proof does not need of the clauses that were found for it.
+    """
     with deep_recursion():
         linked = load_imports(src)[0]
-        return _prove(src, linked, check_types(linked), only)
+        return _prove(src, linked, check_types(linked), only, short)
 
 
-def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None) -> list[Report]:
+def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False) -> list[Report]:
     reports = refute(linked, typed, verify(linked, typed, only))
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
-    reports = [infer(src, typed, r, stages) if _waiting(r) else r for r in reports]
+    reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred}
     return [_shown(linked, _without(r, proved)) for r in reports]
 
