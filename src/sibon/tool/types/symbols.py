@@ -58,7 +58,7 @@ LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 REFINING = frozenset({"Annotated", "Literal"})     # what restricts the values of a type
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
 SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
-METHOD_DECORATORS = frozenset({"mutating", "invariant", "staticmethod"})
+METHOD_DECORATORS = frozenset({"mutating", "invariant", "property", "staticmethod"})
 
 
 LONGEST_INSTANCE = 300          # the length of its name
@@ -119,6 +119,7 @@ class Function:
     invariant: bool = False         # what holds for every object of its class
     is_async: bool = False
     static: bool = False            # a method without `self`
+    attribute: bool = False         # a property: it is called without parentheses
     supported: bool = True
     types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one kind of call
     origin: str | None = None       # the generic function that this is an instance of
@@ -714,7 +715,9 @@ class Collector:
         lemma, trusted, mutating = "lemma" in decorators, "trusted" in decorators, "mutating" in decorators
         ghost, static = lemma or "ghost" in decorators, "staticmethod" in decorators
         if static and isinstance(owner, Record) and owner.args:
-            unsupported = "static methods of generic classes"
+            unsupported = "`@staticmethod` and `@classmethod` in generic classes"
+        if any(d in ("property", "staticmethod") for d in decorators[1:]):
+            self.report("S138", node, "write `@property`, `@staticmethod` or `@classmethod` above the other decorators")
         if trusted and (lemma or owner is not None):
             unsupported = "a lemma without a proof" if lemma else "`@trusted` methods"
         if trusted and is_async:
@@ -758,6 +761,9 @@ class Collector:
             self.report("S424", node, "a ghost function is not async and has no Mut, Own or capability parameter")
         if static and (mutating or "invariant" in decorators):
             self.report("S424", node, "a static method has no `self`, so it is neither `@mutating` nor an invariant")
+        attribute = "property" in decorators
+        if attribute and (mutating or is_async or lemma or "invariant" in decorators or len(params) != 1):
+            self.report("S424", node, "a property takes only `self`; it is no `@mutating` method, invariant, lemma or async function")
         if mutating and (isinstance(owner, Choice) or isinstance(owner, Record) and not owner.mutable):
             self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return "
                                          f"{'another member' if isinstance(owner, Choice) else '`replace(self, ...)`'}")
@@ -768,7 +774,7 @@ class Collector:
                    and isinstance(s.value.func, ast.Name)} if block is not None else set[str]()
         refined = any(self._is_refined(a) for a in args.posonlyargs + args.args + args.kwonlyargs)
         return Function(name, node, tuple(params), result, ghost, lemma, trusted, "raises" in clauses, "requires" in clauses or refined,
-                        "invariant" in decorators, is_async, static)
+                        "invariant" in decorators, is_async, static, attribute)
 
     def _check_declaration(self, node: FunctionNode, decorators: Sequence[str]) -> None:
         """A method of a capability has a contract, and a body that never runs."""

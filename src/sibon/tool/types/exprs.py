@@ -56,6 +56,7 @@ class Expressions:
         self.module = collector.module
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
+        self.properties: dict[ast.expr, ast.Call] = {}              # the calls that uses of properties stand for
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
@@ -173,7 +174,7 @@ class Expressions:
         """The narrowing path an expression denotes: a local name followed by record fields."""
         if isinstance(expr, ast.Name):
             return (expr.id,) if self.is_variable(expr.id) else None
-        if isinstance(expr, ast.Attribute):
+        if isinstance(expr, ast.Attribute) and expr not in self.properties:
             base = self.path(expr.value)
             return None if base is None else (*base, expr.attr)
         return None
@@ -390,6 +391,9 @@ class Expressions:
             return UNKNOWN
         if isinstance(base, Choice) and expr.attr in ("name", "value"):
             return STR if expr.attr == "name" else self.module.enums[base.name].value_type
+        if (own := self.methods_of(base).get(expr.attr)) is not None and own.attribute:
+            call = self.properties.setdefault(expr, ast.copy_location(ast.Call(expr, [], []), expr))
+            return self.call_function(call, own, False, receiver=expr.value)
         if isinstance(base, Exc):
             fields = self.module.exceptions[base.name].fields or ()
             found = next((f.ty for f in fields if f.name == expr.attr), None)
@@ -1266,7 +1270,7 @@ class Expressions:
     def is_place(self, expr: ast.expr) -> bool:
         """A variable, or a path of fields and indices from one."""
         while isinstance(expr, (ast.Attribute, ast.Subscript)):
-            if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
+            if expr in self.properties or isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
                 return False
             expr = expr.value
         return isinstance(expr, ast.Name) and self.is_variable(expr.id)
@@ -1355,6 +1359,10 @@ class Expressions:
         if isinstance(base, Unknown):
             return want or UNKNOWN
         fn = self.methods_of(base).get(expr.attr)
+        if fn is not None and fn.attribute:
+            self.infer(expr)
+            self.report("S417", expr, f"the property `{expr.attr}` is a value, not a function")
+            return want or UNKNOWN
         if fn is not None and not fn.static:
             self.calls.setdefault(self.function_name, set()).add(fn.name)
             self.mentions.append((self.function_name, fn.name, expr))
@@ -1439,6 +1447,10 @@ class Expressions:
     def _own_method(self, expr: ast.Call, func: ast.Attribute, fn: Function, statement: bool) -> Ty:
         if fn.static:
             self.report("S414", func, f"`{fn.name}` is static; call it as `{fn.name}(...)`")
+            self._infer_arguments(expr)
+            return UNKNOWN
+        if fn.attribute:
+            self.report("S414", func, f"`{func.attr}` is a property; write it without parentheses")
             self._infer_arguments(expr)
             return UNKNOWN
         changes = any(p.mode == "mut" for p in fn.params[:1])

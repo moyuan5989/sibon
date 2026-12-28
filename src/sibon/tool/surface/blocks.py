@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 from collections.abc import Iterable, Sequence
 from typing import TypeGuard
 
@@ -19,14 +20,53 @@ def parse(src: SourceFile) -> ast.Module:
     """The file, in which no block has both clauses and proof steps, and no clause uses a name for an expression.
 
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
-    own, so that everything that reads the tree sees one form. `del d[k]` becomes the call that Python makes.
+    own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
     """
     tree = parse_and_check(src)[0]
-    _Deletions().visit(tree)
+    _Simpler().visit(tree)
     return tree
 
 
-class _Deletions(ast.NodeTransformer):
+class _Simpler(ast.NodeTransformer):
+    """`del d[k]` becomes the call that Python makes. A `@classmethod` becomes a `@staticmethod` that names its class, and so
+    does `Self`: no class has subclasses.
+    """
+
+    def __init__(self) -> None:
+        self.replaced: dict[str, ast.expr] = {}
+        self.has_self = False
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
+        self.has_self |= node.module == "typing" and any(a.name == "Self" and a.asname is None for a in node.names)
+        return node
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
+        name = ast.Name(node.name, ast.Load())
+        params: list[ast.expr] = [ast.Name(p.name, ast.Load()) for p in node.type_params if isinstance(p, ast.TypeVar)]
+        whole = ast.Subscript(name, params[0] if len(params) == 1 else ast.Tuple(params, ast.Load()), ast.Load()) if params else name
+        self.replaced = {"Self": whole} if self.has_self else {}
+        self.generic_visit(node)
+        for method in node.body:
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self._classmethod(method, name)
+        self.replaced = {}
+        return node
+
+    def _classmethod(self, node: FunctionNode, owner: ast.Name) -> None:
+        marks = [d for d in node.decorator_list if isinstance(d, ast.Name) and d.id == "classmethod"]
+        params = node.args.posonlyargs or node.args.args
+        names = [n.arg if isinstance(n, ast.arg) else n.id for n in ast.walk(node)
+                 if isinstance(n, ast.arg) or isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+        names += [n.name for n in ast.walk(node) if isinstance(n, (ast.ExceptHandler, ast.MatchAs)) and n.name is not None]
+        if marks and params and params[0].annotation is None and names.count(params[0].arg) == 1 and owner.id not in names:
+            marks[0].id = "staticmethod"
+            self.replaced = {params.pop(0).arg: owner}
+            self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        found = self.replaced.get(node.id)
+        return node if found is None else _placed(found, node)
+
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []
         for target in node.targets:
@@ -35,6 +75,15 @@ class _Deletions(ast.NodeTransformer):
                 call = ast.copy_location(ast.Call(method, [target.slice], []), target)
                 found.append(ast.copy_location(ast.Expr(call), node))
         return found
+
+
+def _placed(expr: ast.expr, at: ast.expr) -> ast.expr:
+    """A copy of an expression, all of it at the position of another one."""
+    made = copy.deepcopy(expr)
+    for node in ast.walk(made):
+        if isinstance(node, ast.expr):
+            ast.copy_location(node, at)
+    return made
 
 
 def parse_and_check(src: SourceFile) -> tuple[ast.Module, list[Problem]]:

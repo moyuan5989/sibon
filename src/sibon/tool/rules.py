@@ -103,7 +103,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S134", "S", "lambda in a gather_all generator captures the generator's variable",
          "pass the value as an ordinary argument instead of capturing it"),
     Rule("S138", "S", "decorator not in the subset",
-         "use only dataclass, staticmethod, mutating, invariant, ghost, lemma, opaque, transparent and trusted"),
+         "use only dataclass, property, staticmethod, classmethod, mutating, invariant, ghost, lemma, opaque, transparent and trusted"),
     Rule("S139", "S", "`Mut` parameter or `@mutating` self is rebound",
          "the caller would not see the new object; use `xs.clear()` then `xs.extend(...)`", autofix=True),
     Rule("S140", "S", "wrong name for an expression in a contract",

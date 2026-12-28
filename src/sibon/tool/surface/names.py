@@ -49,7 +49,7 @@ VOCABULARY: dict[str, frozenset[str]] = {
 }
 
 ALLOWED_DECORATORS = frozenset({
-    "dataclass", "staticmethod", "mutating", "invariant", "ghost", "lemma", "opaque", "transparent", "trusted",
+    "dataclass", "property", "staticmethod", "classmethod", "mutating", "invariant", "ghost", "lemma", "opaque", "transparent", "trusted",
 })
 
 # The only consumers of a generator expression.

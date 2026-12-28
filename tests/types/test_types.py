@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Annotated, Literal, NewType, Protocol, assert_never
+from typing import Annotated, Literal, NewType, Protocol, Self, assert_never
 
 from annotated_types import Ge, MinLen
 
@@ -137,6 +137,18 @@ def codes(body: str) -> list[str]:
 
 
 # (code, rejected, accepted)
+PROPERTIES = """\
+@dataclass(slots=True)
+class A:
+    n: int | None
+    @property
+    def m(self) -> int | None:
+        return self.n
+    @property
+    def rows(self) -> list[int]:
+        return []
+"""
+
 PAIRS: list[tuple[str, str, str]] = [
     ("U001", "def f(xs: bytes) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
     ("U001", "@trusted\nasync def f() -> int:\n    return 0", "async def f() -> int:\n    return 0"),
@@ -272,6 +284,22 @@ PAIRS: list[tuple[str, str, str]] = [
      "@dataclass(slots=True)\nclass A:\n    n: int\n    def m(self) -> int:\n        return self.n\ndef f(a: A) -> int:\n    return a.m()"),
     ("S424", "@dataclass(slots=True)\nclass A:\n    n: int\n    @staticmethod\n    @mutating\n    def m() -> int:\n        return 1",
      "@dataclass(slots=True)\nclass A:\n    n: int\n    @staticmethod\n    def m() -> int:\n        return 1"),
+    ("S410", PROPERTIES + "def f(a: A) -> int:\n    return a.m if a.m is not None else 0",
+     PROPERTIES + "def f(a: A) -> int:\n    m = a.m\n    return m if m is not None else 0"),
+    ("S414", PROPERTIES + "def f(a: A) -> list[int]:\n    return a.rows()",
+     PROPERTIES + "def f(a: A) -> list[int]:\n    return a.rows"),
+    ("S414", PROPERTIES + "def f(a: Mut[A]) -> None:\n    a.m = 1",
+     PROPERTIES + "def f(a: Mut[A]) -> None:\n    a.n = 1"),
+    ("S415", PROPERTIES + "def f(a: Mut[A]) -> None:\n    a.rows.append(1)",
+     PROPERTIES + "def f(a: A) -> None:\n    rows = a.rows\n    rows.append(1)"),
+    ("S417", PROPERTIES + "def f(a: A, xs: list[int]) -> list[int]:\n    return sorted(xs, key=a.m)",
+     PROPERTIES + "def f(a: A, xs: list[int]) -> list[int]:\n    return sorted(xs, key=lambda x: x)"),
+    ("S424", "@dataclass(slots=True)\nclass A:\n    n: int\n    @property\n    def m(self, k: int) -> int:\n        return k",
+     "@dataclass(slots=True)\nclass A:\n    n: int\n    @classmethod\n    def m(cls, k: int) -> Self:\n        return cls(k)"),
+    ("S138", "@dataclass(slots=True)\nclass A:\n    n: int\n    @ghost\n    @property\n    def m(self) -> int:\n        return 1",
+     "@dataclass(slots=True)\nclass A:\n    n: int\n    @property\n    @ghost\n    def m(self) -> int:\n        return 1"),
+    ("U001", "@dataclass(slots=True)\nclass A:\n    n: int\n    @classmethod\n    def m(cls, k: int) -> int:\n        cls = k\n        return cls",
+     "@dataclass(slots=True)\nclass A:\n    n: int\n    @classmethod\n    def m(cls, k: int) -> int:\n        return cls(k).n"),
     ("U001", "@dataclass(slots=True)\nclass A[T]:\n    n: T\n    @staticmethod\n    def m() -> int:\n        return 1",
      "@dataclass(slots=True)\nclass A[T]:\n    n: T\n    def m(self) -> int:\n        return 1"),
     ("S405", "class Bad(Enum):\n    A = 1\n    B = 1", "class Bad(Enum):\n    A = 1\n    B = 2"),

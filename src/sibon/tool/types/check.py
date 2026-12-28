@@ -55,10 +55,30 @@ def check_types(src: SourceFile) -> TypedModule:
     checker.check_module()
     for call, name, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
+    if checker.properties and not diagnostics:
+        _call_properties(tree, module, checker)
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))
     return _erase(typed) if module.newtypes else typed
+
+
+class _PropertyCalls(ast.NodeTransformer):
+    def __init__(self, calls: dict[ast.expr, ast.Call]) -> None:
+        self.calls = calls
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        call = self.calls.pop(node, None)
+        self.generic_visit(node)
+        return node if call is None else call
+
+
+def _call_properties(tree: ast.Module, module: Module, checker: Checker) -> None:
+    """Make every use of a property a call, so that later stages see an ordinary method."""
+    checker.expr_types.update({call: checker.expr_types[use] for use, call in checker.properties.items()})
+    calls = _PropertyCalls(dict(checker.properties))
+    for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
+        calls.visit(node)
 
 
 def _erase(typed: TypedModule) -> TypedModule:

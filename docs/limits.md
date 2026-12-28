@@ -20,7 +20,7 @@ The checker reports these with `U001` and says what to write instead.
 | `NewType` of other types than `int` and `str` | a frozen data class with one field |
 | `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
 | `Color(value)` | a function with a `match` |
-| static methods of generic classes | a function |
+| `@staticmethod` and `@classmethod` in generic classes | a function |
 | `@trusted` methods | a `@trusted` function that takes the object |
 | `@trusted` async functions | a capability with an `async` method |
 

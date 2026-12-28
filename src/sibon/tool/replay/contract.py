@@ -69,7 +69,8 @@ class Contract:
         owner, _, method = name.rpartition(".")
         self.declared = is_capability(namespace.get(owner))     # every call can have another answer
         self.trusted = self.declared or decorated(node, "trusted")
-        self.function: Callable[..., Any] = getattr(namespace[owner], method) if owner else namespace[name]
+        found: Any = getattr(namespace[owner], method) if owner else namespace[name]
+        self.function: Callable[..., Any] = getattr(found, "fget", found)         # of a property
         variables = [p for made in (namespace.get(owner), self.function) for p in getattr(made, "__type_params__", ())]
         self.namespace = namespace | {p.__name__: p for p in variables} if variables else namespace
         self.params = parameters(node)

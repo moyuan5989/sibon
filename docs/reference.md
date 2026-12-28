@@ -100,7 +100,10 @@ A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for 
 It is part of the specification: it can use `@ghost` functions, and executable code cannot call it.
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
-end. A `@staticmethod` has no `self` and is called as `Queue.make(...)`.
+end.
+
+A `@property` is a method that takes only `self` and changes nothing. A `@classmethod` or a `@staticmethod` is called with the
+class: `Queue.of(3)`. `Self` from `typing` is the class itself. These decorators go above the others.
 
 There is no inheritance. Use a union.
 
