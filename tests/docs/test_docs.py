@@ -8,7 +8,8 @@ from adder.guard import BrokenContract, guarded
 from adder.tool.cli import main
 
 ROOT = Path(__file__).parents[2]
-PAGES = [ROOT / name for name in ("README.md", "README.zh.md", "CHANGELOG.md", "docs/reference.md", "docs/limits.md")]
+PAGES = [ROOT / name for name in ("README.md", "README.zh.md", "CHANGELOG.md", "docs/reference.md", "docs/limits.md", "docs/soundness.md",
+                               "examples/README.md")]
 FENCE = re.compile(r"^```(\w+)\n(.*?)^```$", re.DOTALL | re.MULTILINE)
 
 
@@ -65,6 +66,7 @@ def test_links_lead_to_files(page: Path) -> None:
     assert [t for t in targets if "://" not in t and not (page.parent / t).exists()] == []
 
 
-def test_every_example_is_in_the_readme() -> None:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert [p.name for p in (ROOT / "examples").iterdir() if not p.name.startswith("_") and f"examples/{p.name}" not in text] == []
+def test_every_example_is_listed() -> None:
+    folder = ROOT / "examples"
+    text = (folder / "README.md").read_text(encoding="utf-8")
+    assert [p.name for p in folder.iterdir() if not p.name.startswith("_") and p.name != "README.md" and f"({p.name})" not in text] == []
