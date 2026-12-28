@@ -3,7 +3,7 @@
 This stage sees only the syntax tree. Rules that need types (truthiness, set iteration, `with` on
 user context managers, which calls are procedures) belong to later stages; see `rules.py`.
 
-The checker never imports or executes the module it checks (design 12.5).
+The checker never imports or executes the module it checks.
 """
 from __future__ import annotations
 
@@ -327,7 +327,7 @@ class SubsetChecker:
                     continue
                 if isinstance(value, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)):
                     self.report("S101", stmt, "module-level mutable state; pass it as a Mut parameter or keep it "
-                                              "in an owned object (design 4.3 O10)")
+                                              "in an owned object")
                     continue
                 self.report("S101", stmt, "top-level assignment must bind one name to an immutable constant")
                 continue
@@ -721,7 +721,7 @@ class SubsetChecker:
                 continue
             if isinstance(stmt, ast.Assign) and enum and (self._is_constant_expr(stmt.value) or _is_auto(stmt.value)):
                 continue
-            self.report("S129", stmt, "class attributes are shared mutable state (design 4.3 O10)")
+            self.report("S129", stmt, "class attributes are shared mutable state")
 
     # --- expressions ------------------------------------------------------------------------------
 

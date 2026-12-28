@@ -1,4 +1,4 @@
-"""Diagnostics. The structured form is the API (design 10.3); the text form is a rendering of it."""
+"""Diagnostics. The structured form is the API; the text form is a rendering of it."""
 from __future__ import annotations
 
 import json

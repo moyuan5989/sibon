@@ -6,10 +6,10 @@ import sys
 
 EDITION = "2027"
 
-# 4.1: modules an Adder module may import, besides other Adder modules.
+# Modules an Adder module may import, besides other Adder modules.
 IMPORT_WHITELIST = frozenset({"adder", "typing", "dataclasses", "enum", "collections.abc", "annotated_types"})
 
-# Exported vocabulary of the adder package (design 5.9). `None` means "not written yet".
+# What the adder package exports. `None` means "not written yet".
 ADDER_EXPORTS: dict[str, frozenset[str] | None] = {
     "adder": frozenset({
         "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges",
@@ -52,7 +52,7 @@ ALLOWED_DECORATORS = frozenset({
     "dataclass", "mutating", "invariant", "ghost", "lemma", "opaque", "transparent", "trusted",
 })
 
-# 4.4: the only consumers of a generator expression.
+# The only consumers of a generator expression.
 GENEXP_CONSUMERS = frozenset({
     "all", "any", "sum", "min", "max", "tuple", "list", "set", "frozenset", "sorted", "gather_all",
 })
@@ -70,11 +70,11 @@ FLOAT_NAMES = frozenset({"float", "complex"})
 EXCLUDED_TYPES = frozenset({"bytearray", "memoryview", "object", "NamedTuple", "TypedDict", "Decimal",
                             "IntEnum", "StrEnum", "Flag", "IntFlag", "Any"})
 
-# 4.5: the builtin exception classes user code may raise and catch. OverflowError is not one of them: it
+# The builtin exception classes user code may raise and catch. OverflowError is not one of them: it
 # reports that a result does not fit the machine, like MemoryError.
 RAISABLE = frozenset({"ValueError", "KeyError", "IndexError", "ZeroDivisionError"})
 
-# 4.8: options that keep the generated __init__, __eq__ and __hash__ structural.
+# Options that keep the generated __init__, __eq__ and __hash__ structural.
 RECORD_OPTIONS = frozenset({"frozen", "slots"})
 EXCEPTION_OPTIONS = frozenset({"eq"})
 FIELD_OPTIONS = frozenset({"default", "default_factory"})

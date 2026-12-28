@@ -1,6 +1,6 @@
 """`adder` command line.
 
-Exit codes (design 10.2): 0 nothing to report, 1 diagnostics or something without a proof, 2 usage error,
+Exit codes: 0 nothing to report, 1 diagnostics or something without a proof, 2 usage error,
 3 only goals for which the solver ran out of resources. `check` says which stages ran.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Structured concurrency for Adder (design sketch, edition 2027-draft).
+"""Structured concurrency for Adder.
 
 `gather` and `gather_all` are the only way for Adder code to run things concurrently. Both are
 constructs the checker knows: the calls must be written directly in the argument list, and the

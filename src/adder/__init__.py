@@ -1,4 +1,4 @@
-"""Adder surface vocabulary (design sketch, edition 2027-draft).
+"""The names that Adder programs import.
 
 Apart from ``trace`` and ``clone``, everything in this module is inert at run time. Specification code lives only inside
 ``if SPEC:`` blocks; ``SPEC`` is always False under CPython, so those blocks never execute and
