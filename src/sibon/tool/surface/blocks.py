@@ -27,13 +27,22 @@ def parse(src: SourceFile) -> ast.Module:
     return tree
 
 
+class _Names(ast.NodeTransformer):
+    def __init__(self, replaced: dict[str, ast.expr]) -> None:
+        self.replaced = replaced
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        found = self.replaced.get(node.id)
+        return node if found is None else _placed(found, node)
+
+
 class _Simpler(ast.NodeTransformer):
     """`del d[k]` becomes the call that Python makes. A `@classmethod` becomes a `@staticmethod` that names its class, and so
     does `Self`: no class has subclasses.
     """
 
     def __init__(self) -> None:
-        self.replaced: dict[str, ast.expr] = {}
+        self.itself = _Names({})                                   # replaces `Self`
         self.has_self = False
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
@@ -44,13 +53,20 @@ class _Simpler(ast.NodeTransformer):
         name = ast.Name(node.name, ast.Load())
         params: list[ast.expr] = [ast.Name(p.name, ast.Load()) for p in node.type_params if isinstance(p, ast.TypeVar)]
         whole = ast.Subscript(name, params[0] if len(params) == 1 else ast.Tuple(params, ast.Load()), ast.Load()) if params else name
-        self.replaced = {"Self": whole} if self.has_self else {}
+        self.itself = _Names({"Self": whole} if self.has_self else {})
         self.generic_visit(node)
         for method in node.body:
             if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._classmethod(method, name)
-        self.replaced = {}
+        self.itself = _Names({})
         return node
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
+            node.annotation = self.itself.visit(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+            node.returns = self.itself.visit(node.returns)
+        return super().generic_visit(node)
 
     def _classmethod(self, node: FunctionNode, owner: ast.Name) -> None:
         marks = [d for d in node.decorator_list if isinstance(d, ast.Name) and d.id == "classmethod"]
@@ -58,14 +74,10 @@ class _Simpler(ast.NodeTransformer):
         names = [n.arg if isinstance(n, ast.arg) else n.id for n in ast.walk(node)
                  if isinstance(n, ast.arg) or isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
         names += [n.name for n in ast.walk(node) if isinstance(n, (ast.ExceptHandler, ast.MatchAs)) and n.name is not None]
-        if marks and params and params[0].annotation is None and names.count(params[0].arg) == 1 and owner.id not in names:
+        if marks and len(params) > len(node.args.defaults) and params[0].annotation is None and names.count(params[0].arg) == 1 \
+                and owner.id not in names:
             marks[0].id = "staticmethod"
-            self.replaced = {params.pop(0).arg: owner}
-            self.generic_visit(node)
-
-    def visit_Name(self, node: ast.Name) -> ast.expr:
-        found = self.replaced.get(node.id)
-        return node if found is None else _placed(found, node)
+            _Names({params.pop(0).arg: owner}).generic_visit(node)
 
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []

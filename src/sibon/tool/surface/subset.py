@@ -134,6 +134,13 @@ def _annotations(stmt: ast.stmt) -> Iterator[ast.expr]:
             yield from _annotations(part)
 
 
+def _outside_lambdas(expr: ast.AST) -> Iterator[ast.AST]:
+    yield expr
+    if not isinstance(expr, ast.Lambda):
+        for child in ast.iter_child_nodes(expr):
+            yield from _outside_lambdas(child)
+
+
 class SubsetChecker:
     def __init__(self, src: SourceFile, tree: ast.Module) -> None:
         self.src = src
@@ -626,7 +633,11 @@ class SubsetChecker:
     def _check_decorators(self, node: FunctionNode | ast.ClassDef) -> None:
         for dec in node.decorator_list:
             name = _decorator_name(dec)
-            if name not in ALLOWED_DECORATORS:
+            if name in ALLOWED_DECORATORS and (name == "dataclass") != isinstance(node, ast.ClassDef):
+                self.report("S138", dec, f"`@{name}` is for {'functions and methods' if name != 'dataclass' else 'classes'}")
+            elif name in ALLOWED_DECORATORS and name != "dataclass" and isinstance(dec, ast.Call):
+                self.report("S138", dec, f"write `@{name}` without parentheses")
+            elif name not in ALLOWED_DECORATORS:
                 self.report("S138", dec, f"decorator `{name or ast.unparse(dec)}` is not in the subset")
 
     def _check_definition_place(self, node: FunctionNode | ast.ClassDef) -> None:
@@ -741,8 +752,29 @@ class SubsetChecker:
             return Fix("add slots=True", (Edit(cut, cut, f"{sep}slots=True"),))
         return Fix("add slots=True", (Edit(end, end, "(slots=True)"),))
 
-    def _check_class_body(self, node: ast.ClassDef, enum: bool) -> None:
+    def _check_class_names(self, node: ast.ClassDef) -> None:
+        """Python looks up the names in a class body, but not those in its methods, among the names of the class first."""
+        lazy = any(isinstance(s, ast.ImportFrom) and s.module == "__future__" for s in self.tree.body)
+        bound: set[str] = set()
         for stmt in node.body:
+            parts: list[ast.expr] = [] if lazy else [*_annotations(stmt)]
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                parts += [*stmt.decorator_list, *stmt.args.defaults, *(d for d in stmt.args.kw_defaults if d is not None)]
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+                parts.append(stmt.value)
+            for name in (n for part in parts for n in _outside_lambdas(part) if isinstance(n, ast.Name) and n.id in bound):
+                self.report("S403", name, f"in the body of `{node.name}`, `{name.id}` means the member of the class; rename one of them")
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                bound.add(stmt.name)
+            elif isinstance(stmt, ast.Assign) or isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                bound |= {t.id for t in targets if isinstance(t, ast.Name)}
+
+    def _check_class_body(self, node: ast.ClassDef, enum: bool) -> None:
+        self._check_class_names(node)
+        for stmt in node.body:
+            if enum and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("_") and stmt.name.endswith("_"):
+                self.report("S403", stmt, f"`{stmt.name}`: Enum reserves names that start and end with `_`")
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Pass)):
                 continue
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):

@@ -149,6 +149,8 @@ class A:
         return []
 """
 
+ENUM = "class E(Enum):\n    X = 1\n    Y = 2\n"
+
 PAIRS: list[tuple[str, str, str]] = [
     ("U001", "def f(xs: bytes) -> int:\n    return 0", "def f(xs: list[int]) -> int:\n    return 0"),
     ("U001", "@trusted\nasync def f() -> int:\n    return 0", "async def f() -> int:\n    return 0"),
@@ -286,6 +288,9 @@ PAIRS: list[tuple[str, str, str]] = [
      "@dataclass(slots=True)\nclass A:\n    n: int\n    @staticmethod\n    def m() -> int:\n        return 1"),
     ("S410", PROPERTIES + "def f(a: A) -> int:\n    return a.m if a.m is not None else 0",
      PROPERTIES + "def f(a: A) -> int:\n    m = a.m\n    return m if m is not None else 0"),
+    ("U001", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return Self.X", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return cls.X"),
+    ("U001", ENUM + "    @classmethod\n    def f(cls=1) -> int:\n        return 1", ENUM + "    @classmethod\n    def f(cls, n: int = 1) -> int:\n        return n"),
+    ("S403", ENUM + "    mro = 3", ENUM + "    def mro(self) -> int:\n        return 1"),
     ("S414", PROPERTIES + "def f(a: A) -> list[int]:\n    return a.rows()",
      PROPERTIES + "def f(a: A) -> list[int]:\n    return a.rows"),
     ("S414", PROPERTIES + "def f(a: Mut[A]) -> None:\n    a.m = 1",

@@ -513,8 +513,10 @@ class Lowerer:
             limit = ir.Op("limit", (self.value(kw.value),), asserts=True)
             self.out.append(ir.Let(None, limit, self.span(expr)))
         call, receiver = source.elt, None
-        if isinstance(call.func, ast.Attribute):
+        if isinstance(call.func, ast.Attribute) and call.func.value in self.types:
             name, receiver = self.method_name(call.func), call.func.value
+        elif isinstance(call.func, ast.Attribute):
+            name = ast.unparse(call.func)                       # a static method
         else:
             assert isinstance(call.func, ast.Name)
             name = call.func.id

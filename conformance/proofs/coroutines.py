@@ -260,3 +260,20 @@ async def fetch_all(http: Http, log: Log, urls: list[str]) -> list[int]:
         raises(Down)
         ensures(lambda r: len(r) == len(urls) and all(n >= log.size for n in r))
     return await gather_all(log.fetch(http, u) for u in urls)
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    size: int
+
+    @staticmethod
+    async def blank(size: int) -> Page:
+        if SPEC:
+            ensures(lambda r: r.size == size)
+        return Page(size)
+
+
+async def blanks(sizes: tuple[int, ...]) -> list[Page]:
+    if SPEC:
+        ensures(lambda r: [p.size for p in r] == list(sizes))
+    return await gather_all(Page.blank(n) for n in sizes)

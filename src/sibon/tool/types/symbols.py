@@ -505,7 +505,7 @@ class Collector:
                 value = stmt.value.value
             elif isinstance(stmt.value, ast.Call):
                 value = max(numbers, default=0) + 1         # `auto()`
-            if name.startswith("_") or name in ("name", "value"):
+            if name.startswith("_") or name in ("name", "value", "mro"):
                 self.report("S403", stmt, f"`{name}` has a meaning of its own in an Enum class; use another name")
             elif value is None:
                 self.reporter.later(stmt.value, "Enum values other than integer and string literals", "map the members with a function")
