@@ -301,7 +301,10 @@ class Instrument(ast.NodeTransformer):
 
 
 class _Proof(Formula):
-    """The statements of a proof block, in which `assert` is a claim and does not stop anything."""
+    """The statements of a proof block, in which `assert` is a claim and does not stop anything.
+
+    A variable keeps the value that it got: later changes to the object do not affect it.
+    """
 
     def __init__(self, outer: Instrument) -> None:
         super().__init__(outer.params, outer.loops, ast.Name(MARK, ast.Load()))
@@ -312,6 +315,15 @@ class _Proof(Formula):
 
     def visit_Assert(self, node: ast.Assert) -> ast.stmt:
         return self.outer.check(node)
+
+    def visit_Assign(self, node: ast.Assign) -> ast.stmt:
+        node.value = _method(MONITOR, "copy", typing.cast(ast.expr, self.visit(node.value)))
+        return node
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.stmt:
+        if node.value is not None:
+            node.value = _method(MONITOR, "copy", typing.cast(ast.expr, self.visit(node.value)))
+        return node
 
     def visit_Expr(self, node: ast.Expr) -> ast.AST:
         inert = clauses([node], "assume", "invariant", "decreases")

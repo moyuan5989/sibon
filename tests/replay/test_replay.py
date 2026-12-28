@@ -112,6 +112,18 @@ class Range:
     assert {kind for kind, _, _ in failures(header + text.replace("{change}", "\n            self.lo = 5"), "Range.reset")} == {"class invariant"}
 
 
+def test_a_ghost_variable_keeps_its_value() -> None:
+    assert failures("""\
+def f(xs: Mut[list[int]]) -> None:
+    if SPEC:
+        before = xs
+        first: list[int] = before
+    xs.append(1)
+    if SPEC:
+        assert before == old(xs) and first == before
+""") == []
+
+
 def test_the_elements_that_a_loop_has_consumed() -> None:
     text = """\
 def f(xs: tuple[int, ...]) -> int:
