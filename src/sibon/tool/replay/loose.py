@@ -57,17 +57,26 @@ class Loose:
         self.contract = program.watching
         self.values = values
         said = len(self.contract.ensures) - program.name.endswith(".__len__")       # that one always has a clause
-        self.applies = not self.contract.trusted and not any(capability_of(h) is not None for h in self.contract.hints) \
-            and (said > 0 or bool(self.contract.changed))
+        self.changed = [i for i in self.contract.changed if capability_of(self.contract.hints[i]) is None]
+        self.applies = not self.contract.trusted and (said > 0 or bool(self.changed))
+        self.compared = 0                                       # runs
 
     def other(self, args: Sequence[Any]) -> str | None:
-        """What the contract allows as well for these arguments."""
-        program, contract = self.program, self.contract
+        """What the contract allows as well for these arguments, and for the answers that capabilities gave."""
+        program = self.program
         try:
-            if program.run(args) or program.stand_ins.used:     # invented answers are other ones every time
+            if program.run(args) or program.stand_ins.of_functions:         # a contract can seldom say what those answered
                 return None
         except (Skipped, OutOfSteps):
             return None
+        self.compared += 1
+        answers = program.stand_ins.described()
+        if (found := self._other()) is not None and answers:
+            return f"{found}, if {answers}"
+        return found
+
+    def _other(self) -> str | None:
+        program, contract = self.program, self.contract
         before, now, result, error = program.given, program.now, program.result, program.error
         clauses = contract.ensures if error is None else \
             [r.then for r in contract.raises if isinstance(error, r.exception) and r.then is not None]
@@ -77,7 +86,7 @@ class Loose:
                 if value != result and self._allows(clauses, before, now, value):
                     one, two = _apart(result, value)
                     return f"returns {one}; the contract also allows {two}"
-        for i in contract.changed:
+        for i in self.changed:
             for value in islice(chain((before[i],), near(now[i])), OTHERS):         # first: nothing has changed
                 if value != now[i] and self._allows(clauses, before, [*now[:i], value, *now[i + 1:]], result if error is None else error):
                     name, (one, two) = contract.params[i], _apart(now[i], value)
@@ -93,12 +102,12 @@ class Loose:
             return
 
     def _allows(self, clauses: Sequence[Clause], before: list[Any], now: list[Any], value: Any) -> bool:
-        contract, monitor = self.contract, self.program.monitor
-        monitor.begin(STEPS)
+        contract, monitor, answers = self.contract, self.program.monitor, len(self.program.stand_ins.given)
+        monitor.again(STEPS)
         monitor.running = True
         try:
             return all(map(conforms, now, contract.hints)) and (isinstance(value, Exception) or conforms(value, contract.result)) \
-                and all(c.holds(before, *now, value) for c in clauses) and not monitor.failures and not self.program.stand_ins.used
+                and all(c.holds(before, *now, value) for c in clauses) and not monitor.failures and len(self.program.stand_ins.given) == answers
         except (Exception, Stop):                               # a clause that is not defined allows nothing
             return False
         finally:

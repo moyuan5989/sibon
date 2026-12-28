@@ -589,8 +589,9 @@ limiter.py:17:5: the contract of Limiter.left allows another outcome
 ```
 
 Sometimes that is right, for example if any of several positions will do. Otherwise a clause is missing. Results, changed
-arguments and what is left behind by an exception are compared. The exit code stays 0. A function that a contract calls is not
-reported, because its body is a definition.
+arguments and what is left behind by an exception are compared. If the function uses capabilities, the other outcome is one for the
+same calls and answers. The exit code stays 0. A function that a contract calls is not reported, because its body is a definition.
+There is no search if the result depends on a `@trusted` function, and the output says so.
 
 ## What a person has to read
 

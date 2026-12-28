@@ -47,6 +47,8 @@ class Outcome:
     unreached: tuple[int, ...] = ()
     loose: Counterexample | None = None         # another outcome that the contract allows
     promises: int = 0
+    compared: int = 0
+    uncompared: str | None = None
     span: Span | None = None                    # of the function
 
 

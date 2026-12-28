@@ -2,7 +2,7 @@
 """Sending orders out. The warehouse is a service that is sometimes not there."""
 from typing import Protocol
 
-from reservations.book import Book, Closed, UnknownOrder
+from reservations.book import Book, Closed, UnknownOrder, less
 from reservations.model import Order, State, amount
 from sibon import SPEC, Capability, Mut, calls, done, ensures, implies, invariant, mutating, old, raises, requires
 
@@ -50,6 +50,8 @@ def ship(book: Mut[Book], warehouse: Mut[Warehouse], name: str, attempts: int) -
                then=book == old(book) and len(sent) == 0)
         ensures(lambda gone: gone == (book.orders[name].state == State.SHIPPED))
         ensures(lambda gone: gone or book == old(book))
+        ensures(lambda gone: implies(gone and order_before.state == State.HELD,
+                                     book.shelf == less(old(book).shelf, order_before) and book.held == less(old(book).held, order_before)))
         ensures(implies(order_before.state == State.SHIPPED, book == old(book) and len(sent) == 0))
         ensures(all(o == old(book).orders[k] for k, o in book.orders.items() if k != name))
         ensures(len(sent) <= max(0, attempts))

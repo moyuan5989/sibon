@@ -73,6 +73,11 @@ class StandIns:
             return cls()
         return cls(*(self.values.random(h, self.rng) for h in field_hints(cls).values()))
 
+    @property
+    def of_functions(self) -> bool:
+        """Whether a trusted function has answered in this run, and not only capabilities."""
+        return any(not contract.declared for contract, _ in self.given.values())
+
     def described(self) -> str:
         """`parse('a') returns 1 and parse('') raises ValueError()`."""
         return " and ".join(f"{contract.brief(args)} {'raises' if isinstance(answer.value, Exception) else 'returns'} "

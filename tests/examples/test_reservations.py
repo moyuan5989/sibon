@@ -1,7 +1,9 @@
 """What the reservations example promises to its users. Written before the program, from the requirements alone."""
 import copy
 import random
+import shutil
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +11,10 @@ from reservations.book import Book, Closed, Conflict, UnknownOrder
 from reservations.dispatch import Unavailable, ship
 from reservations.model import Line, State
 from reservations.reconcile import Difference, reconcile
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import run_contracts
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "reservations"
 
 
 class Warehouse:
@@ -155,3 +161,11 @@ def test_random_days(seed: int) -> None:
             case _:
                 pass
         assert [book.available(s) for s in "abc"] == [shelf[s] - held(s) for s in "abc"]
+
+
+def test_stock_that_appears_when_an_order_is_shipped(tmp_path: Path) -> None:
+    folder = shutil.copytree(EXAMPLE, tmp_path / "reservations")
+    file, right = folder / "dispatch.py", "        book.shipped(name)\n"
+    file.write_text(file.read_text().replace(right, right + "        book.receive(name, 1)\n"))
+    outcome = run_contracts(SourceFile(str(file), file.read_text()), ["ship"])["ship"]
+    assert [claim.kind for claim, _ in outcome.failures] == ["postcondition"]

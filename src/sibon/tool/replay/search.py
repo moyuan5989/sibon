@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
-from itertools import islice
+from itertools import chain, islice, zip_longest
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Failure
@@ -32,7 +32,7 @@ CANDIDATES = 40_000                             # arguments of either kind, allo
 SEED = 2027
 MEMORY = 1 << 30
 SECONDS = 10
-LOOSE, LOOSE_SECONDS = 300, 2.0                 # how many runs, and how long, to look for another outcome that the contract allows
+LOOSE, LOOSE_SECONDS = 100, 2.0                 # how many runs with the same end, and how long, to look for another outcome that the contract allows
 SLOW_RUNS = 3                                   # after so many runs without an end, runs get fewer steps
 RECURSION = 2_000
 
@@ -54,6 +54,8 @@ class Summary:
     unreached: tuple[int, ...] = ()             # lines of a trusted function that no run reached
     loose: tuple[str, str] | None = None        # a call, and another outcome that the contract allows
     promises: int = 0                           # the number of `ensures` clauses
+    compared: int = 0                           # runs for which other outcomes were tried
+    uncompared: str | None = None               # why there are none
 
 
 class Search:
@@ -69,7 +71,9 @@ class Search:
         self.raised = 0
         self.unfinished: list[str] = []
         self.failed = self.ended = False
-        self.kept: list[Sequence[Any]] = []                     # arguments of runs in which nothing is wrong
+        self.kept: dict[object, list[Sequence[Any]]] = {}       # arguments of runs in which nothing is wrong, by how they end
+        self.compared = 0
+        self.uncompared: str | None = None
         self.loose: tuple[str, str] | None = None
         self.vocabulary = vocabulary
 
@@ -80,10 +84,14 @@ class Search:
         if self.failed or self.vocabulary or not loose.applies:
             return
         end = time.monotonic() + LOOSE_SECONDS
-        for args in self.kept:
+        for args in chain.from_iterable(zip_longest(*self.kept.values())):
+            if args is None:
+                continue
             if time.monotonic() > end:
                 break
             other = loose.other(args)
+            self.compared = loose.compared
+            self.uncompared = None if loose.compared else "its result depends on trusted functions"
             if other is not None:
                 self.loose = self.program.watching.shown(args), other
                 break
@@ -92,7 +100,7 @@ class Search:
         reason = None if self.ended else reason
         lines = self.program.lines
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
-                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures))
+                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared)
 
     def _small(self) -> Iterator[Sequence[Any]]:
         """Arguments by their total size, so that the first ones that fail are among the smallest."""
@@ -125,8 +133,9 @@ class Search:
         except OutOfSteps:
             self.unfinished.append(self.program.watching.brief(args))
         else:
-            if not failures and len(self.kept) < LOOSE:
-                self.kept.append(args)
+            kept = self.kept.setdefault(self.program.ending, [])
+            if not failures and len(kept) < LOOSE:
+                kept.append(args)
         self.runs += 1
         self.raised += not self.program.returned
         self.steps -= limit - max(self.program.monitor.steps, 0)

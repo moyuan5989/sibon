@@ -54,6 +54,41 @@ def test_other_outcomes(text: str, name: str, found: str | None) -> None:
     assert loose(text, name) == found
 
 
+SEND = """from sibon import Capability, calls
+from typing import Protocol
+class Post(Capability, Protocol):
+    @mutating
+    def send(self, text: str) -> bool:
+        raise NotImplementedError
+def f(sent: Mut[list[str]], post: Mut[Post], text: str) -> bool:
+    if SPEC:
+        ensures(lambda r: {})
+    done = post.send(text)
+    if done:
+        sent.append(text)
+    return done
+"""
+
+
+def test_other_outcomes_for_the_same_answers() -> None:
+    found = loose(SEND.format("not r or text in sent"))
+    assert found is not None and found.startswith("f([], Post(), ''): returns True; the contract also allows False, if Post.send(Post(), '') returns True")
+    assert loose(SEND.format("r == calls(post.send)[0].result and sent == (old(sent) + [text] if r else old(sent))")) is None
+
+
+def test_results_that_depend_on_trusted_functions_are_not_compared() -> None:
+    src = SourceFile("program.py", HEADER + """@trusted
+def size(path: str) -> int:
+    return len(path)
+def f(path: str) -> int:
+    if SPEC:
+        ensures(lambda r: r == 0 or r > 0)
+    return abs(size(path))
+""")
+    outcome = run_contracts(src, ["f"])["f"]
+    assert (outcome.compared, outcome.uncompared) == (0, "its result depends on trusted functions")
+
+
 def test_a_clause_that_is_not_defined_for_another_result() -> None:
     text = "def f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: 12 // r == 6 and r > 0)\n    return 2\n"
     assert loose(text) is None

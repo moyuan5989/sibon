@@ -164,10 +164,8 @@ class Book:
         if SPEC:
             requires(name in self.orders and self.orders[name].state == State.HELD)
             ensures(self.orders == old(self.orders) | {name: replace(old(self.orders)[name], state=State.SHIPPED)})
-            ensures(all(n == old(self.shelf).get(sku, 0) - old(self.orders)[name].holds(sku) for sku, n in self.shelf.items()))
-            ensures(all(sku in self.shelf for sku in old(self.shelf)))
-            ensures(all(sku in old(self.shelf) or any(line.sku == sku for line in old(self.orders)[name].lines) for sku in self.shelf))
-            ensures(all(sku in self.held for sku in old(self.held)) and all(sku in old(self.held) for sku in self.held))
+            ensures(self.shelf == less(old(self.shelf), old(self.orders)[name]))
+            ensures(self.held == less(old(self.held), old(self.orders)[name]))
         order = self.orders[name]
         self.shelf = less(self.shelf, order)
         self.held = less(self.held, order)

@@ -196,6 +196,11 @@ class Monitor:
         self.made: list[tuple[Any, str, Call[*tuple[Any, ...], Any]]] = []     # the calls of capabilities, in their order
         self.program.stand_ins.begin()
 
+    def again(self, steps: int) -> None:
+        """Evaluate more clauses about the run that has ended: its calls and their answers stay."""
+        self.failures = []
+        self.steps = steps
+
     def step(self, count: int = 1) -> None:
         if not self.running:                                    # an invariant is evaluated to make arguments
             return
@@ -503,6 +508,11 @@ class Program:
                 return span
             call = call.args[0].elt if isinstance(call.args[0], ast.GeneratorExp) else call.args[index]
         return self.src.span(call) if call is not None else span
+
+    @property
+    def ending(self) -> object:
+        """How the last run ended. Runs that end in different ways take different paths."""
+        return type(self.error), frozenset((name, call.ok) for _, name, call in self.monitor.made)
 
     def replaced(self, error: BaseException) -> list[Exception]:
         """The exceptions that were on their way out when a `finally` block raised the next one. The first comes first."""

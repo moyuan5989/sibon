@@ -300,12 +300,14 @@ def summary(outcome: Outcome) -> str:
         parts.append(f"no run reached line{'s' if len(outcome.unreached) > 1 else ''} {', '.join(map(str, outcome.unreached))}")
     if outcome.reason is not None:
         parts.append(outcome.reason)
+    if outcome.uncompared is not None:
+        parts.append(f"no search for other outcomes that the contract allows: {outcome.uncompared}")
     return "; ".join(parts)
 
 
 def test_record(path: Path, name: str, outcome: Outcome) -> dict[str, object]:
     return {"schema": "sibon.test/1", "function": f"{path.stem}.{name}", "runs": outcome.runs, "raised": outcome.raised,
-            "unfinished": outcome.unfinished, "unreached": outcome.unreached, "ensures": outcome.promises,
+            "unfinished": outcome.unfinished, "unreached": outcome.unreached, "ensures": outcome.promises, "compared": outcome.compared, "uncompared": outcome.uncompared,
             "loose": asdict(outcome.loose) if outcome.loose is not None else None,
             "reason": outcome.reason, "failures": [{"kind": c.kind, "span": asdict(c.span), "clause": c.text or None, **asdict(e)}
                                                    for c, e in outcome.failures]}

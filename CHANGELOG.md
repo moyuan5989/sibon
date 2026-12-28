@@ -24,7 +24,8 @@
   `if n:` for an `int | None` is rejected, because it mixes up `None` and 0. Contracts still take only `bool`.
 - `sibon contracts` prints a module without the bodies that are proved, which is what a person has to read. With
   `--against REVISION` it prints what is different from a git revision, and exits with 1 if anything is.
-- `sibon test` shows where a contract says too little: a call, what it returns, and another result that the contract allows.
+- `sibon test` shows where a contract says too little: a call, what it returns, and another result that the contract allows. For a
+  function with capabilities it also shows what they answered.
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 
