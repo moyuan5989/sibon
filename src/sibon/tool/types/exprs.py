@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
+import copy
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
@@ -46,6 +47,17 @@ def _is_display(expr: ast.expr) -> bool:
 
 def _is_empty(expr: ast.expr) -> bool:
     return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values
+
+
+def is_a(receiver: ast.expr, ty: Ty) -> ast.expr:
+    return ast.Call(ast.Name("isinstance", ast.Load()), [copy.deepcopy(receiver), ast.Name(runtime_class(ty), ast.Load())], [])
+
+
+def placed(tree: ast.AST, at: ast.expr | ast.stmt) -> None:
+    """Give the generated nodes of `tree` a position."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.expr, ast.stmt)) and not hasattr(node, "lineno"):
+            ast.copy_location(node, at)
 
 
 class Expressions:
@@ -417,12 +429,41 @@ class Expressions:
         elif expr.attr in (self.module.enums[base.name].methods if isinstance(base, Choice) else table.methods(base)):
             self.report("S417", expr, f"the method `{expr.attr}` can only be called or passed to a `Callable` parameter")
             return UNKNOWN
+        if self.each_has(base, expr.attr, fields=True):
+            return self.by_class(expr, expr.value, base, lambda x: ast.Attribute(x, expr.attr, ast.Load()))
         self._no_member(expr, base)
         return UNKNOWN
 
-    def special(self, expr: ast.expr, name: str, receiver: ast.expr, *args: ast.expr) -> ast.Call | None:
+    def each_has(self, ty: Ty, name: str, *, fields: bool = False) -> bool:
+        """Whether `ty` is a union of classes that all have a member `name`."""
+        def has(part: Ty) -> bool:
+            own = self.methods_of(part).get(name)
+            return own is not None and not own.static and own.attribute == fields \
+                or fields and isinstance(part, Record) and self.module.records[part.name].field_type(name) is not None
+
+        return isinstance(ty, Union) and all(map(has, ty.members))
+
+    def by_class(self, expr: ast.expr, receiver: ast.expr, ty: Ty, make: Callable[[ast.expr], ast.expr]) -> Ty:
+        """`expr` for a receiver of several classes means `x.m() if isinstance(x, A) else x.m()`."""
+        if self.path(receiver) is None:
+            self.report("S410", expr, f"`{self.text(receiver)}` is `{show(ty)}`; assign it to a variable first")
+            return UNKNOWN
+        made = make(copy.deepcopy(receiver))
+        for part in members(ty)[-2::-1]:
+            made = ast.IfExp(is_a(receiver, part), make(copy.deepcopy(receiver)), made)
+        placed(made, expr)
+        self.meant[expr] = made
+        return self.infer(made)
+
+    def special(self, expr: ast.expr, name: str, receiver: ast.expr, *args: ast.expr) -> ast.expr | None:
         """The call of a special method that an operator means, if the class of the receiver has it."""
-        fn = self.methods_of(plain(self.expr_types.get(receiver, UNKNOWN))).get(name)
+        ty = plain(self.expr_types.get(receiver, UNKNOWN))
+        if self.each_has(ty, name) and self.path(receiver) is not None:
+            self.by_class(expr, receiver, ty, lambda x: ast.Call(ast.Attribute(x, name, ast.Load()), copy.deepcopy([*args]), []))
+            made = self.meant[expr]
+            assert isinstance(made, ast.expr)
+            return made
+        fn = self.methods_of(ty).get(name)
         if fn is None:
             return None
         call = self.meant.get(expr)
@@ -1461,6 +1502,11 @@ class Expressions:
             return self._own_method(expr, func, own, statement)
         if isinstance(base, Cap) and func.attr in self.module.capabilities[base.name].methods:
             return self.call_function(expr, self.module.capabilities[base.name].methods[func.attr], statement, receiver=func.value)
+        if self.each_has(base, func.attr):
+            if self.path(func.value) is None:
+                self._infer_arguments(expr)
+            return self.by_class(expr, func.value, base, lambda x: ast.Call(ast.Attribute(x, func.attr, ast.Load()),
+                                                                            copy.deepcopy(expr.args), copy.deepcopy(expr.keywords)))
         method = table.methods(base).get(func.attr)
         if method is None:
             if not isinstance(base, Unknown):
@@ -1517,6 +1563,8 @@ class Expressions:
             result = self.call(expr, statement=True)
             if expr in self.awaited and result != UNKNOWN:
                 self.report("S131", expr, f"`{self.text(expr.func)}` is not async, so there is nothing to await")
+        if expr in self.meant:
+            self.reporter.later(expr, "awaiting a method of a union", "narrow it with `isinstance` or `match`")
         self.expr_types[expr] = result
         return result
 

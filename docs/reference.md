@@ -109,7 +109,7 @@ A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, `__repr_
 orderings, and `__add__` and the other binary operators. They only read `self`. `a + b` calls the method of `a`, and `x += y` means
 `x = x + y`. `__len__` has to return at least 0. A class cannot define `__eq__`: objects are equal if their fields are.
 
-There is no inheritance. Use a union.
+There is no inheritance. Use a union: if all its classes have a method or a field `name`, `x.name` works without a test.
 
 ### Enums, unions and `match`
 

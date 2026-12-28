@@ -14,7 +14,7 @@ from sibon.tool.surface.blocks import (
 )
 from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
-from sibon.tool.types.exprs import Expressions, is_none
+from sibon.tool.types.exprs import Expressions, is_a, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from sibon.tool.types.symbols import (
@@ -371,7 +371,8 @@ class Checker(Expressions):
     def statement(self, stmt: ast.stmt) -> bool:
         match stmt:
             case ast.Expr():
-                return self._expression_statement(stmt.value)
+                made = self._call_by_class(stmt)
+                return self._expression_statement(stmt.value) if made is None else self.statement(made)
             case ast.Assign():
                 self._assign(stmt.targets[0], stmt.value)
             case ast.AnnAssign():
@@ -416,6 +417,21 @@ class Checker(Expressions):
                 self.reporter.later(stmt, f"`{type(stmt).__name__}` statements")
         return True
 
+    def _call_by_class(self, stmt: ast.Expr) -> ast.stmt | None:
+        """`x.m()` for a receiver of several classes: `if isinstance(x, A): x.m()`, `else: x.m()`."""
+        call = stmt.value
+        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or self.path(call.func.value) is None:
+            return None
+        ty = self.infer(call.func.value)
+        if not self.each_has(ty, call.func.attr):
+            return None
+        made: ast.stmt = copy.deepcopy(stmt)
+        for part in members(ty)[-2::-1]:
+            made = ast.If(is_a(call.func.value, part), [copy.deepcopy(stmt)], [made])
+        placed(made, stmt)
+        self.meant[stmt] = made
+        return made
+
     def _expression_statement(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
             return True
@@ -438,6 +454,8 @@ class Checker(Expressions):
         if name and self.is_builtin(name):
             if self.module.vocabulary.get(name) == "trace":
                 if self.arguments(expr, 0, len(expr.args)):
+                    classes = [*self.module.records.values(), *self.module.enums.values()]
+                    shown = next((n for c in classes for n in ("__str__", "__repr__") if n in c.methods), None)
                     for arg in expr.args:
                         if self.infer(arg) not in (INT, BOOL, STR, NONE, UNKNOWN) and shown is not None:
                             self.report("S415", arg, f"`trace` could call a `{shown}` of this program, unchecked; give it numbers and texts")
@@ -687,7 +705,7 @@ class Checker(Expressions):
         accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
         current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
         own = SPECIAL_OPERATORS.get(type(stmt.op), "")
-        if own in self.methods_of(plain(current)) and self.path(target) is not None:
+        if (own in self.methods_of(plain(current)) or self.each_has(current, own)) and self.path(target) is not None:
             if isinstance(target, ast.Name) and self.modes.get(target.id) == "mut":
                 self._rebinds(target)
             made = self.meant.get(stmt)
@@ -733,6 +751,10 @@ class Checker(Expressions):
                 self.report("S403", stmt, f"`{target.id}` has type `{show(self.declared[target.id])}` and receives "
                                           f"`{show(result)}`")
 
+    def _rebinds(self, target: ast.Name) -> None:
+        self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
+                                    f"the caller keeps the old value")
+
     # --- loops -----------------------------------------------------------------------------------------
 
     def _while(self, stmt: ast.While) -> bool:
@@ -751,10 +773,6 @@ class Checker(Expressions):
         elem = self.iterable(stmt.iter)
         head = self.state.forget(self._touched(stmt.body))
         self.state = head
-    def _rebinds(self, target: ast.Name) -> None:
-        self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
-                                    f"the caller keeps the old value")
-
         self.iterated.append(stmt.iter)
         counter = loop_counter(stmt)
         self.unset = frozenset(n.id for n in ast.walk(stmt.target) if isinstance(n, ast.Name)) - {counter}
