@@ -10,7 +10,7 @@ left out, what is added, and what has to be proved.
 
 The first line of a Sibon module is `# sibon: 2027`. Files without that line are ordinary Python and are not checked.
 
-The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. An
+The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. A
 Sibon module can import:
 
 - names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
@@ -472,7 +472,8 @@ the function or the module can have the same name.
 ### Proof steps
 
 Other `if SPEC:` blocks help the checker: `assert P` proves `P` and then uses it, a call of a lemma adds what the lemma
-ensures, and new variables can hold ghost values. `assume(P)` is not proved. The checker counts it as an assumption.
+ensures, and new variables can hold ghost values. Such a variable keeps its value when the program changes the object later.
+`assume(P)` is not proved. The checker counts it as an assumption.
 
 ```python
 # sibon: 2027
