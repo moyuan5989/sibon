@@ -54,7 +54,7 @@ These are for parameters only:
 | `Callable[[A, B], R]` | calls the argument |
 
 Every parameter, result and field has an annotation. A local variable needs one only if its first value does not
-determine the type: `xs: list[int] = []`. A name keeps one type. Conditions are of type `bool`.
+determine the type: `xs: list[int] = []`. A name keeps one type.
 
 ### Records and objects
 
@@ -267,6 +267,12 @@ Every mutable value has one owner. This is what makes a proof about values true 
 - One call cannot get the same value twice if it changes one of them.
 
 ## Statements and expressions
+
+A condition can be a `bool`, an `int`, a `str` or a container, or an object that may be `None`, with Python's meaning: `if xs:` asks
+whether the list has elements. `a or b` and `a and b` give one of their operands, as in `name or "nobody"`. Four cases are rejected
+(`C413`): `int | None` and `bool | None`, because `if amount:` mixes up `None` and 0 (`amount or 0` is fine), objects of a class with
+`__len__`, values of a type parameter, and objects that are always true. In contracts, `@ghost` functions and invariants every
+condition is a `bool`, so that a reader sees what is meant.
 
 Assignment, `if`, `while`, `for`, `match`, `try`, `raise`, `return`, `break`, `continue`, `assert`, `pass`; conditional
 expressions, comprehensions, comparison chains in one direction, f-strings of `str` and `int`, lambdas as arguments.

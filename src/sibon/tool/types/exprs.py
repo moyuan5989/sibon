@@ -50,6 +50,13 @@ def _is_empty(expr: ast.expr) -> bool:
     return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values
 
 
+def _is_condition(expr: ast.expr) -> bool:
+    """Whether the form of the expression says that it is a `bool`."""
+    return isinstance(expr, ast.Compare) or isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not) \
+        or isinstance(expr, ast.BoolOp) and all(map(_is_condition, expr.values)) \
+        or isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "isinstance"
+
+
 def is_a(receiver: ast.expr, ty: Ty) -> ast.expr:
     return ast.Call(ast.Name("isinstance", ast.Load()), [copy.deepcopy(receiver), ast.Name(runtime_class(ty), ast.Load())], [])
 
@@ -71,6 +78,7 @@ class Expressions:
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
         self.meant: dict[ast.AST, ast.AST] = {}                     # what properties and operators on objects of a class stand for
+        self.kept = 0                                               # how many values of expressions have got a name
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
@@ -188,6 +196,8 @@ class Expressions:
         """The narrowing path an expression denotes: a local name followed by record fields."""
         if isinstance(expr, ast.Name):
             return (expr.id,) if self.is_variable(expr.id) else None
+        if isinstance(expr, ast.NamedExpr):
+            return self.path(expr.target)
         if isinstance(expr, ast.Attribute) and expr not in self.meant:
             base = self.path(expr.value)
             return None if base is None else (*base, expr.attr)
@@ -225,9 +235,17 @@ class Expressions:
                 return self._run(child)
             case ast.BinOp():
                 return self._binary(expr)
+            case ast.BoolOp() if (made := self._operands(expr)) is not None:
+                return self.infer(made)
             case ast.UnaryOp(op=ast.Not()) | ast.BoolOp() | ast.Compare():
                 self.condition(expr, is_test=False)
-                return BOOL
+                operands = expr.values if isinstance(expr, ast.BoolOp) else ()
+                return BOOL if all(same(self.expr_types.get(e, BOOL), BOOL) for e in operands) else UNKNOWN
+            case ast.NamedExpr():                                  # only from `_once`
+                self.declared[expr.target.id] = self.expr_types[expr.target] = ty = self.infer(expr.value)
+                self.local_names |= {expr.target.id}
+                self.state = self.state.bind((expr.target.id,))
+                return ty
             case ast.UnaryOp():
                 return self._sign(expr)
             case ast.IfExp():
@@ -677,10 +695,81 @@ class Expressions:
                 self.expr_types[expr] = BOOL
                 return (self.state, None) if value else (None, self.state)
             case _:
+                self.meant.pop(expr, None)
                 ty = self.infer(expr)
-                if not same(ty, BOOL):
+                if same(ty, BOOL):
+                    return self.state, self.state
+                made = self._truth(expr, ty, lambda: self._once(expr)) if is_test and not self.ghost else None
+                if made is None:
                     self._not_bool(expr, ty, is_test)
-                return self.state, self.state
+                    return self.state, self.state
+                placed(made, expr)
+                self.meant[expr] = made
+                return self.condition(made)
+
+    def _once(self, expr: ast.expr) -> tuple[ast.expr, ast.expr]:
+        """`expr`, and what stands for its value afterwards."""
+        first = copy.copy(expr)                                    # the original stands for the whole test
+        if self.path(expr) is not None:
+            return first, copy.deepcopy(expr)
+        self.kept += 1
+        name = f"{self.text(expr)}%{self.kept}"
+        return ast.NamedExpr(ast.Name(name, ast.Store()), first), ast.Name(name, ast.Load())
+
+    def _truth(self, expr: ast.expr, ty: Ty, once: Callable[[], tuple[ast.expr, ast.expr]], other: ast.expr | None = None) -> ast.expr | None:
+        """The test that Python makes when it takes a value of type `ty` for a condition.
+
+        None if the class decides, if the answer is always the same, or if it mixes up None with 0 or False. The last does not
+        matter for `x or 0`, where `other` is what the program takes instead.
+        """
+        rest = plain(without(ty, (NONE,)))
+        optional = NONE in members(ty)
+        zero = isinstance(other, ast.Constant) and other.value is not None and not other.value
+        objects = all(map(self._always_true, members(rest)))
+        if objects:
+            if not optional:
+                return None
+            sized = False
+        elif rest == STR or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
+            sized = True
+        elif rest in (INT, BOOL) and (not optional or zero):
+            sized = False
+        else:
+            return None
+        first, again = once()
+        if not optional:
+            return ast.Compare(ast.Call(ast.Name("len", ast.Load()), [first], []), [ast.Gt()], [ast.Constant(0)]) if sized \
+                else ast.Compare(first, [ast.NotEq()], [ast.Constant(0)])
+        present = ast.Compare(first, [ast.IsNot()], [ast.Constant(None)])
+        if objects:
+            return present
+        value = ast.Compare(ast.Call(ast.Name("len", ast.Load()), [again], []), [ast.Gt()], [ast.Constant(0)]) if sized \
+            else again if rest == BOOL else ast.Compare(again, [ast.NotEq()], [ast.Constant(0)])
+        return ast.BoolOp(ast.And(), [present, value])
+
+    def _always_true(self, ty: Ty) -> bool:
+        return isinstance(ty, TupleFix) and len(ty.items) > 0 or isinstance(ty, (Record, Choice)) and "__len__" not in self.methods_of(ty)
+
+    def _operands(self, expr: ast.BoolOp) -> ast.expr | None:
+        """The conditional expression that `a or b` stands for if it gives one of its operands. None: it is a condition."""
+        self.meant.pop(expr, None)
+        first, others = expr.values[0], expr.values[1:]
+        if self.ghost or all(map(_is_condition, expr.values)):
+            return None
+        with self.reporter.captured(), self.under(self.state):
+            ty = self.infer(first)
+        rest: ast.expr = others[0] if len(others) == 1 else ast.copy_location(ast.BoolOp(expr.op, others), others[0])
+        if ty == BOOL:
+            return None
+        parts = self._once(first)
+        made = self._truth(first, ty, lambda: parts, rest if isinstance(expr.op, ast.Or) else None)
+        if made is None:
+            return None
+        value = copy.deepcopy(parts[1])
+        made = ast.IfExp(made, value, rest) if isinstance(expr.op, ast.Or) else ast.IfExp(made, rest, value)
+        placed(made, expr)
+        self.meant[expr] = made
+        return made
 
     def _connective(self, expr: ast.BoolOp, is_test: bool) -> tuple[State | None, State | None]:
         conjunction = isinstance(expr.op, ast.And)
@@ -689,6 +778,9 @@ class Expressions:
             current: State | None = self.state
             for value in expr.values:
                 self.state = current or self.state
+                if not is_test and any(not same(self.expr_types.get(v, BOOL), BOOL) for v in expr.values[:expr.values.index(value)]):
+                    self.infer(value)                              # one message is enough
+                    continue
                 holds, fails = self.condition(value, is_test)
                 stay, leave = (holds, fails) if conjunction else (fails, holds)
                 if current is not None:
@@ -699,14 +791,22 @@ class Expressions:
 
     def _not_bool(self, expr: ast.expr, ty: Ty, is_test: bool) -> None:
         fix: Fix | None = None
-        optional = NONE in members(ty)
-        if optional:
+        rest = plain(without(ty, (NONE,)))
+        sized = any("__len__" in self.methods_of(m) for m in members(rest))
+        if isinstance(ty, Unknown):
+            advice = "write the comparison"
+        elif rest in (INT, BOOL) and NONE in members(ty):
+            advice = f"None and {'0' if rest == INT else 'False'} would be the same; write `is not None`, or compare the value"
+        elif sized:
+            advice = "its class has `__len__`, which decides; write `len(...) > 0`" + (" or `is not None`" if NONE in members(ty) else "")
+        elif NONE in members(ty):
             advice = "write `is not None`"
-            rest = without(ty, (NONE,))
             if is_test and all(isinstance(m, Record) for m in members(rest)):
                 fix = self.wrap(expr, "", " is not None", "test for None", atom=True)
             elif rest in (INT, STR) or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf)):
                 advice += f", and test the `{show(rest)}` separately if an empty or zero value matters"
+        elif all(map(self._always_true, members(ty))):
+            advice = "it is always true"
         elif ty == STR or isinstance(ty, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
             advice = "write `len(...) > 0`"
             if is_test:
@@ -865,6 +965,9 @@ class Expressions:
 
     def _check_shape(self, expr: ast.expr, want: Ty) -> bool:
         match expr:
+            case ast.BoolOp() if want != BOOL and (made := self._operands(expr)) is not None:
+                self.check(made, want)
+                return True
             case ast.IfExp():
                 holds, fails = self.condition(expr.test)
                 with self.under(holds):

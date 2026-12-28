@@ -144,7 +144,7 @@ _ALL: tuple[Rule, ...] = (
          "compare values of one type; compare Sequences with `tuple(a) == tuple(b)`", stage="types"),
     Rule("S412", "S", "ordering is not defined on this type", "compare or sort by a key of type int, str or a "
          "fixed tuple of them", stage="types"),
-    Rule("C413", "C", "condition is not `bool`", "write `len(xs) > 0`, `n != 0` or `x is not None`",
+    Rule("C413", "C", "condition that is not clear", "write `len(xs) > 0`, `n != 0` or `x is not None`",
          autofix=True, stage="types"),
     Rule("S414", "S", "operation not in the subset", "use an operation that the type has", stage="types"),
     Rule("S415", "S", "arguments do not fit the parameters", "pass each parameter once; pass a variable to a "

@@ -161,6 +161,8 @@ class Lowerer:
         if member is not None:
             return ir.Const(member)
         match expr:
+            case ast.NamedExpr():
+                return self.value(self.named(expr), reading)
             case ast.Name(id=name):
                 if name in self.names:
                     return ir.Use(ir.Place(self.names[name]), "copy", self.span(expr), self.type_of(expr))
@@ -178,6 +180,8 @@ class Lowerer:
         """An operand for a mutable value: a place of the program, or a temporary that holds a new value."""
         span, ty = self.span(expr), self.type_of(expr)
         match expr:
+            case ast.NamedExpr():
+                return self.reference(self.named(expr), reading)
             case ast.Name() | ast.Attribute() | ast.Subscript() if not _is_slice(expr):
                 return ir.Use(self.place(expr), reading, span, ty)
             case ast.IfExp():
@@ -186,6 +190,12 @@ class Lowerer:
                 return ir.Use(ir.Place(name), reading, span, ty)
             case _:
                 return ir.Use(ir.Place(self.bind(self.compute(expr), expr)), "ro" if reading == "ro" else "move", span, ty)
+
+    def named(self, expr: ast.NamedExpr) -> ast.Name:
+        """Give the value of an expression a name. Only the type checker makes such expressions."""
+        self.names = {**self.names, expr.target.id: expr.target.id}
+        self.out.append(ir.Let(expr.target.id, self.assigned(expr.value, "move"), self.span(expr), self.type_of(expr)))
+        return expr.target
 
     def choose(self, name: str, expr: ast.IfExp, reading: Reading) -> None:
         condition = self.value(expr.test)

@@ -199,7 +199,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   arguments or an annotation say what `T` is. `isinstance(x, Stack)`, not `Stack[int]`.
 - Parameters only: `Mut[list[T]]` (changed for the caller), `Own[list[T]]` (handed over), `Sequence[T]` and
   `Mapping[K, V]` (read-only), `Callable[[A], R]`.
-- Conditions are `bool`: write `len(xs) > 0`, `n != 0`, `x is not None`.
+- `if xs:`, `while xs:`, `if not name:` and `name or "x"` mean what they mean in Python. Not for `int | None` and `bool | None` (write
+  `is not None`; `n or 0` is fine) and classes with `__len__`. Conditions in contracts are `bool`: write `len(xs) > 0`, `x is not None`.
 - `bool` is not a number: write `int(flag)`.
 - A call that changes an argument is a statement of its own, a whole `return` value, or the whole right
   side of an assignment: `x = xs.pop()`, never `xs.pop() + 1`.
@@ -297,7 +298,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes |
 | S411 | S | `==` or `in` between values that are not comparable | compare values of one type; compare Sequences with `tuple(a) == tuple(b)` |  |
 | S412 | S | ordering is not defined on this type | compare or sort by a key of type int, str or a fixed tuple of them |  |
-| C413 | C | condition is not `bool` | write `len(xs) > 0`, `n != 0` or `x is not None` | yes |
+| C413 | C | condition that is not clear | write `len(xs) > 0`, `n != 0` or `x is not None` | yes |
 | S414 | S | operation not in the subset | use an operation that the type has |  |
 | S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  |
 | S416 | S | procedure called inside an expression | give the call a statement of its own: `y = xs.pop()` |  |
