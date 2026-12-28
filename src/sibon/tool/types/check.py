@@ -92,6 +92,9 @@ class Checker(Expressions):
     def check_module(self) -> None:
         for node in self.module.constant_nodes:
             self._constant_definition(node)
+        for name in self.annotations.limits:
+            if self.module.constants.get(name.id, UNKNOWN) not in (INT, UNKNOWN) or name.id not in self.module.constants:
+                self.report("S404", name, f"`{name.id}` is not an integer constant")
         classes: list[RecordInfo | ExceptionInfo] = [*self.module.records.values(), *self.module.exceptions.values()]
         for info in classes:
             if not isinstance(info, RecordInfo) or info.types == info.params:

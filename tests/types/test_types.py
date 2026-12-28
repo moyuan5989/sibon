@@ -602,6 +602,8 @@ NAMED: list[tuple[str, str, str]] = [
     ("S402", "def f(n: int = LEAST) -> int:\n    return n\n\nLEAST = 1", "def f() -> int:\n    return LEAST\n\nLEAST = 1"),
     ("S402", "@dataclass(slots=True)\nclass A:\n    k: Kind = Kind.LOW\n\nclass Kind(Enum):\n    LOW = 1",
      "class Kind(Enum):\n    LOW = 1\n\n@dataclass(slots=True)\nclass A:\n    k: Kind = Kind.LOW"),
+    ("S404", "LEAST = 'a'\n\ndef f(x: Annotated[int, Ge(LEAST)]) -> int:\n    return x", "LEAST = 1\n\ndef f(x: Annotated[int, Ge(-LEAST)]) -> int:\n    return x"),
+    ("S404", "def f(x: Annotated[int, Ge(int)]) -> int:\n    return x", "def f(x: Annotated[int, Ge(0)]) -> int:\n    return x"),
     ("S405", "def f(x: int | Annotated[int, Ge(5)]) -> int:\n    return x", "def f(x: None | Annotated[int, Ge(5)]) -> int:\n    return 0"),
 ]
 

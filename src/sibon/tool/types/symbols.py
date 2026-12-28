@@ -318,6 +318,7 @@ class Collector:
         self.reporter = reporter
         self.module = Module()
         self.defined: dict[str, ast.stmt] = {}
+        self.limits: list[ast.Name] = []                        # constants in refinements such as `Ge(LIMIT)`
         self.early: set[str] = set()                            # definitions that use a name before it has a value
         self._alias_nodes: dict[str, ast.TypeAlias] = {}
         self._aliases: dict[str, tuple[Ty, bool]] = {}
@@ -1002,6 +1003,8 @@ class Collector:
             assert isinstance(bound, ast.Call)
             if len(bound.args) != 1 or bound.keywords or not _is_int_constant(bound.args[0]):
                 self.report("S404", bound, f"`{name}` takes one integer constant")
+            else:
+                self.limits += [n for n in ast.walk(bound.args[0]) if isinstance(n, ast.Name)]
             sized = base == STR or isinstance(base, (ListOf, DictOf, SetOf, TupleOf))
             if base != UNKNOWN and (base != INT if name in INT_BOUNDS else not sized):
                 self.report("S404", bound, f"`{name}` does not apply to `{show(base)}`")
