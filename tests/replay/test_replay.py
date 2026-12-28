@@ -220,6 +220,20 @@ def f(n: int) -> int:
 
 # --- termination ----------------------------------------------------------------------------------------------------
 
+def test_the_measure_of_a_loop_needs_a_value_only_in_a_round() -> None:
+    text = """
+def f(n: int) -> int:
+    k = 0
+    while n < k:
+        if SPEC:
+            decreases(1 // k)
+        k -= 1
+    return k
+"""
+    assert ("ZeroDivisionError" in str(failures(text))) and "f(0)" not in str(failures(text))
+    assert failures(text.replace("n < k", "0 < k").replace("1 // k", "k // k")) == []
+
+
 def test_a_loop_that_comes_back_to_the_same_state() -> None:
     found = failures("""\
 def f(n: int) -> int:

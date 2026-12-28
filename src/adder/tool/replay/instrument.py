@@ -265,12 +265,15 @@ class Instrument(ast.NodeTransformer):
         head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]
         if self.owner is not None:
             head.insert(0, _report("upheld", self._clause(node), _tuple([ast.Constant(self.owner)]), ast.Constant(None)))
+        leaving = copy.deepcopy(head)
         if isinstance(node, ast.While):
-            head.append(ast.Expr(_method(record, "turn", self._measure(clauses(spec, "decreases")))))
+            measure = self._measure(clauses(spec, "decreases"))
+            head.append(ast.Expr(_method(record, "turn", measure)))
+            leaving.append(ast.Expr(_method(record, "turn", copy.deepcopy(measure), ast.Constant(True))))
         else:
             node.iter = ast.copy_location(_method(record, "over", node.iter), node.iter)
         node.body = [_report("step"), *head, *self.block(node.body)]
-        node.orelse = copy.deepcopy(head)                       # no loop of the language has an `else`, and `break` skips it
+        node.orelse = leaving                                   # no loop of the language has an `else`, and `break` skips it
         if isinstance(node, ast.For) and counter is not None:
             node.orelse.insert(0, ast.Assign([ast.Name(counter, ast.Store())], _method(record, "following")))
         self.loops = outer

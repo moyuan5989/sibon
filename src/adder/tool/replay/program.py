@@ -107,9 +107,11 @@ class Loop:
             self.monitor.check(kind, clause, holds, f"is false {when}")
         self.rounds += 1
 
-    def turn(self, measure: Callable[[], tuple[Any, ...]] | None) -> None:
-        """Whether the loop makes progress."""
+    def turn(self, measure: Callable[[], tuple[Any, ...]] | None, leaving: bool = False) -> None:
+        """Whether the loop makes progress. The measure needs a value only if there is a round."""
         monitor = self.monitor
+        if leaving and self.rounds == 1:
+            return
         if measure is not None:
             old, self.measure = self.measure, monitor.measured(measure)
             if self.measure is not None and old is not None and not smaller(self.measure, old):
