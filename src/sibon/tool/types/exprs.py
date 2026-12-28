@@ -10,7 +10,7 @@ from typing import Any
 from sibon.tool.diag import Edit, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface import formats
-from sibon.tool.surface.names import BUILTIN_NAMES
+from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.symbols import (
@@ -57,7 +57,7 @@ class Expressions:
         self.module = collector.module
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
-        self.properties: dict[ast.expr, ast.Call] = {}              # the calls that uses of properties stand for
+        self.meant: dict[ast.AST, ast.AST] = {}                     # what properties and operators on objects of a class stand for
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
@@ -175,7 +175,7 @@ class Expressions:
         """The narrowing path an expression denotes: a local name followed by record fields."""
         if isinstance(expr, ast.Name):
             return (expr.id,) if self.is_variable(expr.id) else None
-        if isinstance(expr, ast.Attribute) and expr not in self.properties:
+        if isinstance(expr, ast.Attribute) and expr not in self.meant:
             base = self.path(expr.value)
             return None if base is None else (*base, expr.attr)
         return None
@@ -393,8 +393,10 @@ class Expressions:
         if isinstance(base, Choice) and expr.attr in ("name", "value"):
             return STR if expr.attr == "name" else self.module.enums[base.name].value_type
         if (own := self.methods_of(base).get(expr.attr)) is not None and own.attribute:
-            call = self.properties.setdefault(expr, ast.copy_location(ast.Call(expr, [], []), expr))
-            return self.call_function(call, own, False, receiver=expr.value)
+            call = self.meant.setdefault(expr, ast.copy_location(ast.Call(expr, [], []), expr))
+            assert isinstance(call, ast.Call)
+            self.expr_types[call] = self.call_function(call, own, False, receiver=expr.value)
+            return self.expr_types[call]
         if isinstance(base, Exc):
             fields = self.module.exceptions[base.name].fields or ()
             found = next((f.ty for f in fields if f.name == expr.attr), None)
@@ -417,6 +419,18 @@ class Expressions:
             return UNKNOWN
         self._no_member(expr, base)
         return UNKNOWN
+
+    def special(self, expr: ast.expr, name: str, receiver: ast.expr, *args: ast.expr) -> ast.Call | None:
+        """The call of a special method that an operator means, if the class of the receiver has it."""
+        fn = self.methods_of(plain(self.expr_types.get(receiver, UNKNOWN))).get(name)
+        if fn is None:
+            return None
+        call = self.meant.get(expr)
+        if not isinstance(call, ast.Call):
+            call = ast.copy_location(ast.Call(ast.copy_location(ast.Attribute(receiver, name, ast.Load()), receiver), list(args), []), expr)
+        self.expr_types[call] = self.call_function(call, fn, False, receiver=receiver)
+        self.meant[expr] = call
+        return call
 
     def _no_member(self, expr: ast.Attribute, base: Ty) -> None:
         if isinstance(base, Union):
@@ -444,6 +458,8 @@ class Expressions:
                 return UNKNOWN
             self.require_copyable(expr, base)
             return base
+        if (call := self.special(expr, "__getitem__", expr.value, expr.slice)) is not None:
+            return self.expr_types[call]
         match base:
             case ListOf(elem) | TupleOf(elem) | SeqView(elem):
                 self.check(expr.slice, INT)
@@ -488,6 +504,9 @@ class Expressions:
         for part in expr.values:
             if isinstance(part, ast.FormattedValue):
                 ty = plain(self.infer(part.value))
+                if formats.literal(part) == "" and (call := self.special(part, "__str__", part.value)) is not None:
+                    self.meant[part] = ast.copy_location(ast.FormattedValue(call, -1, part.format_spec), part)
+                    continue
                 if not same(ty, STR) and not same(ty, INT):
                     advice = "use `str(...)`" if ty == BOOL else "build the text from its parts"
                     self.report("S410", part.value, f"an f-string field must be `str` or `int`, not `{show(ty)}`; "
@@ -500,6 +519,8 @@ class Expressions:
 
     def _sign(self, expr: ast.UnaryOp) -> Ty:
         ty = plain(self.infer(expr.operand))
+        if isinstance(expr.op, ast.USub) and (call := self.special(expr, "__neg__", expr.operand)) is not None:
+            return self.expr_types[call]
         if not same(ty, INT):
             symbol = "-" if isinstance(expr.op, ast.USub) else "+" if isinstance(expr.op, ast.UAdd) else "~"
             self.report("S419", expr, f"unary `{symbol}` is not defined on `{show(ty)}`",
@@ -554,6 +575,8 @@ class Expressions:
                  right_expr: ast.expr) -> Ty:
         """The result of `left op right`."""
         left, right = plain(left), plain(right)
+        if isinstance(node, ast.BinOp) and (call := self.special(node, SPECIAL_OPERATORS.get(type(op), ""), left_expr, right_expr)) is not None:
+            return self.expr_types[call]
         if isinstance(left, Unknown) or isinstance(right, Unknown):
             return UNKNOWN
         if left == right == INT and isinstance(op, (*_ARITHMETIC, *_BITWISE)):
@@ -710,6 +733,9 @@ class Expressions:
             hashed = isinstance(container.func, ast.Attribute) and container.func.attr == "keys"
         else:
             ty = plain(self.infer(container))
+            if isinstance(node, ast.Compare) and "__contains__" in self.methods_of(ty):
+                self._own_membership(node, item, container)
+                return
             hashed = isinstance(ty, (DictOf, MapView, SetOf))
             text = ty == STR
             found = element(ty)
@@ -727,11 +753,23 @@ class Expressions:
         elif hashed and not is_value(left):
             self.report("S411", node, f"a `{show(left)}` may be mutable, and looking up a mutable value as a key fails")
 
+    def _own_membership(self, node: ast.Compare, item: ast.expr, container: ast.expr) -> None:
+        """`x in c` evaluates `x` first, and a call evaluates `c` first."""
+        if len(node.ops) > 1 or self.path(container) is None:
+            self.report("S419", node, f"give `{self.text(container)}` a name, and use a comparison of its own for `in`")
+            return
+        call = self.special(node, "__contains__", container, item)
+        if call is not None and isinstance(node.ops[0], ast.NotIn):
+            self.expr_types[call] = BOOL
+            self.meant[node] = ast.copy_location(ast.UnaryOp(ast.Not(), call), node)
+
     def _ordering(self, node: ast.expr, types: dict[ast.expr, Ty], left: ast.expr, right: ast.expr) -> None:
         for operand in (left, right):
             if operand not in types:
                 types[operand] = plain(self.infer(operand))
         a, b = types[left], types[right]
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and self.special(node, SPECIAL_OPERATORS[type(node.ops[0])], left, right):
+            return
         if isinstance(a, SetOf) and same(a, b):                             # subset
             return
         if not same(a, b) or not is_ordered(a):
@@ -1273,7 +1311,7 @@ class Expressions:
     def is_place(self, expr: ast.expr) -> bool:
         """A variable, or a path of fields and indices from one."""
         while isinstance(expr, (ast.Attribute, ast.Subscript)):
-            if expr in self.properties or isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
+            if expr in self.meant or isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
                 return False
             expr = expr.value
         return isinstance(expr, ast.Name) and self.is_variable(expr.id)
@@ -1553,6 +1591,8 @@ class Expressions:
     def _call_len(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 1, 1):
             ty = plain(self.infer(expr.args[0]))
+            if self.special(expr, "__len__", expr.args[0]) is not None:
+                return INT
             sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SetOf, SeqView, MapView, Unknown)) or ty == STR
             if not sized:
                 advice = "; test `is not None` first" if NONE in members(ty) else ""
@@ -1711,6 +1751,8 @@ class Expressions:
     def _call_str(self, expr: ast.Call) -> Ty:
         if self.arguments(expr, 0, 1) and expr.args:
             ty = plain(self.infer(expr.args[0]))
+            if self.special(expr, "__str__", expr.args[0]) is not None:
+                return STR
             if ty not in (INT, BOOL, STR, UNKNOWN):
                 self.report("S410", expr.args[0], f"`str` converts `int`, `bool` and `str`, not `{show(ty)}`; build the "
                                                   f"text from its parts")

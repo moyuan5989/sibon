@@ -23,7 +23,12 @@ def parse(src: SourceFile) -> ast.Module:
     own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
     """
     tree = parse_and_check(src)[0]
-    _Simpler().visit(tree)
+    simpler = _Simpler()
+    simpler.visit(tree)
+    if simpler.lengths:
+        _import_words(tree)
+        for method in simpler.lengths:
+            _natural(method)
     return tree
 
 
@@ -44,6 +49,7 @@ class _Simpler(ast.NodeTransformer):
     def __init__(self) -> None:
         self.itself = _Names({})                                   # replaces `Self`
         self.has_self = False
+        self.lengths: list[FunctionNode] = []                      # `__len__` methods
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
         self.has_self |= node.module == "typing" and any(a.name == "Self" and a.asname is None for a in node.names)
@@ -58,6 +64,8 @@ class _Simpler(ast.NodeTransformer):
         for method in node.body:
             if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._classmethod(method, name)
+                if method.name == "__len__":
+                    self.lengths.append(method)
         self.itself = _Names({})
         return node
 
@@ -87,6 +95,32 @@ class _Simpler(ast.NodeTransformer):
                 call = ast.copy_location(ast.Call(method, [target.slice], []), target)
                 found.append(ast.copy_location(ast.Expr(call), node))
         return found
+
+
+def _natural(node: FunctionNode) -> None:
+    """`len` raises an exception if `__len__` returns a negative number, so its contract excludes that."""
+    clause = ast.parse("if SPEC:\n    ensures(lambda r: r >= 0)").body[0]
+    assert isinstance(clause, ast.If)
+    for part in ast.walk(clause):
+        if isinstance(part, (ast.expr, ast.stmt, ast.arg)):
+            ast.copy_location(part, node.returns or node)
+    block = contract_block(node)
+    if block is not None:
+        block.body.append(clause.body[0])
+    else:
+        node.body.insert(int(has_docstring(node.body)), clause)
+
+
+def _import_words(tree: ast.Module) -> None:
+    """Import the words of `_natural`, unless the module uses one without an import: that is an error of its own."""
+    missing = {"SPEC", "ensures"} - {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names}
+    if missing and not any(isinstance(n, ast.Name) and n.id in missing for n in ast.walk(tree)):
+        line = ast.ImportFrom("sibon", [ast.alias(n) for n in sorted(missing)], 0)
+        for node in (line, *line.names):
+            ast.copy_location(node, tree.body[0])
+        first = next(i for i, s in enumerate(tree.body)
+                     if not (isinstance(s, ast.ImportFrom) and s.module == "__future__" or i == 0 and has_docstring(tree.body)))
+        tree.body.insert(first, line)
 
 
 def _placed(expr: ast.expr, at: ast.expr) -> ast.expr:

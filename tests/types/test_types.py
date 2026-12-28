@@ -149,6 +149,26 @@ class A:
         return []
 """
 
+OPERATORS = """\
+@dataclass(frozen=True, slots=True)
+class V:
+    n: int
+    def __add__(self, other: V) -> V:
+        return V(self.n + other.n)
+    def __neg__(self) -> V:
+        return V(-self.n)
+    def __lt__(self, other: V) -> bool:
+        return self.n < other.n
+    def __contains__(self, x: int) -> bool:
+        return x == self.n
+    def __getitem__(self, i: int) -> int:
+        return i
+    def __len__(self) -> int:
+        return 1
+    def __str__(self) -> str:
+        return "V"
+"""
+
 ENUM = "class E(Enum):\n    X = 1\n    Y = 2\n"
 
 PAIRS: list[tuple[str, str, str]] = [
@@ -288,6 +308,12 @@ PAIRS: list[tuple[str, str, str]] = [
      "@dataclass(slots=True)\nclass A:\n    n: int\n    @staticmethod\n    def m() -> int:\n        return 1"),
     ("S410", PROPERTIES + "def f(a: A) -> int:\n    return a.m if a.m is not None else 0",
      PROPERTIES + "def f(a: A) -> int:\n    m = a.m\n    return m if m is not None else 0"),
+    ("S404", "@dataclass(slots=True)\nclass B:\n    n: int\n    def __len__(self, n: int) -> int:\n        return n",
+     "@dataclass(slots=True)\nclass B:\n    n: int\n    def __len__(self) -> int:\n        return 1"),
+    ("S404", "@dataclass(slots=True)\nclass B:\n    n: int\n    def __add__(self, a: int, b: int) -> int:\n        return a",
+     "@dataclass(slots=True)\nclass B:\n    n: int\n    def __add__(self, a: int) -> int:\n        return a"),
+    ("S404", "@dataclass(slots=True)\nclass B:\n    n: int\n    @mutating\n    def __getitem__(self, i: int) -> int:\n        return i",
+     "@dataclass(slots=True)\nclass B:\n    n: int\n    def __getitem__(self, i: int) -> int:\n        return i"),
     ("U001", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return Self.X", ENUM + "    @classmethod\n    def f(cls) -> Self:\n        return cls.X"),
     ("U001", ENUM + "    @classmethod\n    def f(cls=1) -> int:\n        return 1", ENUM + "    @classmethod\n    def f(cls, n: int = 1) -> int:\n        return n"),
     ("S403", ENUM + "    mro = 3", ENUM + "    def mro(self) -> int:\n        return 1"),

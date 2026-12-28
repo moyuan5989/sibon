@@ -105,6 +105,10 @@ end.
 A `@property` is a method that takes only `self` and changes nothing. A `@classmethod` or a `@staticmethod` is called with the
 class: `Queue.of(3)`. `Self` from `typing` is the class itself. These decorators go above the others.
 
+A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, `__repr__`, `__neg__`, `__lt__` and the other
+orderings, and `__add__` and the other binary operators. They only read `self`. `a + b` calls the method of `a`, and `x += y` means
+`x = x + y`. `__len__` has to return at least 0. A class cannot define `__eq__`: objects are equal if their fields are.
+
 There is no inheritance. Use a union.
 
 ### Enums, unions and `match`

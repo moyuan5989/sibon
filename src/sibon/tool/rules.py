@@ -42,7 +42,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S105", "S", "dynamic feature",
          "eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; "
          "use isinstance, match or explicit fields"),
-    Rule("S106", "S", "double-underscore name", "rename it; names starting with `__` cannot appear"),
+    Rule("S106", "S", "double-underscore name", "rename it; a class can define `__len__`, `__str__`, `__getitem__`, `__contains__` and operators, and code uses them as `len(x)`"),
     Rule("S107", "S", "ambient authority",
          "use trace(...) for debugging output, or take a capability parameter", autofix=True),
     Rule("S108", "S", "`SPEC` used outside `if SPEC:`",

@@ -1,6 +1,7 @@
 """Fixed name tables used by the syntax-level rules."""
 from __future__ import annotations
 
+import ast
 import builtins
 import sys
 
@@ -51,6 +52,15 @@ VOCABULARY: dict[str, frozenset[str]] = {
 ALLOWED_DECORATORS = frozenset({
     "dataclass", "property", "staticmethod", "classmethod", "mutating", "invariant", "ghost", "lemma", "opaque", "transparent", "trusted",
 })
+
+# Methods that a class can define for operators and builtin functions, by the number of their parameters after `self`.
+SPECIAL_OPERATORS: dict[type[ast.AST], str] = {
+    ast.Add: "__add__", ast.Sub: "__sub__", ast.Mult: "__mul__", ast.FloorDiv: "__floordiv__", ast.Mod: "__mod__",
+    ast.Pow: "__pow__", ast.BitOr: "__or__", ast.BitAnd: "__and__", ast.BitXor: "__xor__", ast.LShift: "__lshift__",
+    ast.RShift: "__rshift__", ast.Lt: "__lt__", ast.LtE: "__le__", ast.Gt: "__gt__", ast.GtE: "__ge__",
+}
+SPECIAL_METHODS = {**dict.fromkeys(SPECIAL_OPERATORS.values(), 1), "__contains__": 1, "__getitem__": 1,
+                   **dict.fromkeys(("__len__", "__neg__", "__str__", "__repr__"), 0)}
 
 # The only consumers of a generator expression.
 GENEXP_CONSUMERS = frozenset({

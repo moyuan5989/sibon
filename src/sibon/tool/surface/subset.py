@@ -20,7 +20,7 @@ from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_bloc
 from sibon.tool.surface.names import (
     SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
-    IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
+    IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
 )
 
@@ -656,8 +656,8 @@ class SubsetChecker:
         self._visit_function(node)
 
     def _visit_function(self, node: FunctionNode) -> None:
-        if node.name.startswith("__"):
-            self.report("S106", node, f"`{node.name}`: user-defined double-underscore methods are not in the subset")
+        if node.name.startswith("__") and not (node.name in SPECIAL_METHODS and isinstance(self.parent.get(node), ast.ClassDef)):
+            self.report("S106", node, f"`{node.name}`: a class can define only {', '.join(sorted(SPECIAL_METHODS))}")
         self._check_definition_place(node)
         self._check_decorators(node)
 
@@ -773,7 +773,8 @@ class SubsetChecker:
     def _check_class_body(self, node: ast.ClassDef, enum: bool) -> None:
         self._check_class_names(node)
         for stmt in node.body:
-            if enum and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("_") and stmt.name.endswith("_"):
+            if enum and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("_") and stmt.name.endswith("_") \
+                    and stmt.name not in SPECIAL_METHODS:
                 self.report("S403", stmt, f"`{stmt.name}`: Enum reserves names that start and end with `_`")
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Pass)):
                 continue

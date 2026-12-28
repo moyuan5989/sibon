@@ -44,6 +44,8 @@ REJECT: list[tuple[str, str, str]] = [
     ("S105", "def f(x: int) -> bool:\n    return type(x) == int\n", "type()"),
     ("S105", "def f(o: int) -> int:\n    return getattr(o, 'real')\n", "getattr"),
     ("S106", "def f(x: int) -> int:\n    return x.__abs__()\n", "dunder attribute"),
+    ("S106", "def __len__(x: int) -> int:\n    return x\n", "special method outside a class"),
+    ("S106", "@dataclass(slots=True)\nclass A:\n    n: int\n    def __eq__(self, other: A) -> bool:\n        return True\n", "own equality"),
     ("S107", "def f(x: int) -> None:\n    print(x)\n", "print"),
     ("S107", "def f(p: str) -> None:\n    open(p)\n", "open"),
     ("S108", "from sibon import SPEC\ndef f(x: int) -> int:\n    if not SPEC:\n        pass\n    return x\n", "not SPEC"),
@@ -144,8 +146,6 @@ REJECT: list[tuple[str, str, str]] = [
              "async def a(k: Callable[[str], bool]) -> int:\n    return 1\n"
              "async def f(ls: tuple[str, ...]) -> list[int]:\n"
              "    return await gather_all((a(lambda c: c == l) for l in ls))\n", "AH2"),
-    ("S138", "import functools\n@functools.cache\ndef f(x: int) -> int:\n    return x\n", "decorator"),
-    ("S139", "from sibon import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    xs = []\n", "Mut rebinding"),
     ("S403", "from enum import Enum\nclass E(Enum):\n    X = 1\n    @staticmethod\n    def _generate_next_value_(n: int) -> int:\n        return 7\n", "name with a meaning in Enum"),
     ("S403", "X = 2\nfrom enum import Enum\nclass E(Enum):\n    X = 1\n    @staticmethod\n    def f(x: int = X) -> int:\n        return x\n", "default that means a member"),
     ("S403", "from enum import Enum\nclass E(Enum):\n    X = 1\n    def property(self) -> int:\n        return 2\n    @property\n    def p(self) -> int:\n        return 1\n",
@@ -153,6 +153,8 @@ REJECT: list[tuple[str, str, str]] = [
     ("S403", "N = 2\n@dataclass(slots=True)\nclass A:\n    N: int = 1\n    m: int = N\n", "field default that means a field"),
     ("S138", "from enum import Enum\n@property\nclass E(Enum):\n    X = 1\n", "decorator of a class"),
     ("S138", "from enum import Enum\nclass E(Enum):\n    X = 1\n    @staticmethod()\n    def f() -> int:\n        return 1\n", "decorator with parentheses"),
+    ("S138", "import functools\n@functools.cache\ndef f(x: int) -> int:\n    return x\n", "decorator"),
+    ("S139", "from sibon import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    xs = []\n", "Mut rebinding"),
     ("C201", "def f(x: int | None) -> bool:\n    return x == None\n", "== None"),
     ("C202", "def f(a: list[int], b: list[int]) -> int:\n    return sum(x for x, y in zip(a, b))\n", "zip"),
     ("C203", "def f(xs: list[int]) -> int:\n    for x in xs:\n        pass\n    else:\n        return 1\n    return 0\n",

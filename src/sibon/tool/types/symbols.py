@@ -13,7 +13,7 @@ from sibon.tool.diag import Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, contract_block
 from sibon.tool.surface.fixes import ensure_import
-from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, VOCABULARY
+from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
     TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
@@ -57,6 +57,9 @@ INT_BOUNDS = frozenset({"Ge", "Gt", "Le", "Lt"})
 LENGTH_BOUNDS = frozenset({"MinLen", "MaxLen"})
 REFINING = frozenset({"Annotated", "Literal"})     # what restricts the values of a type
 EXCEPTION_ATTRIBUTES = frozenset(name for name in dir(BaseException) if not name.startswith("_"))
+SPECIAL_RESULTS: dict[str, Ty] = {
+    **dict.fromkeys(("__contains__", "__lt__", "__le__", "__gt__", "__ge__"), BOOL), **dict.fromkeys(("__str__", "__repr__"), STR), "__len__": INT,
+}
 SUPPORTED_DECORATORS = frozenset({"ghost", "lemma", "trusted"})
 METHOD_DECORATORS = frozenset({"mutating", "invariant", "property", "staticmethod"})
 
@@ -766,6 +769,13 @@ class Collector:
         if mutating and (isinstance(owner, Choice) or isinstance(owner, Record) and not owner.mutable):
             self.report("S414", node, f"`{owner.name}` is immutable, so no method can change it; return "
                                          f"{'another member' if isinstance(owner, Choice) else '`replace(self, ...)`'}")
+        if (count := SPECIAL_METHODS.get(node.name)) is not None:
+            want = SPECIAL_RESULTS.get(node.name, result)
+            if len(params) != count + 1 or any(p.mode != "ro" or p.has_default or p.keyword_only for p in params) or result != want \
+                    or static or attribute or ghost or is_async or "invariant" in decorators:
+                more = f" and {'one more parameter' if count else 'nothing else'}"
+                returns = f"; it returns `{show(want)}`" if node.name in SPECIAL_RESULTS else ""
+                self.report("S404", node, f"`{node.name}` is a method that takes `self`{more}, and changes nothing{returns}")
         block = contract_block(node)
         if "invariant" in decorators and (isinstance(owner, Choice) or mutating or ghost or is_async or len(params) != 1 or result != BOOL or block is not None):
             self.report("S424", node, "a class invariant belongs to a class with fields, takes only `self`, returns `bool`, and has no contract")

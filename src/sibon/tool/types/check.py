@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -11,7 +12,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse,
 )
-from sibon.tool.surface.names import RAISABLE
+from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_none
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -56,30 +57,24 @@ def check_types(src: SourceFile) -> TypedModule:
     checker.check_module()
     for call, name, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
-    if checker.properties and not diagnostics:
-        _call_properties(tree, module, checker)
+    if checker.meant and not diagnostics:
+        calls = _Calls(dict(checker.meant))
+        for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
+            calls.visit(node)
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))
     return _erase(typed) if module.newtypes else typed
 
 
-class _PropertyCalls(ast.NodeTransformer):
-    def __init__(self, calls: dict[ast.expr, ast.Call]) -> None:
-        self.calls = calls
+class _Calls(ast.NodeTransformer):
+    """Makes every use of a property or a special method a call, so that later stages see an ordinary method."""
 
-    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
-        call = self.calls.pop(node, None)
-        self.generic_visit(node)
-        return node if call is None else call
+    def __init__(self, meant: dict[ast.AST, ast.AST]) -> None:
+        self.meant = meant
 
-
-def _call_properties(tree: ast.Module, module: Module, checker: Checker) -> None:
-    """Make every use of a property a call, so that later stages see an ordinary method."""
-    checker.expr_types.update({call: checker.expr_types[use] for use, call in checker.properties.items()})
-    calls = _PropertyCalls(dict(checker.properties))
-    for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
-        calls.visit(node)
+    def visit(self, node: ast.AST) -> ast.AST:
+        return self.generic_visit(self.meant.pop(node, node))
 
 
 def _erase(typed: TypedModule) -> TypedModule:
@@ -690,6 +685,17 @@ class Checker(Expressions):
         target, value = stmt.target, stmt.value
         accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
         current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
+        if SPECIAL_OPERATORS.get(type(stmt.op)) in self.methods_of(plain(current)) and self.path(target) is not None:
+            made = self.meant.get(stmt)
+            if not isinstance(made, ast.Assign):
+                before = copy.deepcopy(target)
+                for node in ast.walk(before):
+                    if isinstance(node, (ast.Name, ast.Attribute)):
+                        node.ctx = ast.Load()
+                made = ast.copy_location(ast.Assign([target], ast.copy_location(ast.BinOp(before, stmt.op, value), stmt)), stmt)
+                self.meant[stmt] = made
+            self._assign(target, made.value)
+            return
         if isinstance(current, ListOf) and isinstance(stmt.op, ast.Mult):
             self.report("S419", stmt, "`*=` on a list repeats it in place; write `xs = xs * n`")
             self.check(value, INT)

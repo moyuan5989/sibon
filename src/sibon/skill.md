@@ -181,6 +181,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
 - `@property` works for a method that only reads `self`. `@classmethod` and `@staticmethod` are called with the class:
   `Money.of(3)`. `Self` is the class. Enum classes can have methods too.
+- Special methods: `__len__ __getitem__ __contains__ __str__ __repr__ __neg__`, orderings such as `__lt__`, and binary operators
+  such as `__add__`. No `__eq__`, `__iter__`, `__bool__`, `__init__` or `__radd__`. Give a contract to the ones that callers rely on.
 - `def last[T](xs: list[T]) -> T | None` works for every immutable type without None. Code can store, copy and compare
   a `T`, and nothing else; take a `Callable[[T], int]` for the rest.
 - `class Stack[T]:` with `@dataclass` works in the same way. Make one with `Stack[int]()`; `Stack` alone is enough where the
@@ -231,7 +233,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  |
 | S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  |
 | S105 | S | dynamic feature | eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; use isinstance, match or explicit fields |  |
-| S106 | S | double-underscore name | rename it; names starting with `__` cannot appear |  |
+| S106 | S | double-underscore name | rename it; a class can define `__len__`, `__str__`, `__getitem__`, `__contains__` and operators, and code uses them as `len(x)` |  |
 | S107 | S | ambient authority | use trace(...) for debugging output, or take a capability parameter | yes |
 | S108 | S | `SPEC` used outside `if SPEC:` | import SPEC from sibon under its own name and use it only as `if SPEC:` without `else` |  |
 | S109 | S | a name of the language is shadowed | choose another name |  |
