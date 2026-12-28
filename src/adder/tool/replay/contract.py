@@ -77,6 +77,7 @@ class Contract:
         hints = typing.get_type_hints(self.function, self.namespace, include_extras=True)
         if owner:
             cls: Any = namespace[owner]
+            cls = cls[cls.__type_params__] if cls.__type_params__ else cls
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
                      typing.Annotated[cls, BARE] if decorated(node, "invariant") else cls, **hints}
         self.hints = [hints[p] for p in self.params]

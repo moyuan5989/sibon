@@ -205,13 +205,17 @@ def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]
 
 
 def confusable(values: Collection[Any]) -> bool:
-    """Whether a bool and an int occur at the same place of some values: they are equal, but have no common type."""
+    """Whether a bool and an int occur at the same place of some values: they can be equal, but have no common type."""
     if {bool, int} <= {*map(type, values)}:
         return True
     tuples: list[tuple[Any, ...]] = [v for v in values if type(v) is tuple]
     columns = ([t[i] for t in tuples if i < len(t)] for i in range(max(map(len, tuples), default=0)))
     sets: list[frozenset[Any]] = [v for v in values if type(v) is frozenset]
-    return any(map(confusable, columns)) or any(sets) and confusable([x for s in sets for x in s])
+    records: dict[Any, list[Any]] = {}
+    for value in values:
+        records.setdefault(typing.cast(Any, type(value)), []).append(value)
+    fields = ([getattr(v, n) for v in same] for cls, same in records.items() for n in getattr(cls, "__dataclass_fields__", ()))
+    return any(map(confusable, columns)) or any(sets) and confusable([x for s in sets for x in s]) or any(map(confusable, fields))
 
 
 def _is_value(value: Any) -> bool:
@@ -221,7 +225,7 @@ def _is_value(value: Any) -> bool:
         return all(map(_is_value, value))
     if dataclasses.is_dataclass(cls):
         return bool(getattr(cls, "__dataclass_params__").frozen) and conforms(value, cls)
-    return cls in (int, bool, str) or isinstance(value, enum.Enum)
+    return cls in (int, bool, str) or isinstance(value, enum.Enum) and not isinstance(value, (int, str))
 
 
 def _fields_conform(record: Any) -> Callable[[Any], bool]:

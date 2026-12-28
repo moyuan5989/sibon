@@ -1,5 +1,6 @@
 """Calls from ordinary Python: what `guarded` lets through, and what goes wrong without it."""
 import asyncio
+import enum
 import importlib
 import importlib.util
 import subprocess
@@ -266,6 +267,39 @@ def test_a_type_parameter_stands_for_one_type(module: Any) -> None:
     for x, xs in ((True, [1]), ((1, 2), [(True, 2)])):
         with pytest.raises(BrokenContract, match="both bool and int"):
             guarded(module.among)(x, xs)
+
+
+def test_a_type_parameter_in_fields_and_in_self(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "boxes_t.py").write_text("""\
+# adder: 2027
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Box[T]:
+    x: T
+
+    def holds(self, y: T) -> bool:
+        return self.x == y
+
+
+def same[T](a: T, b: T) -> bool:
+    return a == b
+""")
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    boxes = importlib.import_module("boxes_t")
+    same, holds = guarded(boxes.same), guarded(boxes.Box.holds)
+    box: Any = boxes.Box
+    assert same(box(1), box(1)) and holds(box(1), 1) and not holds(box((1, True)), (1, False))
+    for function, args in ((same, (box(1), box(True))), (holds, (box(1), True)), (same, ((box(1),), (box(True),)))):
+        with pytest.raises(BrokenContract, match="both bool and int"):
+            function(*args)
+
+    class Level(enum.IntEnum):
+        LOW = 1
+
+    with pytest.raises(BrokenContract, match="does not have the type"):
+        same(Level.LOW, 1)
 
 
 # --- capabilities -------------------------------------------------------------------------------------------------------
