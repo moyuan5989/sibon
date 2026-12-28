@@ -2,7 +2,7 @@
 
 ## 0.2.0a1 (unreleased)
 
-First public release.
+First public release. The project was called Adder until 28 December 2026, and older commits use that name.
 
 - The language is described in the [reference](docs/reference.md). [Known limits](docs/limits.md) lists what is missing.
 - `sibon check` reports errors in syntax, types and ownership. With `--level L3` it also tries to prove contracts, and
