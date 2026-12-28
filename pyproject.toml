@@ -1,7 +1,7 @@
 [project]
 name = "sibon"
 version = "0.2.0a1"
-description = "A verifier for contracts in a subset of Python"
+description = "Python you can prove"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

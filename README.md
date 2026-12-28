@@ -1,10 +1,12 @@
 # Sibon
 
+**Python you can prove.** Write contracts, let Z3 do the proofs, run the same file on CPython.
+
 Sibon checks functions written in a subset of Python. You say which inputs a function accepts and what must be true of
 its result. `sibon check` then tries to prove that this holds for every allowed input, and if it doesn't, Sibon can
 usually show you a call that fails.
 
-The files are ordinary Python. CPython runs them without a build step, and the rest of your code can import them.
+The files are ordinary Python. There is no build step, and the rest of your code can import them.
 
 [Installation](#installation) | [Reference](docs/reference.md) | [Examples](examples/README.md) |
 [Limits](docs/limits.md) | [Soundness](docs/soundness.md) | [中文](README.zh.md)

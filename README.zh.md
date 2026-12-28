@@ -1,8 +1,10 @@
 # Sibon
 
+**能证明的 Python。** 写下契约，让 Z3 去证明，同一个文件直接在 CPython 上运行。
+
 Sibon 检查用 Python 子集写的函数。你写明函数接受哪些输入、结果要满足什么条件，`sibon check` 会尝试证明：只要输入符合要求，结果就一定满足条件。如果不满足，它通常能给出一个出错的调用。
 
-代码就是普通的 Python 文件，CPython 直接运行，不用编译，项目里的其他代码也可以照常 import。
+代码就是普通的 Python 文件，不用编译，项目里的其他代码也可以照常 import。
 
 [安装](#安装) | [语言参考](docs/reference.md) | [示例](examples/README.md) | [限制](docs/limits.md) | [可靠性](docs/soundness.md) | [English](README.md)
 
