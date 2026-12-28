@@ -87,7 +87,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S122", "def f(x: int) -> str:\n    return '%d' % x\n", "percent"),
     ("S122", "def f(x: int) -> str:\n    return '{}'.format(x)\n", "format"),
     ("S122", "def f(x: int) -> str:\n    return f'{x!r}'\n", "conversion"),
-    ("S122", "def f(x: int) -> str:\n    return f'{x:>5}'\n", "format spec"),
+    ("S122", "def f(x: int) -> str:\n    return f'{x:>5f}'\n", "format spec"),
     ("S122", "def f(x: int) -> str:\n    return repr(x)\n", "repr"),
     ("S123", "from sibon import requires\ndef f(x: int) -> int:\n    requires(x > 0)\n    return x\n", "clause outside block"),
     ("S123", "from sibon import SPEC, invariant\ndef f(x: int) -> int:\n    if SPEC:\n        invariant(x > 0)\n"

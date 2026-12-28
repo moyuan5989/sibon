@@ -57,6 +57,16 @@ def text(s: str, n: int, o: int | None) -> str:
     return s[1:] if o is None else s[:o // n]
 
 
+def methods(s: str, t: str, a: int, b: int) -> str:
+    p = s.ljust(a) + s.rjust(a) + s.center(a) + s.zfill(a) + s.ljust(b, t) + s.rjust(b, t) + s.center(b, t)
+    q = s.partition(t)[0] + s.rpartition(t)[2]
+    n = s.find(t, a, b) + s.rfind(t, a) + s.rindex(t, a, b) + s.count(t, a) + s.count(t, a, b)
+    m = len(s.rsplit(t)) + len(s.rsplit(t, a))
+    if s.isascii() or s.isdecimal() or s.isnumeric() or s.isidentifier():
+        return p
+    return q[n:m]
+
+
 def tables(d: Mapping[str, int], e: dict[int, bool], xs: tuple[int, ...], k: int) -> int:
     small = {a: v for a, v in d.items() if v < k}
     parity = {x % 3: x == k for x in xs}
@@ -130,6 +140,8 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
             "size_made", "size_parts", "sum_first", "append_flat", "origin_flat", "item_flat", "bits_either_order", "bits_natural", "bits_negative",
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
+            "find_end", "rfind_start", "rfind_end", "count_missing", "rsplit_some", "rsplit_missing", "partition_whole", "rpartition_whole",
+            "ljust_length", "rjust_length", "center_length", "zfill_length", "isascii_empty", "isdecimal_empty", "isnumeric_empty", "isidentifier_empty",
             "join_append", "isdigit_empty", "none", "update", "sum_update", "there_first", "before_first", "append_first", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 

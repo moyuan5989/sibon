@@ -9,6 +9,8 @@
 - `sibon check --level L3` finds measures and bounds of simple loops, so many loops need no clauses.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
+- More of `str`: `partition`, `ljust`, `zfill`, `title`, `splitlines` and others, a start and an end in every search, formats
+  such as `f"{n:,}"`, and `s[::-1]`. Programs can raise `TypeError`, `LookupError`, `NotImplementedError` and `RuntimeError`.
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 

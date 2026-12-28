@@ -236,7 +236,8 @@ expressions, comprehensions, comparison chains in one direction, f-strings of `s
   assignment: `x = xs.pop()`.
 - Names from `for`, `except` and `case` end with their block.
 - `assert` is executed by Python, and has to be proved.
-- `zip` needs `strict=True`. Loops have no `else`. Slices have no step.
+- `zip` needs `strict=True`. Loops have no `else`. The only slice with a step is `[::-1]`, a reversed copy.
+  Like other slices it requires immutable elements.
 - The order of a set does not exist: loop over `sorted(s)`.
 
 ## Operations
@@ -250,8 +251,16 @@ There is no other builtin function or method.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset
   issuperset symmetric_difference union` and `| & - ^ <=`.
-- `str`: `count endswith find index isalnum isalpha isdigit islower isspace isupper join lower lstrip removeprefix
-  removesuffix replace rfind rstrip split startswith strip upper`, and slices.
+- `str`: `capitalize casefold center count endswith find index isalnum isalpha isascii isdecimal isdigit isidentifier
+  islower isnumeric isspace isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex
+  rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
+
+The searches take an optional start and end. `splitlines` takes no argument. The fill of `ljust`, `rjust` and `center` has to
+be one character, and that needs a proof.
+
+An f-string field can have a format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:_x}"`, `f"{name:·^10.5}"`. It is literal, with fill,
+alignment and width. An `int` also takes `+`, zero padding, `,` or `_`, and one of `d x X o b`; a `str` takes a precision.
+`!r` and `=` are not part of the language.
 
 ## Exceptions
 

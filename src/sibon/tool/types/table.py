@@ -102,23 +102,26 @@ def _set_methods(ty: SetOf) -> dict[str, Method]:
 
 
 _TEXT = Param(STR)
-_TIMES = Param(INT, optional=True)
-_START = Param(INT, optional=True)
+_OPTIONAL_INT = Param(INT, optional=True)
+_SEARCH = (_TEXT, _OPTIONAL_INT, _OPTIONAL_INT)
 _CHARS = Param(STR, optional=True)
 
 STR_METHODS: dict[str, Method] = {
-    "startswith": Method((_TEXT, _START), BOOL),
-    "endswith": Method((_TEXT,), BOOL),
-    "find": Method((_TEXT, _START), INT),
-    "index": Method((_TEXT, _START), INT, partial=True),
-    **{name: Method((_TEXT,), INT) for name in ("rfind", "count")},
+    **{name: Method(_SEARCH, BOOL) for name in ("startswith", "endswith")},
+    **{name: Method(_SEARCH, INT) for name in ("find", "rfind", "count")},
+    **{name: Method(_SEARCH, INT, partial=True) for name in ("index", "rindex")},
     **{name: Method((_TEXT,), STR) for name in ("removeprefix", "removesuffix")},
     **{name: Method((_CHARS,), STR) for name in ("strip", "lstrip", "rstrip")},
-    **{name: Method((), STR) for name in ("upper", "lower")},
+    **{name: Method((), STR) for name in ("upper", "lower", "capitalize", "title", "swapcase", "casefold")},
     **{name: Method((), BOOL) for name in ("isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower")},
+    **{name: Method((), BOOL) for name in ("isascii", "isdecimal", "isnumeric", "isidentifier")},
+    **{name: Method((Param(INT), _CHARS), STR, partial=True) for name in ("ljust", "rjust", "center")},
+    "zfill": Method((Param(INT),), STR, partial=True),
+    **{name: Method((_TEXT,), TupleFix((STR, STR, STR)), partial=True) for name in ("partition", "rpartition")},
+    "splitlines": Method((), ListOf(STR)),
     "join": Method((Param(STR, "iterable"),), STR),
-    "split": Method((_CHARS, _TIMES), ListOf(STR)),
-    "replace": Method((_TEXT, _TEXT, _TIMES), STR, partial=True),
+    **{name: Method((_CHARS, _OPTIONAL_INT), ListOf(STR)) for name in ("split", "rsplit")},
+    "replace": Method((_TEXT, _TEXT, _OPTIONAL_INT), STR, partial=True),
 }
 
 

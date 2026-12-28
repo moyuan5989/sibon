@@ -31,6 +31,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.types.symbols import Function, Module
+from sibon.tool.types.table import STR_METHODS
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, Choice, DictOf, ListOf, MapView, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
 )
@@ -90,7 +91,7 @@ def generate(ty: Ty, rng: random.Random, module: Module, namespace: ModuleType, 
             if ty == BOOL:
                 return rng.random() < 0.5
             if ty == STR:
-                return rng.choice(("", "a", "ab", "a,b", "12", " x ", "é", "Zz"))
+                return rng.choice(("", "a", "ab", "a,b", "12", " x ", "é", "Zz", "ßİ", "e\u0301", "²", "a\r\nb"))
             if ty == NONE:
                 return None
             raise NotImplementedError
@@ -164,6 +165,9 @@ def mutate(tree: ast.Module, rng: random.Random) -> None:
     elif kind == 4:
         nodes = list(ast.walk(tree))
         for node in rng.sample(nodes, k=len(nodes)):
+            if isinstance(node, ast.Attribute) and node.attr in STR_METHODS:
+                node.attr = rng.choice(tuple(STR_METHODS))
+                return
             if isinstance(node, ast.BinOp):
                 node.op = rng.choice(_BINARY)()
                 return

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from sibon.tool.bir import ir
+from sibon.tool.surface import formats
 from sibon.tool.types.symbols import Module
 from sibon.tool.types.ty import Member
 
@@ -609,6 +610,8 @@ class Interpreter:
                 if isinstance(b, DictValue):
                     return a in b.entries
                 return a in b if isinstance(b, str) else any(a == x for x in self.sequence(b))
+            case "reverse_slice":
+                return ListValue(a.items[::-1]) if isinstance(a, ListValue) else a[::-1]
             case "slice":
                 low, high = args[1], args[2]
                 if isinstance(a, ListValue):
@@ -618,6 +621,11 @@ class Interpreter:
                 return self.element(a, b)
             case "format" | "str":
                 try:
+                    if name == "format":
+                        width = formats.width(b, isinstance(a, int))
+                        if width is None or width > 1_000_000:
+                            raise OutOfFuel
+                        return format(a, b)
                     return str(a) if args else ""
                 except ValueError:
                     raise fail("ValueError") from None
@@ -688,7 +696,12 @@ class Interpreter:
                 return text.join(rest[0] if isinstance(rest[0], tuple) else self.sequence(rest[0]))
             case "replace":
                 self.require(all(-INDEX_LIMIT <= n < INDEX_LIMIT for n in rest[2:]))
-            case "split":
+            case "ljust" | "rjust" | "center" | "zfill":
+                self.require(-INDEX_LIMIT <= rest[0] < INDEX_LIMIT)
+                self.require(len(rest) == 1 or len(rest[1]) == 1)
+                if rest[0] > 1_000_000:
+                    raise OutOfFuel
+            case "split" | "rsplit":
                 self.require(all(-INDEX_LIMIT <= n < INDEX_LIMIT for n in rest[1:]))
             case _:
                 pass

@@ -1,10 +1,10 @@
 # sibon: 2027
 # id: SC3
-# title: a builtin method outside the whitelist raises an unmodelled exception
+# title: a padding width outside the machine range raises OverflowError
 # cause: builtin-table
-# stage: types
-# expect: S414
-# fix: builtin operations enter the subset through a whitelist with complete raise conditions
+# stage: verify
+# expect: unproved
+# fix: the width must fit a machine word
 # run: pad("a", 2**63)
 # cpython: raises OverflowError
 # model: no exception

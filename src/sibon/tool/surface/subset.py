@@ -15,7 +15,7 @@ from importlib import import_module
 
 from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import KNOWN_EDITIONS, SourceFile, Span
-from sibon.tool.surface import fixes
+from sibon.tool.surface import fixes, formats
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
 from sibon.tool.surface.names import (
     SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, CONTRACT_CLAUSES,
@@ -814,15 +814,30 @@ class SubsetChecker:
         if isinstance(parent, ast.FormattedValue):
             return                            # a format spec; reported on the field
         for value in node.values:
-            if isinstance(value, ast.FormattedValue) and (value.conversion != -1 or value.format_spec is not None):
-                self.report("S122", value, "f-string fields cannot have conversions (`!r`), `=` or format specs")
+            if not isinstance(value, ast.FormattedValue):
+                continue
+            spec = formats.literal(value)
+            # With a format spec Python gives a debug field no implicit !r.
+            debug = False
+            if value.format_spec is not None:
+                end = self.src.node_range(value.format_spec)[0]
+                debug = "=" in self.src.text[self.src.node_range(value.value)[1]:end]
+            if value.conversion != -1 or debug:
+                self.report("S122", value, f"no conversions (`!r`) or debug fields (`=`); {formats.FIELDS}")
+            elif spec is None or formats.width(spec, True) is None and formats.width(spec, False) is None:
+                self.report("S122", value, formats.FIELDS)
 
     def visit_TemplateStr(self, node: ast.AST) -> None:
         self.report("S122", node, "template strings are not in the 2027 edition")
 
     def visit_Slice(self, node: ast.Slice) -> None:
-        if node.step is not None:
-            self.report("D305", node, "slices with a step are not in the 2027 edition")
+        match node:
+            case ast.Slice(step=None):
+                return
+            case ast.Slice(lower=None, upper=None, step=ast.UnaryOp(op=ast.USub(), operand=ast.Constant(value=n))) if type(n) is int and n == 1:
+                return
+            case _:
+                self.report("D305", node, "only `[::-1]` can have a step")
 
     def visit_Starred(self, node: ast.Starred) -> None:
         self.report("D308", node, "star unpacking is not in the 2027 edition")

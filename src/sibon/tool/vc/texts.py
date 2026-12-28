@@ -8,7 +8,7 @@ from sibon.tool.vc.terms import Term, and_, eq, implies, ite, not_, num, or_, va
 from sibon.tool.vc.theory import TEXT, Theory
 
 _STRIP = frozenset({"strip", "lstrip", "rstrip"})
-_KIND = frozenset({"isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower"})
+_KIND = frozenset({"isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isdecimal", "isnumeric", "isidentifier", "isascii"})
 
 
 def within(theory: Theory, part: Term, text: Term) -> Term:
@@ -22,7 +22,7 @@ def text_method(theory: Theory, name: str, args: Sequence[Term]) -> Term:
         size = theory.length(rest[0])
         begins = and_((size <= theory.length(text), theory.equal(theory.take(text, size), rest[0])))
         return begins if name == "startswith" else ite(begins, theory.drop(text, size), text)
-    if name in ("endswith", "removesuffix"):
+    if len(args) == 2 and name in ("endswith", "removesuffix"):
         where = theory.length(text) - theory.length(rest[0])
         ends = and_((num(0) <= where, theory.equal(theory.drop(text, where), rest[0])))
         return ends if name == "endswith" else ite(ends, theory.take(text, where), text)
@@ -38,6 +38,9 @@ def _describe(theory: Theory, name: str, function: str, params: Sequence[Term]) 
     size, zero = theory.length, num(0)
     text, *rest = params
 
+    def fits(n: Term) -> Term:
+        return and_((num(-(2**63)) <= n, n < num(2**63)))
+
     def rule(label: str, body: Term, *patterns: Term | tuple[Term, ...]) -> None:
         theory.axiom(f"{name}_{label}.{len(params)}", params, body, *(patterns or (result,)))
 
@@ -48,16 +51,34 @@ def _describe(theory: Theory, name: str, function: str, params: Sequence[Term]) 
         if len(rest) == 1:
             rule("exists", eq(eq(result, num(-1)), not_(within(theory, part, text))), result, (within(theory, part, text), result))
         else:
-            rule("start", or_((eq(result, num(-1)), rest[1] <= result)))
+            start = ite(rest[1] < zero, size(text) + rest[1], rest[1])
+            rule("start", or_((eq(result, num(-1)), start <= result)))
+            if len(rest) == 3:
+                end = ite(rest[2] < zero, size(text) + rest[2], rest[2])
+                rule("end", or_((eq(result, num(-1)), result + size(part) <= ite(end < zero, zero, end))))
     elif name == "count":
-        rule("natural", and_((zero <= result, eq(eq(result, zero), not_(within(theory, rest[0], text))))))
+        rule("natural", zero <= result)
+        if len(rest) == 1:
+            rule("missing", eq(eq(result, zero), not_(within(theory, rest[0], text))))
+    elif name in ("ljust", "rjust", "center", "zfill"):
+        width = rest[0]
+        valid = [fits(width)]
+        if len(rest) == 2:
+            valid.append(eq(size(rest[1]), num(1)))
+        length = ite(size(text) < width, width, size(text))
+        rule("length", implies(and_(valid), eq(size(result), length)))
+    elif name in ("partition", "rpartition"):
+        left, sep, right = (theory.part(result, i) for i in range(3))
+        whole = theory.concat(theory.concat(left, sep), right)
+        rule("whole", implies(zero < size(rest[0]), eq(whole, text)))
     elif name in _STRIP:
         rule("part", within(theory, result, text))
     elif name in _KIND:
-        rule("empty", implies(eq(size(text), zero), not_(result)))
-    elif name == "split":
+        rule("empty", implies(eq(size(text), zero), result if name == "isascii" else not_(result)))
+    elif name in ("split", "rsplit"):
         if rest:
-            rule("some", or_((eq(size(rest[0]), zero), num(1) <= size(result))))
+            allowed = and_((zero < size(rest[0]), *(fits(n) for n in rest[1:])))
+            rule("some", implies(allowed, num(1) <= size(result)))
         if len(rest) == 1:
             missing = and_((not_(eq(size(rest[0]), zero)), not_(within(theory, rest[0], text))))
             rule("missing", implies(missing, eq(result, theory.append(theory.nil(result.sort), text))))

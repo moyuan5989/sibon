@@ -9,6 +9,7 @@ from typing import Any
 
 from sibon.tool.diag import Edit, Fix
 from sibon.tool.source import SourceFile
+from sibon.tool.surface import formats
 from sibon.tool.surface.names import BUILTIN_NAMES
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -491,6 +492,8 @@ class Expressions:
                     advice = "use `str(...)`" if ty == BOOL else "build the text from its parts"
                     self.report("S410", part.value, f"an f-string field must be `str` or `int`, not `{show(ty)}`; "
                                                     f"{advice}")
+                elif (spec := formats.literal(part)) is not None and formats.width(spec, ty == INT) is None:
+                    self.report("S122", part, f"invalid format spec for `{show(ty)}`; {formats.FIELDS}")
         return STR
 
     # --- operators ----------------------------------------------------------------------------------

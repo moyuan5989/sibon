@@ -9,9 +9,10 @@ from typing import Literal
 
 from sibon.tool.bir import ir
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface import formats
 from sibon.tool.surface.blocks import LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block
-from sibon.tool.types import table
 from sibon.tool.surface.names import exceptions
+from sibon.tool.types import table
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.exprs import is_none
 from sibon.tool.types.symbols import Function, ParamInfo, defaults_of, field_defaults, int_literal, loop_counter
@@ -263,7 +264,7 @@ class Lowerer:
                 return self.subscript(expr)
             case ast.JoinedStr():
                 parts = [self.value(p) if isinstance(p, ast.Constant) else
-                         ir.Use(ir.Place(self.bind(self.operation("format", self.value(p.value)), p.value)))
+                         ir.Use(ir.Place(self.bind(self.operation("format", self.value(p.value), ir.Const(formats.literal(p))), p.value)))
                          for p in expr.values if isinstance(p, (ast.Constant, ast.FormattedValue))]
                 return self.operation("concat", *parts)
             case ast.Tuple(elts=elts):
@@ -338,6 +339,8 @@ class Lowerer:
     def subscript(self, expr: ast.Subscript) -> ir.Value:
         base = self.value(expr.value)
         if isinstance(expr.slice, ast.Slice):
+            if expr.slice.step is not None:
+                return self.operation("reverse_slice", base)
             bounds = [ir.Const(None) if b is None else self.value(b) for b in (expr.slice.lower, expr.slice.upper)]
             return self.operation("slice", base, *bounds)
         return self.operation("index", base, self.value(expr.slice))

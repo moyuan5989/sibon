@@ -247,7 +247,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S119 | S | `except*` | catch the specific exception with `except` |  |
 | S120 | S | `finally` changes control flow | move the return, break, continue, raise or await after the try statement |  |
 | S121 | S | bare `raise` outside an except block | raise a specific exception |  |
-| S122 | S | string formatting that reads attributes or depends on the version | use an f-string with plain `{name}` fields of type str or int |  |
+| S122 | S | string formatting that reads attributes or depends on the version | use str or int fields with literal width, fill and alignment, precision for str or +, 0, grouping and d, x, X, o, b for int |  |
 | S123 | S | specification clause in the wrong place | contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own |  |
 | S124 | S | ghost code affects execution | proof blocks may not return, break, continue, raise, await or assign executable variables |  |
 | S125 | S | ghost variable name is not fresh | give the ghost variable a name not used by executable code, globals or builtins |  |
@@ -313,7 +313,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | D302 | D | nested function or class definition | define it at module top level |  |
 | D303 | D | map, filter, iter, next | use a comprehension or a for loop |  |
 | D304 | D | inheritance or `super()` | use a closed union `type T = A \| B` or a Protocol |  |
-| D305 | D | slice with a step | use a comprehension over indices |  |
+| D305 | D | unsupported slice step | use `[::-1]` to reverse, or a comprehension over indices |  |
 | D306 | D | `async for`, async comprehensions and async generators | use gather_all, or await calls one at a time |  |
 | D307 | D | floating point | use integers (for money, integer cents) and `//` |  |
 | D308 | D | `*args`, `**kwargs` and star unpacking | pass a tuple or a dataclass |  |

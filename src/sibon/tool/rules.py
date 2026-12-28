@@ -72,7 +72,7 @@ _ALL: tuple[Rule, ...] = (
          "move the return, break, continue, raise or await after the try statement"),
     Rule("S121", "S", "bare `raise` outside an except block", "raise a specific exception"),
     Rule("S122", "S", "string formatting that reads attributes or depends on the version",
-         "use an f-string with plain `{name}` fields of type str or int"),
+         "use str or int fields with literal width, fill and alignment, precision for str or +, 0, grouping and d, x, X, o, b for int"),
     Rule("S123", "S", "specification clause in the wrong place",
          "contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the "
          "function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own"),
@@ -201,7 +201,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("D302", "D", "nested function or class definition", "define it at module top level"),
     Rule("D303", "D", "map, filter, iter, next", "use a comprehension or a for loop"),
     Rule("D304", "D", "inheritance or `super()`", "use a closed union `type T = A | B` or a Protocol"),
-    Rule("D305", "D", "slice with a step", "use a comprehension over indices"),
+    Rule("D305", "D", "unsupported slice step", "use `[::-1]` to reverse, or a comprehension over indices"),
     Rule("D306", "D", "`async for`, async comprehensions and async generators",
          "use gather_all, or await calls one at a time"),
     Rule("D307", "D", "floating point", "use integers (for money, integer cents) and `//`"),

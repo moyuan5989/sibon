@@ -232,7 +232,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("C413", "def f(xs: list[int]) -> int:\n    if xs:\n        return 1\n    return 0",
      "def f(xs: list[int]) -> int:\n    if len(xs) > 0:\n        return 1\n    return 0"),
     ("C413", "def f(a: str, b: str) -> bool:\n    return a or b", "def f(a: bool, b: bool) -> bool:\n    return a or b"),
-    ("S414", "def f(s: str) -> str:\n    return s.center(3)", "def f(s: str) -> str:\n    return s.upper()"),
+    ("S414", "def f(s: str) -> str:\n    return s.expandtabs(3)", "def f(s: str) -> str:\n    return s.upper()"),
     ("S414", "def f(c: Circle) -> int:\n    return c.side", "def f(c: Circle) -> int:\n    return c.radius"),
     ("S414", "def f(c: Circle) -> int:\n    return c.radius()", "def f(c: Circle) -> int:\n    return c.radius"),
     ("S414", "def f(c: Circle) -> None:\n    del c[0]", "def f(xs: Mut[list[int]], d: Mut[dict[int, int]]) -> None:\n    del xs[0], d[1]"),

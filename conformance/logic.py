@@ -44,7 +44,7 @@ class Model:
         if sort == BOOL:
             return rng.random() < 0.5
         if sort == TEXT:
-            return tuple(rng.choice((0, 48, 49, 57, 97, 98, 0x10FFFF)) for _ in range(rng.randrange(4)))
+            return tuple(rng.choice((0, 48, 49, 57, 97, 98, 0xDF, 0x130, 0x301, 0xB2, 0x10FFFF)) for _ in range(rng.randrange(4)))
         if sort in self.theory.elements:
             return tuple(self.value(self.theory.elements[sort], rng, depth - 1) for _ in range(rng.randrange(4) if depth > 0 else 0))
         if sort in self.theory.arrows:
@@ -199,9 +199,11 @@ class Model:
             rest = [[python(x) for x in args[1]]]
         try:
             found = getattr(text, method)(*rest)
-        except ValueError:                                          # an argument that the obligations exclude
+        except (ValueError, TypeError, OverflowError):              # an argument that the obligations exclude
             return self.arbitrary(sort, op, *args)
-        if method == "split":
+        if method in ("partition", "rpartition"):
+            return (self.theory.datatypes[sort][0].name, *(tuple(map(ord, part)) for part in found))
+        if method in ("split", "rsplit", "splitlines"):
             return tuple(tuple(map(ord, part)) for part in found)
         return tuple(map(ord, found)) if isinstance(found, str) else found
 
@@ -290,6 +292,8 @@ class Model:
             return 10**4300
         if name == "flat":
             return tuple(x for row in args[0] if isinstance(row, tuple) for x in row) if isinstance(args[0], tuple) else ()
+        if op.startswith("format("):
+            return self._text_method("__format__", sort, op, args)
         if name == "str":
             return self._text_method(op.partition(".")[2].partition("(")[0], sort, op, args)
         if name == "bitand" and isinstance(args[0], int) and isinstance(args[1], int):

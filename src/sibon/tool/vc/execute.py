@@ -1448,13 +1448,18 @@ class Executor:
                 return Val(or_(values.equal(args[0], x) for x in args[1:]), BOOL)
             case "contains":
                 return Val(self.includes(args[0], args[1]), BOOL)
+            case "reverse_slice":
+                base = self.indexable(args[0])
+                return Val(theory.on("reversed", base.term), base.ty)
             case "slice":
                 return self.sliced(args)
             case "index":
                 self.check_subscript(args[0], args[1], op.asserts, span)
                 return self.subscript(args[0], args[1])
             case "format" | "str":
-                return self.shown(args, op.asserts, span, text)
+                spec = op.args[1] if name == "format" else ir.Const("")
+                assert isinstance(spec, ir.Const) and isinstance(spec.value, str)
+                return self.shown(args, op.asserts, span, text, spec.value)
             case "concat":
                 result = theory.nil(theory.sort(STR))
                 for i, part in enumerate(args):
@@ -1591,23 +1596,23 @@ class Executor:
             result = theory.drop(result, low)
         return Val(result, base.ty)
 
-    def shown(self, args: Sequence[Val], asserts: bool, span: Span, text: str) -> Val:
-        """`str(x)`"""
+    def shown(self, args: Sequence[Val], asserts: bool, span: Span, text: str, spec: str) -> Val:
+        """`str(x)` and f-string fields."""
         theory, values = self.theory, self.values
         if not args:
             return values.constant("")
         value = args[0]
-        if value.ty == STR:
-            return value
         if value.ty == BOOL:
             return Val(ite(value.term, theory.text("True"), theory.text("False")), STR)
-        if value.ty != INT:
+        if value.ty not in (STR, INT):
             raise Unsupported(f"`str` of `{show(value.ty)}`")
-        result = theory.digits(value.term)
-        limit = theory.digit_limit()
-        self.succeeds(and_((num(0) - limit < value.term, value.term < limit)), "ValueError", asserts, span,
-                      f"{text}: str(n) needs abs(n) < 10**4300")
-        return Val(result, STR)
+        if value.ty == INT and not spec.endswith(("x", "X", "o", "b")):
+            limit = theory.digit_limit()
+            self.succeeds(and_((num(0) - limit < value.term, value.term < limit)), "ValueError", asserts, span,
+                          f"{text}: str(n) needs abs(n) < 10**4300")
+        if spec and spec != "d":
+            return Val(theory.opaque("format", (value.term, args[1].term), theory.sort(STR)), STR)
+        return value if value.ty == STR else Val(theory.digits(value.term), STR)
 
     def to_integer(self, value: Val, asserts: bool, span: Span, text: str) -> Val:
         if value.ty == INT:
@@ -1645,11 +1650,15 @@ class Executor:
     def text_method(self, name: str, args: Sequence[Val], asserts: bool, span: Span, text: str) -> Val:
         theory = self.theory
         terms = [self.converted("list", [a], UNKNOWN).term if i == 1 and name == "join" else a.term for i, a in enumerate(args)]
-        if name == "index":
-            result = text_method(theory, "find", terms)
+        if name in ("index", "rindex"):
+            result = text_method(theory, "find" if name == "index" else "rfind", terms)
             self.succeeds(not_(eq(result, num(-1))), "ValueError", asserts, span, text)
             return Val(result, INT)
-        if name == "split" and len(terms) > 1:
+        if name in ("ljust", "rjust", "center", "zfill"):
+            self.prove("width fits", and_((num(-INDEX_LIMIT) <= terms[1], terms[1] < num(INDEX_LIMIT))), span, text)
+            if len(terms) == 3:
+                self.prove("one character", eq(theory.length(terms[2]), num(1)), span, text)
+        if name in ("split", "rsplit", "partition", "rpartition") and len(terms) > 1:
             self.succeeds(num(0) < theory.length(terms[1]), "ValueError", asserts, span, text)
         if name in ("split", "rsplit") and len(terms) == 3 or name == "replace" and len(terms) == 4:
             self.prove("count fits", and_((num(-INDEX_LIMIT) <= terms[-1], terms[-1] < num(INDEX_LIMIT))), span, text)
