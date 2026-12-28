@@ -13,6 +13,6 @@ type Percent = Annotated[int, Ge(0), Le(100)]
 def share(amount: Cents, percent: Percent) -> Cents:
     """A percentage of an amount, rounded down."""
     if SPEC:
-        ensures(lambda r: r <= amount)
-        ensures(lambda r: r == amount if percent == 100 else True)
+        ensures(lambda r: 100 * r <= amount * percent < 100 * (r + 1))
+        ensures(lambda r: r <= amount and (percent < 100 or r == amount))
     return amount * percent // 100

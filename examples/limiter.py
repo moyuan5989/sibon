@@ -16,7 +16,7 @@ class Limiter:
 
     def left(self) -> int:
         if SPEC:
-            ensures(lambda r: r >= 0)           # follows from the invariant
+            ensures(lambda r: r == self.limit - self.used and r >= 0)      # the invariant gives the second part
         return self.limit - self.used
 
     @mutating
@@ -36,11 +36,13 @@ def admit(limiter: Mut[Limiter], costs: list[int]) -> list[int]:
     """The costs that were admitted, in order."""
     if SPEC:
         requires(all(c >= 0 for c in costs))
-        ensures(lambda r: limiter.used == old(limiter.used) + sum(r))
+        ensures(lambda r: limiter.used == old(limiter.used) + sum(r) and limiter.limit == old(limiter.limit))
+        ensures(lambda r: all(c in costs for c in r))
     admitted: list[int] = []
     for cost in costs:
         if SPEC:
-            invariant(limiter.used == old(limiter.used) + sum(admitted))
+            invariant(limiter.used == old(limiter.used) + sum(admitted) and limiter.limit == old(limiter.limit))
+            invariant(all(c in costs for c in admitted))
         ok = limiter.take(cost)
         if ok:
             admitted.append(cost)

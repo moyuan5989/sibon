@@ -28,7 +28,7 @@ def total(items: tuple[Item, ...]) -> Cents:
 
 def to_pay(items: tuple[Item, ...], discount: Percent) -> Cents:
     if SPEC:
-        ensures(lambda r: r <= total(items))
-        ensures(lambda r: discount < 100 or r == 0)
+        ensures(lambda r: r == total(items) - share(total(items), discount))
+        ensures(lambda r: r <= total(items) and (discount < 100 or r == 0))
     price = total(items)
     return price - share(price, discount)

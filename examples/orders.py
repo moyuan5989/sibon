@@ -56,7 +56,7 @@ def can_cancel(order: Order) -> bool:
 def cancel(order: Order, reason: str) -> Order:
     """Total: never raises. Orders that cannot be cancelled are returned unchanged."""
     if SPEC:
-        ensures(lambda r: isinstance(r, Cancelled) if can_cancel(order) else r == order)
+        ensures(lambda r: r == Cancelled(reason) if can_cancel(order) else r == order)
     if can_cancel(order):
         return Cancelled(reason)
     return order

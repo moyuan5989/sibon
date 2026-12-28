@@ -7,7 +7,7 @@ from sibon import SPEC, done, ensures, invariant
 
 def position[T](xs: Sequence[T], wanted: T) -> int | None:
     if SPEC:
-        ensures(lambda r: wanted not in xs if r is None else 0 <= r < len(xs) and xs[r] == wanted)
+        ensures(lambda r: wanted not in xs if r is None else 0 <= r < len(xs) and xs[r] == wanted and wanted not in xs[:r])
     for i, x in enumerate(xs):
         if SPEC:
             invariant(0 <= i <= len(xs) and wanted not in xs[:i])
@@ -34,13 +34,13 @@ def unique[T](xs: list[T]) -> list[T]:
 
 def split_by[T](xs: list[T], test: Callable[[T], bool]) -> tuple[list[T], list[T]]:
     if SPEC:
-        ensures(lambda r: all(test(x) for x in r[0]) and all(not test(x) for x in r[1]))
+        ensures(lambda r: r[0] == [x for x in xs if test(x)] and r[1] == [x for x in xs if not test(x)])
         ensures(lambda r: len(r[0]) + len(r[1]) == len(xs))
     yes: list[T] = []
     no: list[T] = []
     for x in xs:
         if SPEC:
-            invariant(all(test(y) for y in yes) and all(not test(y) for y in no))
+            invariant(yes == [y for y in done(xs) if test(y)] and no == [y for y in done(xs) if not test(y)])
             invariant(len(yes) + len(no) == len(done(xs)))
         if test(x):
             yes.append(x)

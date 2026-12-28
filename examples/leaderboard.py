@@ -27,14 +27,14 @@ def parse_player(line: str) -> Player:
 
 def best_first(players: list[Player]) -> list[Player]:
     if SPEC:
-        ensures(lambda r: len(r) == len(players))
+        ensures(lambda r: len(r) == len(players) and all(p in players for p in r) and all(p in r for p in players))
         ensures(lambda r: all(r[i].score >= r[j].score for i in range(len(r)) for j in range(i, len(r))))
     return sorted(players, key=lambda p: -p.score)
 
 
 def winner(players: list[Player]) -> Player | None:
     if SPEC:
-        ensures(lambda r: len(players) == 0 if r is None else all(p.score <= r.score for p in players))
+        ensures(lambda r: len(players) == 0 if r is None else r in players and all(p.score <= r.score for p in players))
     if len(players) == 0:
         return None
     return max(players, key=lambda p: p.score)
