@@ -1,6 +1,7 @@
 """The types stage. Each rule has a program it rejects and a close variant that it accepts."""
 from __future__ import annotations
 
+import ast
 import textwrap
 
 import pytest
@@ -10,6 +11,8 @@ from sibon.tool.rules import RULES
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check
 from sibon.tool.surface.subset import check_source
+from sibon.tool.types.exprs import Expressions
+from sibon.tool.types.ty import Ty
 
 PRELUDE = """\
 # sibon: 2027
@@ -257,7 +260,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("C413", "def f(x: int | None) -> int:\n    if x:\n        return 1\n    return 0", "def f(x: str | None) -> int:\n    if x:\n        return len(x)\n    return 0"),
     ("C413", "def f(x: int | None) -> int:\n    return x or 10", "def f(x: int | None) -> int:\n    return x or 0"),
     ("C413", "def f(c: Circle) -> int:\n    if c:\n        return 1\n    return 0", "def f(c: Circle | None) -> int:\n    if c:\n        return c.radius\n    return 0"),
-    ("C413", "def f(a: bool, b: str) -> bool:\n    return a and b", "def f(a: bool, b: str) -> int:\n    return 1 if a and b else 0"),
+    ("S410", "def f(a: bool, b: str) -> bool:\n    return a and b", "def f(a: bool, b: str) -> int:\n    return 1 if a and b else 0"),
     ("C413", "def f(xs: tuple[int, int]) -> int:\n    if xs:\n        return 1\n    return 0", "def f(xs: tuple[int, int] | None) -> int:\n    if xs:\n        return xs[0]\n    return 0"),
     ("C413", "def f[T](x: T | None) -> int:\n    if x:\n        return 1\n    return 0", "def f[T](x: T | None) -> int:\n    if x is not None:\n        return 1\n    return 0"),
     ("S410", "def f(a: str, b: str) -> bool:\n    return a or b", "def f(a: bool, b: bool) -> bool:\n    return a or b"),
@@ -726,3 +729,30 @@ class A:
     xs: list[int] = field(default_factory={factory})
 """
     assert [d.code for d in check(SourceFile("a.py", text)) if d.code != "S410"] == codes
+
+
+def test_nested_operands_take_linear_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    rounds = 0
+    infer = Expressions.infer
+
+    def counted(self: Expressions, expr: ast.expr) -> Ty:
+        nonlocal rounds
+        rounds += 1
+        return infer(self, expr)
+
+    monkeypatch.setattr(Expressions, "infer", counted)
+    left = right = "x"
+    for _ in range(30):
+        left, right = f"({left} or x)", f"(x and {right})"
+    assert check(module(f"def f(x: int) -> int:\n    return {left} + {right}")) == []
+    assert rounds < 2000
+
+
+def test_the_targets_of_an_assignment_are_checked_in_order() -> None:
+    body = "def f(y: str | None) -> list[int]:\n    x: str | None = 'a'\n    a = [0]\n    x, a[len(x) - 1] = y, 1\n    return a"
+    assert codes(body) == ["S410"]
+
+
+def test_a_value_that_is_always_none() -> None:
+    (diagnostic,) = check(module("def f(x: int | None) -> int:\n    if x is not None:\n        return x\n    return x or 0"))
+    assert diagnostic.code == "C413" and "always None" in diagnostic.message

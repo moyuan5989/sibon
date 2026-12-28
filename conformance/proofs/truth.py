@@ -103,6 +103,40 @@ def blank(texts: list[str]) -> bool:
     return not any(t for t in texts)
 
 
+def rows(grid: list[list[int]]) -> int:
+    if SPEC:
+        ensures(lambda r: r == (len(grid[0]) if len(grid) > 0 else 0))
+    if grid and grid[0]:
+        return len(grid[0])
+    return 0
+
+
+def chosen(x: Own[list[int]], y: Own[list[int]], left: bool) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == (old(x) if left or len(old(y)) == 0 else old(y)))
+    if (x if left else y):
+        return x if left else y
+    return x
+
+
+def either(flag: bool, text: str) -> bool | str:
+    if SPEC:
+        ensures(lambda r: isinstance(r, bool) == flag)
+    return flag or text
+
+
+def merged(n: int, m: int) -> int:
+    if SPEC:
+        ensures(lambda r: r != 0)
+    return (n | m) or 1
+
+
+def shorter(names: dict[str, str], keys: list[str]) -> list[str]:
+    if SPEC:
+        ensures(lambda r: all(len(name) > 0 for name in r))
+    return [names.get(k) or k for k in keys if names.get(k) or k]
+
+
 def corner(p: tuple[int, int] | None, q: tuple[int, ...]) -> int:
     if SPEC:
         ensures(lambda r: r == (p[0] if p is not None else q[0] if len(q) > 0 else 0))

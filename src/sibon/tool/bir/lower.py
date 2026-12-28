@@ -194,7 +194,7 @@ class Lowerer:
     def named(self, expr: ast.NamedExpr) -> ast.Name:
         """Give the value of an expression a name. Only the type checker makes such expressions."""
         self.names = {**self.names, expr.target.id: expr.target.id}
-        self.out.append(ir.Let(expr.target.id, self.assigned(expr.value, "move"), self.span(expr), self.type_of(expr)))
+        self.out.append(ir.Let(expr.target.id, self.assigned(expr.value, "take"), self.span(expr), self.type_of(expr)))
         return expr.target
 
     def choose(self, name: str, expr: ast.IfExp, reading: Reading) -> None:

@@ -60,8 +60,8 @@ def check_types(src: SourceFile) -> TypedModule:
     checker.check_module()
     for call, name, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
-    if checker.meant and not diagnostics:
-        calls = _Calls(dict(checker.meant))
+    if (checker.meant or checker.tests) and not diagnostics:
+        calls = _Calls(dict(checker.meant), dict(checker.tests))
         for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
             calls.visit(node)
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
@@ -71,13 +71,15 @@ def check_types(src: SourceFile) -> TypedModule:
 
 
 class _Calls(ast.NodeTransformer):
-    """Makes every use of a property or a special method a call, so that later stages see an ordinary method."""
+    """Makes every use of a property or a special method a call, and every condition a `bool`, for the later stages."""
 
-    def __init__(self, meant: dict[ast.AST, ast.AST]) -> None:
+    def __init__(self, meant: dict[ast.AST, ast.AST], tests: dict[ast.AST, ast.AST]) -> None:
         self.meant = meant
+        self.tests = tests
 
     def visit(self, node: ast.AST) -> ast.AST:
-        return self.generic_visit(self.meant.pop(node, node))
+        test = self.tests.pop(node, None)
+        return self.generic_visit(self.meant.pop(node, node) if test is None else test)
 
 
 def _erase(typed: TypedModule) -> TypedModule:
@@ -662,16 +664,19 @@ class Checker(Expressions):
         targets = target.elts
         if isinstance(value, ast.Tuple) and len(value.elts) == len(targets) \
                 and not any(isinstance(t, ast.Tuple) for t in targets):
-            # Every right side is evaluated before any target is stored.
+            # Every right side is evaluated before any target is stored, and each index after the targets before it.
             types: list[Ty] = []
             for t, v in zip(targets, value.elts, strict=True):
-                want = self.declared.get(t.id) if isinstance(t, ast.Name) else self._store_type(t)
+                with self.reporter.captured(), self.under(self.state):
+                    want = self.declared.get(t.id) if isinstance(t, ast.Name) else self._store_type(t)
                 if want is None:
                     types.append(self.infer(v))
                 else:
                     self.check(v, want)
                     types.append(want)
             for t, v, ty in zip(targets, value.elts, types, strict=True):
+                if not isinstance(t, ast.Name):
+                    self._store_type(t)
                 if isinstance(t, ast.Attribute):
                     self._stored(t, ty)
                 if isinstance(t, ast.Name) and t.id != "_":

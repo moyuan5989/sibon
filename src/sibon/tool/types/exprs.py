@@ -78,6 +78,8 @@ class Expressions:
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
         self.meant: dict[ast.AST, ast.AST] = {}                     # what properties and operators on objects of a class stand for
+        self.tests: dict[ast.AST, ast.AST] = {}                     # what a value stands for as a condition
+        self.settled: dict[ast.expr, Ty] = {}                       # types of expressions that have just been checked
         self.kept = 0                                               # how many values of expressions have got a name
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
@@ -215,7 +217,7 @@ class Expressions:
     # --- inference ----------------------------------------------------------------------------------
 
     def infer(self, expr: ast.expr) -> Ty:
-        ty = self._infer(expr)
+        ty = self.settled.pop(expr, None) or self._infer(expr)
         self.expr_types[expr] = ty
         return ty
 
@@ -695,78 +697,79 @@ class Expressions:
                 self.expr_types[expr] = BOOL
                 return (self.state, None) if value else (None, self.state)
             case _:
-                self.meant.pop(expr, None)
+                self.tests.pop(expr, None)
                 ty = self.infer(expr)
                 if same(ty, BOOL):
                     return self.state, self.state
-                made = self._truth(expr, ty, lambda: self._once(expr)) if is_test and not self.ghost else None
+                mixed = NONE in members(ty) and plain(without(ty, (NONE,))) in (INT, BOOL)
+                made = self._truth(expr, ty) if is_test and not self.ghost and not mixed else None
                 if made is None:
                     self._not_bool(expr, ty, is_test)
                     return self.state, self.state
                 placed(made, expr)
-                self.meant[expr] = made
+                self.tests[expr], self.settled[expr] = made, ty
                 return self.condition(made)
+
+    def _truth(self, expr: ast.expr, ty: Ty, value: ast.expr | None = None) -> ast.expr | None:
+        """The test that Python makes when it takes a value of type `ty` for a condition.
+
+        None if the class decides, if the answer is always the same, or if it mixes up None with 0 or False. `value`: what
+        stands for the value in a second look at it. Without it, `expr` gets a name if there is one.
+        """
+        rest = plain(without(ty, (NONE,)))
+        if rest == NEVER:
+            return None
+        objects = all(map(self._always_true, members(rest)))
+        sized = rest == STR or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView))
+        if not objects and not sized and rest not in (INT, BOOL):
+            return None
+
+        def test(e: ast.expr) -> ast.expr:
+            if rest == BOOL:
+                return e
+            return ast.Compare(ast.Call(ast.Name("len", ast.Load()), [e], []), [ast.Gt()], [ast.Constant(0)]) if sized \
+                else ast.Compare(e, [ast.NotEq()], [ast.Constant(0)])
+
+        if NONE not in members(ty):
+            return None if objects else test(expr)
+        if objects:
+            return ast.Compare(expr, [ast.IsNot()], [ast.Constant(None)])
+        first, again = (expr, value) if value is not None else self._once(expr)
+        return ast.BoolOp(ast.And(), [ast.Compare(first, [ast.IsNot()], [ast.Constant(None)]), test(again)])
 
     def _once(self, expr: ast.expr) -> tuple[ast.expr, ast.expr]:
         """`expr`, and what stands for its value afterwards."""
-        first = copy.copy(expr)                                    # the original stands for the whole test
         if self.path(expr) is not None:
-            return first, copy.deepcopy(expr)
+            return expr, copy.deepcopy(expr)
         self.kept += 1
-        name = f"{self.text(expr)}%{self.kept}"
-        return ast.NamedExpr(ast.Name(name, ast.Store()), first), ast.Name(name, ast.Load())
-
-    def _truth(self, expr: ast.expr, ty: Ty, once: Callable[[], tuple[ast.expr, ast.expr]], other: ast.expr | None = None) -> ast.expr | None:
-        """The test that Python makes when it takes a value of type `ty` for a condition.
-
-        None if the class decides, if the answer is always the same, or if it mixes up None with 0 or False. The last does not
-        matter for `x or 0`, where `other` is what the program takes instead.
-        """
-        rest = plain(without(ty, (NONE,)))
-        optional = NONE in members(ty)
-        zero = isinstance(other, ast.Constant) and other.value is not None and not other.value
-        objects = all(map(self._always_true, members(rest)))
-        if objects:
-            if not optional:
-                return None
-            sized = False
-        elif rest == STR or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
-            sized = True
-        elif rest in (INT, BOOL) and (not optional or zero):
-            sized = False
-        else:
-            return None
-        first, again = once()
-        if not optional:
-            return ast.Compare(ast.Call(ast.Name("len", ast.Load()), [first], []), [ast.Gt()], [ast.Constant(0)]) if sized \
-                else ast.Compare(first, [ast.NotEq()], [ast.Constant(0)])
-        present = ast.Compare(first, [ast.IsNot()], [ast.Constant(None)])
-        if objects:
-            return present
-        value = ast.Compare(ast.Call(ast.Name("len", ast.Load()), [again], []), [ast.Gt()], [ast.Constant(0)]) if sized \
-            else again if rest == BOOL else ast.Compare(again, [ast.NotEq()], [ast.Constant(0)])
-        return ast.BoolOp(ast.And(), [present, value])
+        name = f"%v{self.kept}"
+        return ast.NamedExpr(ast.Name(name, ast.Store()), expr), ast.Name(name, ast.Load())
 
     def _always_true(self, ty: Ty) -> bool:
         return isinstance(ty, TupleFix) and len(ty.items) > 0 or isinstance(ty, (Record, Choice)) and "__len__" not in self.methods_of(ty)
 
     def _operands(self, expr: ast.BoolOp) -> ast.expr | None:
-        """The conditional expression that `a or b` stands for if it gives one of its operands. None: it is a condition."""
+        """The conditional expression that `a or b` stands for, which gives one of the operands. None: it is a condition."""
         self.meant.pop(expr, None)
-        first, others = expr.values[0], expr.values[1:]
         if self.ghost or all(map(_is_condition, expr.values)):
             return None
-        with self.reporter.captured(), self.under(self.state):
-            ty = self.infer(first)
+        first, others = expr.values[0], expr.values[1:]
         rest: ast.expr = others[0] if len(others) == 1 else ast.copy_location(ast.BoolOp(expr.op, others), others[0])
-        if ty == BOOL:
-            return None
-        parts = self._once(first)
-        made = self._truth(first, ty, lambda: parts, rest if isinstance(expr.op, ast.Or) else None)
+        either = isinstance(expr.op, ast.Or)
+        ty = BOOL if _is_condition(first) else self.infer(first)
+        if not _is_condition(first):
+            self.settled[first] = ty
+        made: ast.expr | None = first
+        value: ast.expr = ast.Constant(either)
+        if ty != BOOL:
+            zero = either and isinstance(rest, ast.Constant) and rest.value is not None and not rest.value
+            if NONE in members(ty) and plain(without(ty, (NONE,))) in (INT, BOOL) and not zero:
+                return None
+            named, value = self._once(first)
+            made = self._truth(named, ty, copy.deepcopy(value))
         if made is None:
             return None
-        value = copy.deepcopy(parts[1])
-        made = ast.IfExp(made, value, rest) if isinstance(expr.op, ast.Or) else ast.IfExp(made, rest, value)
+        made = ast.IfExp(made, value, rest) if either else ast.IfExp(made, rest, value)
         placed(made, expr)
         self.meant[expr] = made
         return made
@@ -795,6 +798,8 @@ class Expressions:
         sized = any("__len__" in self.methods_of(m) for m in members(rest))
         if isinstance(ty, Unknown):
             advice = "write the comparison"
+        elif ty == NONE:
+            advice = "it is always None"
         elif rest in (INT, BOOL) and NONE in members(ty):
             advice = f"None and {'0' if rest == INT else 'False'} would be the same; write `is not None`, or compare the value"
         elif sized:
@@ -965,7 +970,7 @@ class Expressions:
 
     def _check_shape(self, expr: ast.expr, want: Ty) -> bool:
         match expr:
-            case ast.BoolOp() if want != BOOL and (made := self._operands(expr)) is not None:
+            case ast.BoolOp() if (made := self._operands(expr)) is not None:
                 self.check(made, want)
                 return True
             case ast.IfExp():
