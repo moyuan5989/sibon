@@ -16,6 +16,7 @@ from sibon.tool.types.ty import BOOL, INT, Cap, DictOf, ListOf, Record, SeqView,
 
 type Loop = ast.For | ast.While
 SOME = 6                                        # variables of one kind that are compared with each other
+LONG = 100                                      # nodes in an expression that a guess can repeat
 
 
 def tidy(text: str) -> str:
@@ -154,6 +155,8 @@ class Effects:
             match stmt:
                 case ast.Assign([ast.Name(name)], value) if name not in own:
                     local[name] = meant(value)
+                    if sum(1 for _ in ast.walk(local[name])) > LONG:
+                        del local[name]
                 case ast.Assign([ast.Subscript(target, key)], value):
                     note(target, "store", key, value)
                 case ast.Assign([target], value) | ast.AnnAssign(target, _, ast.expr() as value):

@@ -279,3 +279,28 @@ def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
 
 def test_tidy() -> None:
     assert tidy("f(all((x > 0 for x in xs)), 'é', any((y for y in ys)))") == "f(all(x > 0 for x in xs), 'é', any(y for y in ys))"
+
+
+COUNT_DOWN = """\
+def down(n: int) -> int:
+    while n > 0:
+        n -= 1
+    return n
+"""
+
+
+@pytest.mark.parametrize("before,after,line", [
+    ("from sibon import (SPEC,  # proof\n)\n", "", 5),
+    ("", "\nfrom typing import Literal\n", 3),
+    ("from typing import Literal\n", "", 4),
+])
+def test_imports_around_a_loop(before: str, after: str, line: int) -> None:
+    [report] = [r for r in prove(SourceFile("m.py", f"# sibon: 2027\n{before}{COUNT_DOWN}{after}")) if r.function == "down"]
+    assert report.verdict == "proved" and report.inferred == ((line, "decreases(n)"),)
+
+
+def test_long_expressions_are_not_repeated() -> None:
+    rounds = "".join(f"        {x} = {' + '.join([y] * 12)}\n" for x, y in zip("abcdefgh", "nabcdefg", strict=True))
+    text = COUNT_DOWN.replace("        n -=", rounds + "        n -=")
+    [report] = [r for r in prove(SourceFile("m.py", f"# sibon: 2027\n{text}")) if r.function == "down"]
+    assert report.verdict == "proved"

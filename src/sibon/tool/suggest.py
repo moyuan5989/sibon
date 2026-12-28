@@ -146,8 +146,7 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
 
     nothing = Advice((), len(report.open))
     base = _imported(src)
-    added = len(base.lines) - len(src.lines)
-    guesses = _guesses(base, typed, report, added, simple)
+    guesses = _guesses(src, base, typed, report, simple)
     if not guesses:
         return nothing
     functions = [report.function, *dict.fromkeys(g.suggestion.function for g in guesses if g.suggestion.function != report.function)]
@@ -223,7 +222,10 @@ def _nodes(tree: ast.Module) -> dict[str, FunctionNode]:
     return found
 
 
-def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int, simple: bool) -> list[_Guess]:
+def _guesses(written_as: SourceFile, src: SourceFile, typed: TypedModule, report: Report, simple: bool) -> list[_Guess]:
+    """Guesses for `src`, which is `written_as` with more imports."""
+    added = len(src.lines) - len(written_as.lines)
+    start = next((n for n, (old, new) in enumerate(zip(written_as.lines, src.lines), 1) if old != new), len(written_as.lines))
     nodes = _nodes(parse(src))
     fields = {n: {f.name: f.ty for f in r.fields} for n, r in typed.module.records.items()}
     written = typed.module.written
@@ -238,7 +240,7 @@ def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int, si
             return
         old = {tidy(ast.unparse(s)) for block in node.body if is_spec_block(block) for s in block.body}
         new = dict.fromkeys(tidy(c) for text in texts if parses(c := f"{clause}({text})"))
-        found.extend(_Guess(place, Suggestion(node.lineno - added, function, c, clause != "ensures"), node.lineno)
+        found.extend(_Guess(place, Suggestion(node.lineno - added * (node.lineno > start), function, c, clause != "ensures"), node.lineno)
                      for c in [c for c in new if c not in old][:MANY])
 
     for loop in loops(fn):

@@ -46,6 +46,9 @@ def ensure_import(src: SourceFile, tree: ast.Module, module: str, name: str) -> 
     if existing is not None:
         start, end = src.node_range(existing)
         segment = src.text[start:end]
+        if "#" in segment:                              # a comment can be in front of the parenthesis
+            first = src.node_range(existing.names[0])[0]
+            return [Edit(first, first, f"{name}, ")]
         if segment.rstrip().endswith(")"):
             close = start + segment.rstrip().rfind(")")
             before = src.text[start:close].rstrip()
