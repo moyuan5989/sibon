@@ -18,7 +18,7 @@ from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.vc.verify import Report
 
-SECONDS = 20                                    # only against a program that does not count its steps
+SECONDS = 15                                    # the search ends by itself before that, if it can
 _START = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[3])!r}); " \
     "from sibon.tool.replay.search import main; main()"
 
@@ -37,7 +37,7 @@ class Outcome:
     """`refuted` maps positions in `claims` to counterexamples. `failures`: what breaks none of the claims."""
     refuted: Mapping[int, Counterexample]
     failures: tuple[tuple[Claim, Counterexample], ...]
-    runs: int | None                            # None: the process was stopped
+    runs: int | None                            # None: the process ended without saying
     unfinished: str | None = None
     reason: str | None = None
     raised: int = 0
@@ -78,10 +78,12 @@ def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
 
 def _search(request: str) -> Outcome:
     try:
-        output = subprocess.run([sys.executable, "-I", "-c", _START], input=request, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, timeout=SECONDS).stdout
+        ended = subprocess.run([sys.executable, "-I", "-c", _START], input=request, capture_output=True, text=True, timeout=SECONDS)
+        output, said = ended.stdout, ended.stderr.strip().splitlines()
+        reason = f"the search ended with code {ended.returncode}{f': {said[-1]}' if said else ''}"
     except subprocess.TimeoutExpired as error:
         output = error.stdout.decode() if isinstance(error.stdout, bytes) else error.stdout or ""
+        reason = f"stopped after {SECONDS} s"
     refuted: dict[int, Counterexample] = {}
     failures: list[tuple[Claim, Counterexample]] = []
     for line in output.splitlines():
@@ -98,4 +100,4 @@ def _search(request: str) -> Outcome:
         else:
             first = item["failure"]["claims"][0]
             failures.append((Claim(first["kind"], Span(**first["span"]), first["text"]), example))
-    return Outcome(refuted, tuple(failures), None)
+    return Outcome(refuted, tuple(failures), None, reason=reason)

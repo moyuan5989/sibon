@@ -13,7 +13,7 @@ import resource
 import sys
 import threading
 import time
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from itertools import islice
 from typing import Any
@@ -21,7 +21,7 @@ from typing import Any
 from sibon.tool.replay.failure import Claim, Failure
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from sibon.tool.replay.values import NoValues, Values
-from sibon.tool.source import SourceFile, Span
+from sibon.tool.source import Span
 from sibon.tool.surface.link import unpacked
 
 STEPS = 2_000_000                               # of all runs together
@@ -30,6 +30,7 @@ LARGEST = 40                                    # the total size of small argume
 CANDIDATES = 40_000                             # arguments of either kind, allowed or not
 SEED = 2027
 MEMORY = 1 << 30
+SECONDS = 10
 SLOW_RUNS = 3                                   # after so many runs without an end, runs get fewer steps
 RECURSION = 2_000
 
@@ -46,7 +47,7 @@ class Found:
 class Summary:
     runs: int
     unfinished: str | None = None               # a call that did not end within its steps
-    reason: str | None = None                   # why there was no search
+    reason: str | None = None                   # why there was no search, or why it ended early
     raised: int = 0                             # how many of the runs ended with an exception
     unreached: tuple[int, ...] = ()             # lines of a trusted function that no run reached
 
@@ -62,6 +63,11 @@ class Search:
         self.runs = 0
         self.raised = 0
         self.unfinished: list[str] = []
+
+    def summary(self, reason: str | None = None) -> Summary:
+        lines = self.program.lines
+        return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
+                       tuple(sorted(lines.left)) if lines is not None and reason is None else ())
 
     def _small(self) -> Iterator[Sequence[Any]]:
         """Arguments by their total size, so that the first ones that fail are among the smallest."""
@@ -100,14 +106,12 @@ class Search:
             yield self.program.watching.shown(args), failures
 
 
-def search(src: SourceFile, name: str, recursive: Collection[str], values: Values, claims: Sequence[Claim] | None,
-           run_trusted: bool) -> Iterator[Found | Summary]:
+def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
     """A failure for every claim that a run breaks, and the first one that breaks none of them.
 
     What goes wrong in a run after it breaks a claim can be a consequence, so it only counts if it breaks a claim too.
     Without claims: the first of every distinct failure.
     """
-    trying = Search(Program(src, name, recursive, values, run_trusted), values)
     broken: set[int | None] = set()
     seen: set[Claim] = set()
     try:
@@ -132,27 +136,39 @@ def search(src: SourceFile, name: str, recursive: Collection[str], values: Value
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")
         return
-    lines = trying.program.lines
-    yield Summary(trying.runs, trying.unfinished[0] if trying.unfinished else None, raised=trying.raised,
-                  unreached=tuple(sorted(lines.left)) if lines is not None else ())
+    yield trying.summary()
 
 
-def _watch_memory() -> None:
-    """End the process when it gets too large. macOS does not enforce the limits that `setrlimit` sets."""
+def _say(item: Found | Summary) -> None:
+    sys.stdout.write(f"{json.dumps(asdict(item))}\n")
+    sys.stdout.flush()
+
+
+def watch(trying: Search, saying: threading.Lock) -> None:
+    """End the search when it takes too much memory or time. A single run or value can be what takes it, and macOS does
+    not enforce the limits that `setrlimit` sets.
+    """
     unit = 1 if sys.platform == "darwin" else 1024
+    end = time.monotonic() + SECONDS
     while True:
-        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit > MEMORY:
-            os._exit(1)
+        large = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit > MEMORY
+        if large or time.monotonic() > end:
+            with saying:
+                _say(trying.summary("stopped at 1 GB of memory" if large else f"stopped after {SECONDS} s"))
+                os._exit(0)
         time.sleep(0.02)
 
 
 def main() -> None:
     request = json.load(sys.stdin)
-    threading.Thread(target=_watch_memory, daemon=True).start()
     sys.setrecursionlimit(RECURSION)
     wanted = request["claims"]
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
-    for item in search(src, request["function"], request["recursive"], values, claims, request["run_trusted"]):
-        print(json.dumps(asdict(item)), flush=True)
+    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values)
+    saying = threading.Lock()
+    threading.Thread(target=watch, args=(trying, saying), daemon=True).start()
+    for item in search(trying, claims):
+        with saying:
+            _say(item)

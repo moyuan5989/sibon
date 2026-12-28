@@ -231,8 +231,8 @@ def cmd_test(args: argparse.Namespace) -> int:
 
 
 def summary(outcome: Outcome) -> str:
-    if outcome.reason is not None or outcome.runs is None:
-        return outcome.reason or "the program was stopped"
+    if not outcome.runs and outcome.reason is not None:
+        return outcome.reason
     parts = [f"{outcome.runs} runs{f', {outcome.raised} raised' if outcome.raised else ''}"]
     if outcome.unfinished is not None:
         parts.append(f"{outcome.unfinished} did not end")
@@ -268,6 +268,8 @@ def fix_text(src: SourceFile, syntax_only: bool = False) -> tuple[str, list[str]
 
 
 def cmd_fix(args: argparse.Namespace) -> int:
+    if outcome.reason is not None:
+        parts.append(outcome.reason)
     changed = 0
     for path, _ in iter_files(args.paths):
         src = load(path)

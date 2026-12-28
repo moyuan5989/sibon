@@ -18,6 +18,8 @@ LETTERS = "ab0"
 MORE_LETTERS = "ab0 éß²İ"                       # `ß` and `İ` become longer in the other case; `²` is a digit to `isdigit` only
 DEPTH = 6                                       # of random values
 TRIES = 50                                      # to make a random object that satisfies its invariants
+SMALL, KNOWN = 8, 100                           # the sizes that are searched for such objects, and how many are enough
+PARTS = 400                                     # of a random value, with the ones that were given up
 
 
 class NoValues(Exception):
@@ -299,6 +301,8 @@ class Values:
         self.numbers = [n for n in dict.fromkeys(near) if abs(n) < 10_000]
         self.texts = [t for t in dict.fromkeys(texts) if 0 < len(t) < 50]
         self.letters = sorted({*MORE_LETTERS, *"".join(self.texts)})
+        self.parts = 0
+        self._known: dict[Any, tuple[Any, ...]] = {}
 
     # --- by size ------------------------------------------------------------------------------------------
 
@@ -355,6 +359,12 @@ class Values:
         else:
             raise NoValues(str(hint))
 
+    def _smallest(self, hint: Any) -> tuple[Any, ...]:
+        """Some objects that satisfy their invariants, for when chance does not find any."""
+        if hint not in self._known:
+            self._known[hint] = tuple(itertools.islice((v for size in range(SMALL) for v in self.of_size(hint, size)), KNOWN))
+        return self._known[hint]
+
     def _functions(self, params: Sequence[Any], result: Any, size: int) -> Iterator[Table]:
         """Constant functions, and functions that differ from one for one list of arguments."""
         yield from (Table(len(params), {}, default) for default in self.of_size(result, size))
@@ -391,28 +401,36 @@ class Values:
         return text
 
     def random(self, hint: Any, rng: random.Random, depth: int = 0) -> Any:
+        """Containers inside containers multiply, and so do the attempts to satisfy conditions. After `PARTS` parts, the
+        rest of the value is as small as possible.
+        """
+        self.parts = 0 if depth == 0 else self.parts + 1
+        enough = self.parts > PARTS
         hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             record, hints = _record(args[0])
             return record(*(self.random(h, rng, depth + 1) for h in hints.values()))
         if origin is typing.Annotated:
-            tries = [self.random(args[0], rng, depth) for _ in range(20)]
-            return next((v for v in tries if conforms(v, hint)), tries[0])
+            first = self.random(args[0], rng, depth + 1)
+            tries = (self.random(args[0], rng, depth + 1) for _ in range(20))
+            return first if conforms(first, hint) else next((v for v in tries if conforms(v, hint)), first)
         if origin is typing.Literal:
             return rng.choice(args)
         if origin in (typing.Union, types.UnionType):
-            return self.random(min(args, key=_width) if depth > DEPTH else rng.choice(args), rng, depth + 1)
+            return self.random(min(args, key=_width) if depth > DEPTH or enough else rng.choice(args), rng, depth + 1)
         if record_of(hint) is not None:
             record, hints = _record(hint)
             own = invariants(record)
             made: Any = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
             for _ in range(TRIES):
                 if all(_satisfied(i, made) for i in own):
+                    return made
+                if self.parts > PARTS:
                     break
                 made = record(*(self.random(h, rng, depth + 1) for h in hints.values()))
-            return made
-        size = 0 if depth > DEPTH else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
+            return copy.deepcopy(rng.choice(self._smallest(hint) or (made,)))     # two of them must not share anything
+        size = 0 if depth > DEPTH or enough else rng.choice((0, 1, 1, 2, 2, 3, 4, 6))
         if origin is Callable:
             params, result = args
             given = [tuple(self.random(p, rng, depth + 1) for p in params) for _ in range(size if params else 0)]

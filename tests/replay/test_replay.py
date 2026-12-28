@@ -1,16 +1,18 @@
 """The search for counterexamples: what it finds, what it says, and when it stops."""
 import json
+import os
+import threading
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import pytest
 from annotated_types import Ge
 
 from sibon import Mut
 from sibon.tool.cli import main
-from sibon.tool.replay import triage
+from sibon.tool.replay import search, triage
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.replay.values import Values, conforms
@@ -300,8 +302,61 @@ def test_a_run_that_only_takes_long_proves_nothing() -> None:
 def test_a_program_that_does_not_count_its_steps_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(triage, "SECONDS", 2)
     found = outcome("def f(n: int) -> int:\n    return sum(range(10 ** (n + 10))) if n > 0 else 1 // n\n")
-    assert found.runs is None                                   # and what it found before is not lost
-    assert [e.call for _, e in found.failures] == ["f(0)"]
+    assert found.runs is None and found.reason == "stopped after 2 s"
+    assert [e.call for _, e in found.failures] == ["f(0)"]      # what it found before is not lost
+
+
+def test_a_search_that_takes_long_says_how_far_it_came(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    ended: list[int] = []
+
+    def end(code: int) -> NoReturn:
+        ended.append(code)
+        raise SystemExit
+
+    monkeypatch.setattr(search, "SECONDS", 0)
+    monkeypatch.setattr(os, "_exit", end)
+    trying = search.Search(Program(SourceFile("program.py", "def f(n: int) -> int:\n    return n\n"), "f"), Values())
+    trying.runs = 7
+    with pytest.raises(SystemExit):
+        search.watch(trying, threading.Lock())
+    said = json.loads(capfd.readouterr().out)
+    assert (said["runs"], said["reason"], ended) == (7, "stopped after 0 s", [0])
+
+
+def test_random_objects_with_strict_invariants() -> None:
+    """Few random objects satisfy the invariant, and two that are taken from the same place share nothing."""
+    source = """\
+from sibon import mutating
+
+
+@dataclass(slots=True)
+class Box:
+    items: list[int]
+    total: int
+
+    @invariant
+    def fits(self) -> bool:
+        return self.total == sum(self.items) * 7 + 1
+
+    @mutating
+    def add(self, n: int) -> None:
+        self.items.append(n)
+        self.total += n * 7
+
+
+@dataclass(slots=True)
+class Pair:
+    left: Box
+    right: Box
+
+
+def f(pair: Mut[Pair], n: int) -> None:
+    if SPEC:
+        ensures(pair.right == old(pair.right))
+    pair.left.add(n)
+"""
+    found = outcome(source)
+    assert found.failures == () and found.runs == 4000
 
 
 def test_a_negative_exponent() -> None:
