@@ -86,6 +86,7 @@ def _describe(theory: Theory, name: str, function: str, params: Sequence[Term]) 
         if len(rest) == 1:
             missing = and_((not_(eq(size(rest[0]), zero)), not_(within(theory, rest[0], text))))
             rule("missing", implies(missing, eq(result, theory.append(theory.nil(result.sort), text))))
+            rule("count", implies(zero < size(rest[0]), eq(size(result), text_method(theory, "count", [text, rest[0]]) + num(1))))
     elif name == "replace":
         rule("missing", or_((eq(size(rest[0]), zero), within(theory, rest[0], text), eq(result, text))))
     elif name == "join":

@@ -294,6 +294,8 @@ class Generator:
                 row = self.target(ROW)
                 if rng.random() < 0.5 and "[" not in row:
                     return [f"{row} += {self.place(ROW)}"]
+                if rng.random() < 0.3:
+                    return [f"{self.target(TABLE)}.setdefault({self.number(1)}, []).append({self.number(1)})"]
                 return [f"{row}.extend({self.place(ROW)})"]
             case 8:
                 if rng.random() < 0.3:
@@ -307,6 +309,10 @@ class Generator:
                 return [f"{grid}[{i}], {grid}[{j}] = {grid}[{j}], {grid}[{i}]"]
             case 11:
                 a, b = self.name(), self.name()
+                if rng.random() < 0.25:
+                    lines = [f"{a}, {b} = {self.place(ROW)}"]
+                    self.scope += [(a, INT), (b, INT)]
+                    return lines
                 source = self.value(PAIR) if rng.random() < 0.7 else f"{self.value(ROW)}, {self.value(ROW)}"
                 self.scope += [(a, ROW), (b, ROW)]
                 return [f"{a}, {b} = {source}"]

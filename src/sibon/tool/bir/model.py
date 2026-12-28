@@ -648,6 +648,10 @@ class Interpreter:
                 return ListValue(tuple(self.sequence(a)) if args else ())
             case "tuple":
                 return tuple(self.sequence(a)) if args else ()
+            case "unpack":
+                if len(found := tuple(self.sequence(a))) != args[1]:
+                    raise fail("ValueError")
+                return found
             case "set" | "frozenset":
                 return SetValue(self.elements(a) if args else frozenset(), name)
             case "dict":

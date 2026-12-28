@@ -25,6 +25,8 @@
 - A module can have lists and dictionaries as constants, such as `PRICES = {"tea": 3}`. Nothing can change them.
 - A call that changes an object can be part of an expression if Python evaluates it first, as in
   `return d.pop(k, None) is not None`.
+- `a, b = line.split("=")`: a list, a text or a tuple of any length can be unpacked. The number of parts has to be proved.
+- `d.setdefault(k, []).append(x)` and chains such as `a == b == c` are part of the language.
 - `int(s)` is known to succeed after `s.isdecimal()`, or after `s.isascii() and s.isdigit()`.
 - Annotations can be in quotes, as in `other: "Meeting"`.
 - Contracts can copy parts of mutable objects, as in `self == replace(old(self), stock=self.stock)` or

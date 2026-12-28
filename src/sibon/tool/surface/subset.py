@@ -840,8 +840,9 @@ class SubsetChecker:
         operands = [node.left, *node.comparators]
         directions = {"<" if isinstance(op, (ast.Lt, ast.LtE)) else ">" if isinstance(op, (ast.Gt, ast.GtE))
                       else "=" for op in node.ops}
-        if len(node.ops) > 1 and (len(directions) > 1 or "=" in directions):
-            self.report("C206", node, "a comparison chain must go in one direction: only < and <=, or only > and >=")
+        equal = all(isinstance(op, ast.Eq) for op in node.ops)
+        if len(node.ops) > 1 and (len(directions) > 1 or "=" in directions) and not equal:
+            self.report("C206", node, "a comparison chain must go in one direction: only < and <=, only > and >=, or only ==")
         for op, left, right in zip(node.ops, operands, operands[1:]):
             none_side = any(isinstance(e, ast.Constant) and e.value is None for e in (left, right))
             # `x is Color.RED` compares members of an Enum class. The types tell.

@@ -285,7 +285,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | C203 | C | `for`/`while` with `else` | use a flag variable or a helper function |  |
 | C204 | C | chained assignment `a = b = x` | assign each name separately |  |
 | C205 | C | slice assignment | build a new list, or use explicit index writes |  |
-| C206 | C | comparison chain in mixed directions | chain only < and <=, or only > and >=; split the rest with `and` |  |
+| C206 | C | comparison chain in mixed directions | chain only < and <=, only > and >=, or only ==; split the rest with `and` |  |
 | C207 | C | assignment expression `:=` | assign in a separate statement |  |
 | U001 | U | in the language, but not in this version of the checker | write it as the message says, or keep this part in an ordinary Python module |  |
 | S401 | S | undefined name | define or import the name; `_` can only be assigned | yes |

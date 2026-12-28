@@ -764,7 +764,13 @@ class Lowerer:
     def assign_tuple(self, target: ast.Tuple, value: ast.expr, span: Span) -> None:
         if not isinstance(value, ast.Tuple) or len(value.elts) != len(target.elts) \
                 or any(isinstance(t, ast.Tuple) for t in target.elts):
-            self.unpack(target, self.value(value, "take"), span)
+            if isinstance(self.type_of(value), TupleFix):
+                self.unpack(target, self.value(value, "take"), span)
+            else:
+                parts = self.operation("unpack", self.value(value), ir.Const(len(target.elts)))
+                name = self.temp()
+                self.out.append(ir.Let(name, parts, self.span(target)))         # where Python fails
+                self.unpack(target, ir.Use(ir.Place(name), "copy", self.span(value)), span)
             return
         swapped = self.swap(target.elts, value.elts)
         if swapped is not None:

@@ -46,8 +46,10 @@ def _is_display(expr: ast.expr) -> bool:
     return isinstance(expr, _DISPLAYS)
 
 
-def _is_empty(expr: ast.expr) -> bool:
-    return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values
+def is_empty(expr: ast.expr) -> bool:
+    """`[]`, `()`, `{}` or `set()`"""
+    return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values \
+        or isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "set" and not expr.args
 
 
 def _is_condition(expr: ast.expr) -> bool:
@@ -191,7 +193,7 @@ class Expressions:
         if isinstance(ty, TupleFix):
             self.report("S410", node, f"`{show(ty)}` has {len(ty.items)} components, not {count}")
         elif not isinstance(ty, Unknown):
-            self.report("S410", node, f"cannot unpack `{show(ty)}` into {count} names: only a tuple with a fixed "
+            self.report("S410", node, f"cannot unpack `{show(ty)}` into {count} names here: only a tuple with a fixed "
                                       f"number of components can be unpacked; use indices")
         return (UNKNOWN,) * count
 
@@ -310,13 +312,13 @@ class Expressions:
     def _conditional(self, expr: ast.IfExp) -> Ty:
         holds, fails = self.condition(expr.test)
         branches = [(expr.body, holds), (expr.orelse, fails)]
-        if _is_empty(expr.body):
+        if is_empty(expr.body):
             branches.reverse()
         (first, when), (second, otherwise) = branches
         with self.under(when):
             ty = self.infer(first)
         with self.under(otherwise):
-            if _is_empty(second) and isinstance(ty, (ListOf, TupleOf, DictOf)):     # `[]` takes its type from the other branch
+            if is_empty(second) and isinstance(ty, (ListOf, TupleOf, DictOf, SetOf)):     # `[]` takes its type from the other branch
                 self.check(second, ty)
                 return ty
             return self.common(expr, (ty, self.infer(second)))
@@ -559,7 +561,7 @@ class Expressions:
     def require_copyable(self, node: ast.AST, ty: Ty) -> None:
         if not table.copy_is_safe(ty):
             self._shares(node, f"this copies references to the mutable elements of `{show(ty)}`, so two "
-                                      f"containers would share them; use `clone(...)`, or build new elements")
+                               f"containers would share them; use `clone(...)`, or build new elements")
 
     def _dict(self, expr: ast.Dict) -> Ty:
         if not expr.keys:
@@ -1640,7 +1642,7 @@ class Expressions:
                                           f"an element of one")
         if method.copies and func.attr == "get" and not table.copy_is_safe(base):
             self._shares(expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
-                                      f"test `in` first and use the index form")
+                               f"test `in` first and use the index form")
         elif method.copies:
             self.require_copyable(expr, base)
         self._method_arguments(expr, method)
@@ -1963,7 +1965,7 @@ class Expressions:
         shared = next((f.name for f in info.fields if f.name not in given and not is_value(f.ty)), None)
         if shared is not None:
             self._shares(expr, f"the copy would share the mutable field `{shared}` with the original; use `clone(...)` "
-                                      f"and assign to the fields")
+                               f"and assign to the fields")
         return ty
 
     def _call_trace(self, expr: ast.Call) -> Ty:

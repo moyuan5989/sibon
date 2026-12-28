@@ -1480,6 +1480,13 @@ class Executor:
                 return Val(total if start is None else start.term + total, INT)
             case "list" | "tuple":
                 return self.converted(name, args, ty)
+            case "unpack":
+                whole, count = self.converted("tuple", args[:1], ty), op.args[1]
+                assert isinstance(count, ir.Const) and isinstance(count.value, int)
+                self.succeeds(eq(theory.length(whole.term), num(count.value)), "ValueError", op.asserts, span, f"{count.value} parts for {text}")
+                elem = element(whole.ty)
+                assert elem is not None
+                return values.tuple([Val(theory.at(whole.term, num(i)), elem) for i in range(count.value)])
             case "int":
                 return self.to_integer(args[0], op.asserts, span, text)
             case "ord":

@@ -114,7 +114,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("C204", "C", "chained assignment `a = b = x`", "assign each name separately"),
     Rule("C205", "C", "slice assignment", "build a new list, or use explicit index writes"),
     Rule("C206", "C", "comparison chain in mixed directions",
-         "chain only < and <=, or only > and >=; split the rest with `and`"),
+         "chain only < and <=, only > and >=, or only ==; split the rest with `and`"),
     Rule("C207", "C", "assignment expression `:=`", "assign in a separate statement"),
     # --- types --------------------------------------------------------------------------------------
     Rule("U001", "U", "in the language, but not in this version of the checker",

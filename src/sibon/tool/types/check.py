@@ -15,7 +15,7 @@ from sibon.tool.surface.blocks import (
 )
 from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
-from sibon.tool.types.exprs import Expressions, is_a, is_none, placed
+from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from sibon.tool.types.symbols import (
@@ -23,7 +23,7 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
-    Union, Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
+    Union, Unknown, Var, element, erased, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
 )
 
 
@@ -419,7 +419,7 @@ class Checker(Expressions):
         return True
 
     def statement(self, stmt: ast.stmt) -> bool:
-        if (made := self._by_class(stmt)) is not None:
+        if (made := self._by_class(stmt) or self._by_default(stmt)) is not None:
             return self.statement(made)
         self.first.update(_evaluated_first(stmt))
         match stmt:
@@ -493,6 +493,26 @@ class Checker(Expressions):
                 self.meant[stmt] = made
                 return made
         return None
+
+    def _by_default(self, stmt: ast.stmt) -> ast.stmt | None:
+        """`d.setdefault(k, []).append(x)` is `if k not in d: d[k] = []` and `d[k].append(x)`: the reference is used at once."""
+        match stmt:
+            case ast.Expr(ast.Call(ast.Attribute(ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), method), args, keywords)):
+                pass
+            case _:
+                return None
+        with self.reporter.captured():
+            ty = self.infer(place)
+        if not isinstance(ty, DictOf) or is_value(ty.value) or self.path(place) is None or not is_empty(new):
+            return None
+        first, again = self._once(key)
+        entry = ast.Subscript(place, again, ast.Load())
+        call = ast.Call(ast.Attribute(copy.deepcopy(entry), method, ast.Load()), args, keywords)
+        made = ast.If(ast.Compare(first, [ast.NotIn()], [place]), [ast.Assign([ast.Subscript(place, again, ast.Store())], new)], [])
+        both = ast.If(ast.Constant(True), [made, ast.Expr(call)], [])
+        placed(both, stmt)
+        self.meant[stmt] = both
+        return both
 
     def _expression_statement(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
@@ -732,10 +752,19 @@ class Checker(Expressions):
                         self._declare(t, ty, v)
                     self._bind(t.id, self.declared[t.id])
         else:
-            self._assign_parts(target, self._value(value, None), value)
+            ty = self._value(value, None)
+            self._assign_parts(target, ty, value, self._parts(value, ty, len(target.elts)))
 
-    def _assign_parts(self, target: ast.Tuple, ty: Ty, value: ast.expr) -> None:
-        for t, part in zip(target.elts, self.split(value, ty, len(target.elts)), strict=True):
+    def _parts(self, value: ast.expr, ty: Ty, count: int) -> tuple[Ty, ...] | None:
+        """The parts of a text, a list or a tuple of any length. That there are `count` of them has to be proved."""
+        elem = STR if plain(ty) == STR else element(ty) if isinstance(ty, (ListOf, TupleOf, SeqView)) else None
+        if elem is None:
+            return None
+        self.require_copyable(value, ty)
+        return (elem,) * count
+
+    def _assign_parts(self, target: ast.Tuple, ty: Ty, value: ast.expr, parts: tuple[Ty, ...] | None = None) -> None:
+        for t, part in zip(target.elts, parts or self.split(value, ty, len(target.elts)), strict=True):
             if isinstance(t, ast.Tuple):
                 self._assign_parts(t, part, value)
                 continue
