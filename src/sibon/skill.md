@@ -243,7 +243,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | X001 | X | the file does not parse as Python | fix the syntax error |  |
 | X002 | X | unknown edition | use `# sibon: 2027` as the first line |  |
 | X003 | X | the code is nested too deeply to check | split the expression or the function; a long `elif` chain can be a `match` or a dictionary |  |
-| S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and immutable constants at top level |  |
+| S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and constants at top level |  |
 | S102 | S | import of a module outside the whitelist | import only Sibon modules, sibon, typing, dataclasses, enum, collections.abc, annotated_types; import a library in the body of a `@trusted` function; reach the outside world through a capability parameter |  |
 | S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  |
 | S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  |

@@ -312,6 +312,11 @@ class SubsetChecker:
         return {t.id for s in self.tree.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Call) and _call_name(s.value) == "NewType"
                 for t in s.targets if isinstance(t, ast.Name)}
 
+    def _is_constant_table(self, expr: ast.expr) -> bool:
+        """A list or a dictionary that nothing changes, because its type is a read-only one."""
+        parts = expr.elts if isinstance(expr, ast.List) else [*expr.keys, *expr.values] if isinstance(expr, ast.Dict) else [None]
+        return all(p is not None and self._is_constant_expr(p) for p in parts)
+
     def _is_constant_expr(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant):
             return True
@@ -367,11 +372,14 @@ class SubsetChecker:
                 if value is None:
                     self.report("S101", stmt, "a top-level declaration needs a value")
                     continue
-                if len(targets) == 1 and isinstance(targets[0], ast.Name) and self._is_constant_expr(value):
+                if len(targets) == 1 and isinstance(targets[0], ast.Name) and (self._is_constant_expr(value) or self._is_constant_table(value)):
                     continue
-                if isinstance(value, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)):
-                    self.report("S101", stmt, "module-level mutable state; pass it as a Mut parameter or keep it "
-                                              "in an owned object")
+                if isinstance(value, ast.Set):
+                    self.report("S101", stmt, "a set of the module can be changed; write `frozenset({...})`")
+                    continue
+                if isinstance(value, (ast.List, ast.Dict, ast.ListComp, ast.DictComp, ast.SetComp)):
+                    self.report("S101", stmt, "a list or dictionary of the module can only have constants in it; pass state as a "
+                                              "`Mut` parameter or keep it in an object")
                     continue
                 self.report("S101", stmt, "top-level assignment must bind one name to an immutable constant")
                 continue

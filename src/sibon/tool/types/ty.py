@@ -309,6 +309,17 @@ def fits_argument(ty: Ty, param: Ty) -> bool:
             return is_subtype(ty, param)
 
 
+def read_only(ty: Ty) -> Ty:
+    """The type of a list or a dictionary that nothing changes any more."""
+    match ty:
+        case ListOf(elem):
+            return SeqView(elem)
+        case DictOf(key, value):
+            return MapView(key, value)
+        case _:
+            return ty
+
+
 def element(ty: Ty) -> Ty | None:
     """The type of the elements a `for` loop sees, or None if the type cannot be iterated."""
     match ty:

@@ -134,6 +134,8 @@ class Lowerer:
         match expr:
             case ast.Constant():
                 return False
+            case ast.Name(id=name) if name not in self.names:
+                return False                                       # a constant of the module, also if it is a list
             case ast.List() | ast.ListComp() | ast.Dict() | ast.DictComp() | ast.Set() | ast.SetComp():
                 return True
             case ast.Tuple(elts=elts) if expr not in self.types:

@@ -23,8 +23,22 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
-    Union, Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
+    Union, Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
 )
+
+
+def _built(literal: ast.expr, ty: Ty) -> Ty:
+    """The type of a literal for which an annotation promises only a read-only type."""
+    match literal, ty:
+        case ast.List(), SeqView(elem):
+            return ListOf(elem)
+        case ast.Tuple(), SeqView(elem):
+            return TupleOf(elem)
+        case ast.Dict(), MapView(key, value):
+            return DictOf(key, value)
+        case _:
+            return ty
+
 
 @dataclass(frozen=True, slots=True)
 class TypedModule:
@@ -163,14 +177,17 @@ class Checker(Expressions):
         if target.id in self.annotations.early:
             self.module.constants[target.id] = UNKNOWN
             return
-        if isinstance(node, ast.AnnAssign):
-            ty = self.annotations.value_type(node.annotation)
-            if not is_value(ty):
-                self.report("S407", node.annotation, f"the constant `{target.id}` has the mutable type `{show(ty)}`")
-                ty = UNKNOWN
-            self.check(node.value, ty)
+        ty = self.annotations.constant_type(node.annotation) if isinstance(node, ast.AnnAssign) else None
+        if ty is None:
+            ty = self.infer(node.value)
+            ty = read_only(ty) if isinstance(node.value, (ast.List, ast.Dict)) else self.storable(node.value, ty)
         else:
-            ty = self.storable(node.value, self.infer(node.value))
+            self.check(node.value, _built(node.value, ty))
+            ty = read_only(ty)
+        parts = (ty.elem,) if isinstance(ty, SeqView) else (ty.key, ty.value) if isinstance(ty, MapView) else (ty,)
+        if not all(map(is_value, parts)):
+            self.report("S407", node, f"the constant `{target.id}` has the type `{show(ty)}`, which has mutable parts")
+            ty = UNKNOWN
         self.module.constants[target.id] = ty
 
     def _check_defaults(self, defaults: Iterable[tuple[ast.expr, Ty | None]], owner: RecordInfo | ExceptionInfo | None) -> None:

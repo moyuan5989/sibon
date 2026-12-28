@@ -843,14 +843,27 @@ class Collector:
             return ty, "mut" if head == "Mut" else "own"
         if head == "Callable":
             return self._callable(ann), "ro"
+        return self._view(ann, head), "ro"
+
+    def _view(self, ann: ast.Subscript, head: str) -> Ty:
+        """`Sequence[T]` or `Mapping[K, V]`"""
         parts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
         types = [self.value_type(p) for p in parts]
         if len(types) != (1 if head == "Sequence" else 2):
             self.report("S404", ann, f"`{ast.unparse(ann)}` has the wrong number of type arguments")
-            return UNKNOWN, "ro"
+            return UNKNOWN
         if head == "Sequence":
-            return SeqView(types[0]), "ro"
-        return MapView(self._key(types[0], parts[0]), types[1]), "ro"
+            return SeqView(types[0])
+        return MapView(self._key(types[0], parts[0]), types[1])
+
+    def constant_type(self, ann: ast.expr) -> Ty | None:
+        """The type of a constant of the module. None: the annotation leaves it open."""
+        head = self._head(ann)
+        if head == "Final":
+            return self.constant_type(ann.slice) if isinstance(ann, ast.Subscript) else None
+        if isinstance(ann, ast.Subscript) and head in ("Sequence", "Mapping"):
+            return self._view(ann, head)
+        return self.value_type(ann)
 
     def _capability(self, ann: ast.expr) -> Cap | None:
         info = self.module.capabilities.get(ann.id) if isinstance(ann, ast.Name) else None

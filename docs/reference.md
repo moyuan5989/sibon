@@ -13,8 +13,11 @@ On Python 3.12 and 3.13, if an annotation refers to a name defined later or to t
 `from __future__ import annotations` after the module docstring and before other imports. It postpones evaluation
 without changing what Sibon checks.
 
-The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. A
-Sibon module can import:
+The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and constants. A list or a
+dictionary there is read-only: it has the type `Sequence[T]` or `Mapping[K, V]`, also if its annotation says `list[T]`, and its
+parts are immutable. Write `frozenset({...})` for a set.
+
+A Sibon module can import:
 
 - names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
 - `sibon`, `sibon.aio`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.

@@ -31,7 +31,7 @@ _ALL: tuple[Rule, ...] = (
          "split the expression or the function; a long `elif` chain can be a `match` or a dictionary"),
     # --- module structure and imports -----------------------------------------------------------
     Rule("S101", "S", "module top level runs code",
-         "keep only imports, type aliases, classes, functions and immutable constants at top level"),
+         "keep only imports, type aliases, classes, functions and constants at top level"),
     Rule("S102", "S", "import of a module outside the whitelist",
          "import only Sibon modules, sibon, typing, dataclasses, enum, collections.abc, annotated_types; "
          "import a library in the body of a `@trusted` function; reach the outside world through a capability parameter"),

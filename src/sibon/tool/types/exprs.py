@@ -1087,7 +1087,7 @@ class Expressions:
         elif isinstance(got, TupleOf) and isinstance(want, ListOf) or isinstance(got, ListOf) and isinstance(want, TupleOf):
             advice = f"; convert it with `{runtime_class(want)}(...)`"
         elif isinstance(got, (SeqView, MapView)):
-            advice = "; a read-only parameter must be copied before it is returned or stored"
+            advice = "; a read-only value must be copied before it is returned or stored"
         self.report("S410", expr, f"expected `{show(want)}`, got `{show(got)}`{advice}", fix)
 
     # --- iterables ----------------------------------------------------------------------------------
@@ -1452,7 +1452,7 @@ class Expressions:
             self.check(arg, want)
 
     def _mutable_argument(self, arg: ast.expr, want: Ty) -> None:
-        if not self.is_place(arg):
+        if not self.is_place(arg) and not (isinstance(arg, ast.Name) and arg.id in self.module.constants):
             self.report("S415", arg, f"a `Mut[{show(want)}]` parameter changes its argument, so the argument must be a "
                                      f"variable or an element of one")
             self.check(arg, want)
