@@ -17,7 +17,7 @@ import pytest
 from sibon import clone
 from sibon.guard import BrokenContract, guarded
 from sibon.tool.source import SourceFile
-from sibon.tool.stages import check, prove
+from sibon.tool.stages import check, prove, run_contracts
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = """\
@@ -552,6 +552,44 @@ def size(b: Box) -> int:
         size(boxes.Box(1, 2))
     with pytest.raises(BrokenContract, match="limit < 100"):
         size(boxes.Box(100, 2))
+
+
+def test_postponed_annotations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "links.py"
+    path.write_text("""\
+# sibon: 2027
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Annotated
+from annotated_types import Ge
+
+
+@dataclass(frozen=True, slots=True)
+class Link[T]:
+    value: T
+    size: Annotated[int, Ge(1)]
+    tail: Link[T] | None
+
+    def holds(self, x: T) -> bool:
+        return self.value == x
+
+
+def head(link: Link[int]) -> Annotated[int, Ge(1)]:
+    return link.size
+""")
+    src = SourceFile(str(path), path.read_text())
+    assert check(src) == []
+    result = run_contracts(src, ["head"])["head"]
+    assert result.runs and not result.failures
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    links = importlib.import_module("links")
+    head = guarded(links.head)
+    link: Any = links.Link
+    first = link(1, 2, None)
+    assert head(first) == 2 and guarded(link.holds)(first, 1)
+    for tail in (link(2, 0, None), link(True, 1, None)):
+        with pytest.raises(BrokenContract):
+            head(link(1, 1, tail))
 
 
 def test_generic_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

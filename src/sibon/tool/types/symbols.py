@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import EllipsisType
-from typing import Literal, TypeIs
+from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.diag import Fix
 from sibon.tool.source import SourceFile
@@ -18,6 +18,9 @@ from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
     TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
 )
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeIs
 
 type Mode = Literal["ro", "mut", "own"]
 
@@ -397,6 +400,8 @@ class Collector:
 
     def _import(self, stmt: ast.ImportFrom) -> Sequence[str]:
         name = stmt.module or ""
+        if name == "__future__":
+            return ()
         known = name in ("typing", "dataclasses", "enum", "collections.abc", "annotated_types", "sibon", "sibon.aio")
         if not known:
             self.reporter.later(stmt, f"names from the module `{name}`", "import a library in the body of a `@trusted` function")
@@ -676,7 +681,7 @@ class Collector:
     def _type_parameters(self, node: FunctionNode | ast.ClassDef) -> tuple[Var, ...]:
         found: list[Var] = []
         for param in node.type_params:
-            if not isinstance(param, ast.TypeVar) or param.default_value is not None \
+            if not isinstance(param, ast.TypeVar) or getattr(param, "default_value", None) is not None \
                     or param.bound is not None and self._head(param.bound) != "Hashable":
                 self.reporter.later(param, "type parameters other than `T` and `T: Hashable`", "take a `Callable` parameter for what the function needs")
             elif param.name in BUILTIN_NAMES or param.name in self.defined:

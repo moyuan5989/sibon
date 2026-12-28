@@ -60,6 +60,9 @@ class Program(SourceFile):
     def assemble(self, tree: ast.Module) -> ast.Module:
         bodies: list[list[ast.stmt]] = [[] for _ in self.parts]
         for stmt in tree.body:
+            # Future imports apply to one file. Replay already compiles with postponed annotations.
+            if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__" and not stmt.level:
+                continue
             bodies[self._part(stmt.lineno)].append(stmt)
         tree.body, renamed = _join(bodies, self.origins)
         self.names = {new: name if number is None else f"{Path(self.parts[number].path).stem}.{name}" for new, (number, name) in renamed.items()}
@@ -103,7 +106,7 @@ def is_module_import(stmt: ast.stmt) -> bool:
     if not isinstance(stmt, ast.ImportFrom):
         return False
     module = stmt.module or ""
-    return stmt.level > 0 or not (module in IMPORT_WHITELIST or module.startswith("sibon."))
+    return stmt.level > 0 or not (module == "__future__" or module in IMPORT_WHITELIST or module.startswith("sibon."))
 
 
 def _candidates(importer: Path, stmt: ast.ImportFrom) -> list[Path]:
@@ -141,7 +144,7 @@ class _Loader:
         src = self.parts[number]
         try:
             body = parse(src).body
-        except SyntaxError, ValueError:                 # the syntax stage reports it
+        except (SyntaxError, ValueError):                 # the syntax stage reports it
             body = []
         for stmt in body:
             if isinstance(stmt, ast.ImportFrom) and is_module_import(stmt):
@@ -186,7 +189,7 @@ class _Loader:
     def _check_names(self, importer: int, stmt: ast.ImportFrom, number: int, shown: str) -> None:
         try:
             tree = parse(self.parts[number])
-        except SyntaxError, ValueError:
+        except (SyntaxError, ValueError):
             return
         defined = {n for s in tree.body for n in _defined(s)}
         for alias in stmt.names:
@@ -368,7 +371,8 @@ class _Renamer(ast.NodeVisitor):
         targets = {n.id for g in node.generators for n in ast.walk(g.target) if isinstance(n, ast.Name)}
         parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
         parts += [g.iter for g in node.generators[1:]] + [c for g in node.generators for c in g.ifs]
-        self._within(targets, [p for p in parts if p is not None])
+        # Python 3.15 has `{**d for d in ds}`, where the value is missing.
+        self._within(targets, [p for p in parts if p is not None])      # pyright: ignore[reportUnnecessaryComparison]
 
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
 

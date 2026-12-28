@@ -54,12 +54,12 @@ invariant, an assertion or a lemma.
 
 ## Installation
 
-You need Python 3.15. Sibon isn't on PyPI yet, so install it from the source:
+You need Python 3.12 or newer. Sibon isn't on PyPI yet, so install it from the source:
 
 ```sh
 git clone https://github.com/moyuan5989/sibon
 cd sibon
-uv venv --python 3.15
+uv venv --python 3.12
 source .venv/bin/activate
 uv pip install .
 ```

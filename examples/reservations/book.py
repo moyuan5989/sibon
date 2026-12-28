@@ -1,5 +1,7 @@
 # sibon: 2027
 """The book: what is on the shelves, what is set aside, and for which orders."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field, replace
 
 from reservations.model import Count, Line, Order, State, amount

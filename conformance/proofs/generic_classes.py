@@ -1,5 +1,7 @@
 # sibon: 2027
 """Generic data classes: proved once, used for many types."""
+from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 

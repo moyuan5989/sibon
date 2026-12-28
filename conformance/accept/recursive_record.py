@@ -4,6 +4,8 @@
 # run: main()
 # cpython: (14, 3)
 # model: (14, 3)
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 

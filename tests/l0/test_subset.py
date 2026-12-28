@@ -4,6 +4,7 @@ Each case is a whole module body; the edition line is added by the helper.
 """
 from __future__ import annotations
 
+import sys
 import textwrap
 from pathlib import Path
 
@@ -33,7 +34,6 @@ REJECT: list[tuple[str, str, str]] = [
     ("S102", "from sibon.magic import x\n", "unknown sibon module"),
     ("S103", "from typing import *\n", "star import"),
     ("S103", "def f() -> None:\n    from typing import Protocol\n", "import in a function"),
-    ("S103", "lazy from collections.abc import Sequence\n", "lazy import"),
     ("S104", "from typing import Any\n", "Any"),
     ("S104", "from sibon import requires as req\n", "alias of sibon vocabulary"),
     ("S104", "from sibon import nothing_here\n", "not exported"),
@@ -166,7 +166,6 @@ REJECT: list[tuple[str, str, str]] = [
     ("D307", "def f(a: int, b: int) -> int:\n    return a / b\n", "true division"),
     ("D307", "def f() -> int:\n    x = 1.5\n    return 0\n", "float literal"),
     ("D308", "def f(*xs: int) -> int:\n    return 0\n", "varargs"),
-    ("D308", "def f(ds: list[dict[str, int]]) -> dict[str, int]:\n    return {**d for d in ds}\n", "dict unpacking"),
 ]
 
 
@@ -175,8 +174,31 @@ def test_reject(code: str, body: str, label: str) -> None:
     assert code in codes(body), f"{label}: expected {code}"
 
 
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="lazy imports need Python 3.15")
+def test_lazy_imports() -> None:
+    assert codes("lazy from collections.abc import Sequence\n") == ["S103"]
+    assert codes("lazy import typing\n") == ["S103"]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="unpacking in comprehensions needs Python 3.15")
+def test_dict_unpacking() -> None:
+    assert "D308" in codes("def f(ds: list[dict[str, int]]) -> dict[str, int]:\n    return {**d for d in ds}\n")
+
+
+def test_the_parser_uses_the_running_version() -> None:
+    text = "def f[T = int](x: T) -> T:\n    return x\n"
+    assert codes(text) == (["X001"] if sys.version_info < (3, 13) else [])
+
+
+def test_future_imports() -> None:
+    assert codes("from __future__ import annotations\n") == []
+    assert codes("from __future__ import annotations, division\n") == ["S102"]
+    assert codes("from __future__ import division\n") == ["S102"]
+    assert codes("from typing import Annotated\nfrom __future__ import annotations\n") == ["X001"]
+
+
 def test_every_syntax_rule_has_a_rejection_test() -> None:
-    tested = {c for c, _, _ in REJECT} | {"X002", "X003"}
+    tested = {c for c, _, _ in REJECT} | {"X002", "X003", "S408"}
     untested = sorted(c for c, r in RULES.items() if r.stage == "syntax" and c not in tested)
     assert untested == []
 

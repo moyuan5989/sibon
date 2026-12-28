@@ -1,6 +1,7 @@
 """What is proved, what is not, and what the command line says about it."""
 import json
 import random
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ CORRECT = [*sorted((ROOT / "conformance" / "proofs").glob("*.py")), ROOT / "exam
            ROOT / "examples" / "orders.py"]
 HEADER = """\
 # sibon: 2027
+from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
@@ -645,8 +647,9 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert run(capsys, str(good)) == (0, "")
     assert run(capsys, "--fn", "g", str(good)) == (0, f"{good}:6:1: g is proved if these functions are: f\n")
     assert run(capsys, "--fn", "h", str(good)) == (2, "")
+    message = "integer division or modulo by zero" if sys.version_info < (3, 14) else "division by zero"
     assert run(capsys, str(bad)) == (1, f"{bad}:3:12: refuted f/no-ZeroDivisionError#1: 2 // n\n"
-                                         "    f(0): raises ZeroDivisionError('division by zero')\n")
+                                         f"    f(0): raises ZeroDivisionError('{message}')\n")
     code, out = run(capsys, "--json", str(bad))
     verdict, goal = map(json.loads, out.splitlines())
     assert code == 1 and verdict["verdict"] == "refuted"

@@ -2,7 +2,10 @@
 
 Sibon is Python with fewer constructs and a precise meaning. A module whose first line is
 `# sibon: 2027` is checked by `sibon`; everything else is ordinary Python. Sibon code runs
-unchanged on CPython 3.15.
+unchanged on CPython 3.12 or newer. Use the same version to check and run it.
+
+On Python 3.12 and 3.13, put `from __future__ import annotations` after the module docstring and before other imports
+if an annotation names the class being defined or a name defined later. This postpones evaluation without changing what Sibon checks.
 
 `sibon check` covers syntax, types and ownership: passing means "well-formed", not "verified".
 `sibon check --level L3` also proves the contracts. `U001` marks a part of the language that this version
@@ -266,6 +269,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S405 | S | union members cannot be told apart at run time | wrap the alternatives in frozen dataclasses |  |
 | S406 | S | parameter-only type used elsewhere | Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a Sequence with tuple(xs) to keep it |  |
 | S407 | S | dictionary key, set element or field of a frozen class with a mutable type | use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen |  |
+| S408 | S | annotation uses a name before it has a value | add `from __future__ import annotations` before the other imports | yes |
 | C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` | yes |
 | C409 | C | value computed and not used | remove it, or assign it to `_` |  |
 | S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes |

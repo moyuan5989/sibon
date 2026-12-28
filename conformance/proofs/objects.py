@@ -1,5 +1,7 @@
 # sibon: 2027
 """Mutable data classes, their methods, and class invariants."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field, replace
 from typing import Annotated
 

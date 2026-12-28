@@ -55,10 +55,13 @@ def ensure_import(src: SourceFile, tree: ast.Module, module: str, name: str) -> 
         return [Edit(end, end, f", {name}")]
     anchor_line = 1                                     # after the edition marker
     for index, stmt in enumerate(tree.body):
-        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        if module != "__future__" and isinstance(stmt, (ast.Import, ast.ImportFrom)):
             anchor_line = stmt.end_lineno or stmt.lineno
         elif index == 0 and isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
             anchor_line = stmt.end_lineno or stmt.lineno
+            if module == "__future__" and len(tree.body) > 1 and tree.body[1].lineno == anchor_line:
+                end = src.node_range(stmt)[1]
+                return [Edit(end, end, f"; from {module} import {name}")]
     offset = src.line_starts[min(anchor_line, len(src.lines))]
     line = f"from {module} import {name}\n"
     if offset > 0 and not src.text[:offset].endswith("\n"):

@@ -3,12 +3,15 @@
 Version 0.2. This page says what the language has and what it means. For a first contact read the [README](../README.md);
 `sibon rules CODE` explains a single diagnostic; [limits.md](limits.md) lists what is missing.
 
-A program that `sibon check` accepts means what the same text means in Python 3.15. This page therefore describes what is
-left out, what is added, and what has to be proved.
+Sibon runs on CPython 3.12 or newer. `sibon check` assumes that the program runs on the version of Python that runs the checker.
 
 ## Modules
 
 The first line of a Sibon module is `# sibon: 2027`. Files without that line are ordinary Python and are not checked.
+
+On Python 3.12 and 3.13, if an annotation refers to a name defined later or to the class being defined, put
+`from __future__ import annotations` after the module docstring and before other imports. It postpones evaluation
+without changing what Sibon checks.
 
 The top level has imports, type aliases (`type Row = tuple[int, ...]`), classes, functions and immutable constants. A
 Sibon module can import:
@@ -57,6 +60,8 @@ determine the type: `xs: list[int] = []`. A name keeps one type. Conditions are 
 
 ```python
 # sibon: 2027
+from __future__ import annotations
+
 from dataclasses import dataclass, field, replace
 
 from sibon import SPEC, ensures, invariant, mutating, old, requires

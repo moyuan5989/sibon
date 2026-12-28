@@ -1,6 +1,7 @@
 """Autofixes: each produces the expected text, still parses, and removes its own diagnostic."""
 from __future__ import annotations
 
+import sys
 import textwrap
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from sibon.tool.cli import fix_text
 from sibon.tool.rules import RULES
 from sibon.tool.source import SourceFile
+from sibon.tool.stages import check
 from sibon.tool.surface.subset import check_source
 
 
@@ -78,8 +80,39 @@ def test_fix(code: str, before: str, after: str) -> None:
     assert code not in [d.code for d in check_source(SourceFile("t.py", fixed))]
 
 
+@pytest.mark.parametrize("body", [
+    "def f(x: Later) -> int:\n    return x\ntype Later = int",
+    "def f() -> Later:\n    return 1\ntype Later = int",
+    "@dataclass(frozen=True, slots=True)\nclass Node:\n    tail: Node | None",
+    "@dataclass(frozen=True, slots=True)\nclass Node:\n    def copy(self) -> Node:\n        return self",
+    "N: Count = 1\ntype Count = int",
+    "def f(*, x: Later) -> int:\n    return x\ntype Later = int",
+])
+def test_annotation_order(body: str) -> None:
+    start = module('"""Doc."""\n')
+    rest = f"from dataclasses import dataclass\n{body}\n"
+    src = SourceFile("t.py", start + rest)
+    expected = start + "from __future__ import annotations\n" + rest
+    assert check(SourceFile("t.py", expected)) == []
+    if sys.version_info < (3, 14):
+        assert [d.code for d in check(src)] == ["S408"]
+        assert fix_text(src)[0] == expected
+    else:
+        assert check(src) == []
+
+
+def test_annotations_that_python_does_not_evaluate_at_import() -> None:
+    src = SourceFile("t.py", module("type Count = Later\ndef f() -> Count:\n    n: Later = 1\n    return n\ntype Later = int\n"))
+    assert check(src) == []
+
+
+def test_a_constant_has_its_value_in_its_annotation() -> None:
+    text = module("from typing import Annotated\nfrom annotated_types import Ge\nN: Annotated[int, Ge(N)] = 1\n")
+    assert check(SourceFile("t.py", text)) == []
+
+
 def test_every_autofix_rule_has_a_test() -> None:
-    tested = {c for c, _, _ in FIXES}
+    tested = {c for c, _, _ in FIXES} | {"S408"}
     assert sorted(c for c, r in RULES.items() if r.autofix and r.stage == "syntax" and c not in tested) == []
 
 

@@ -13,6 +13,7 @@ from logic import INTEGERS, Model
 # One use of everything that declares axioms.
 PROGRAM = '''\
 # sibon: 2027
+from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 

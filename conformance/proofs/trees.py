@@ -1,5 +1,7 @@
 # sibon: 2027
 """Recursive data: every function is proved."""
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass
 

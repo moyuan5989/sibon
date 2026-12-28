@@ -1,6 +1,7 @@
 """The search for counterexamples: what it finds, what it says, and when it stops."""
 import json
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from itertools import islice
@@ -166,11 +167,12 @@ def f(xs: list[int], n: int) -> int:
         n = 1 // len(xs)
     return n
 """
+    message = "integer division or modulo by zero" if sys.version_info < (3, 14) else "division by zero"
     assert failures(text.replace("    {handler}\n", "")) == [
         ("no IndexError", "f([], 0)", "raises IndexError('list index out of range')"),
-        ("no ZeroDivisionError", "f([], 0)", "raises ZeroDivisionError('division by zero')")]
+        ("no ZeroDivisionError", "f([], 0)", f"raises ZeroDivisionError('{message}')")]
     assert failures(text.replace("{handler}", "except IndexError:\n        n = 2")) == [
-        ("no ZeroDivisionError", "f([], 0)", "raises ZeroDivisionError('division by zero')")]
+        ("no ZeroDivisionError", "f([], 0)", f"raises ZeroDivisionError('{message}')")]
 
 
 def test_a_specification_can_use_old_and_implies() -> None:

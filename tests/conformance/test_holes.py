@@ -123,11 +123,17 @@ def test_accept_metadata(entry: Entry) -> None:
 
 # --- the checker --------------------------------------------------------------------------------
 
+def _version(entry: Entry) -> list[pytest.MarkDecorator]:
+    if str(entry) == "H6":
+        return [pytest.mark.skipif(sys.version_info < (3, 15), reason="frozendict needs Python 3.15")]
+    return []
+
+
 def _hole_param(entry: Entry) -> Any:
     if entry.meta.get("expect") != "reject":
         return pytest.param(entry, id=str(entry))
     mark = pytest.mark.xfail(strict=True, reason=f"the {entry.meta.get('stage')} stage does not cover this yet")
-    return pytest.param(entry, id=str(entry), marks=mark)
+    return pytest.param(entry, id=str(entry), marks=[*_version(entry), mark])
 
 
 @pytest.mark.parametrize("entry", [_hole_param(e) for e in HOLE_ENTRIES])
@@ -212,7 +218,7 @@ def expected(text: str) -> tuple[str, str]:
 WITNESSED = [e for e in HOLE_ENTRIES + ACCEPT_ENTRIES if "run" in e.meta]
 
 
-@pytest.mark.parametrize("entry", WITNESSED, ids=str)
+@pytest.mark.parametrize("entry", [pytest.param(e, id=str(e), marks=_version(e)) for e in WITNESSED])
 def test_witness_on_cpython(entry: Entry) -> None:
     assert evaluate(entry) == expected(entry.meta["cpython"])
 

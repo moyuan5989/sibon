@@ -129,7 +129,7 @@ class Instrument(ast.NodeTransformer):
         node.body = [self._function(n, f"{node.name}.{n.name}", declared) if isinstance(n, FUNCTIONS) else n for n in node.body]
         if node.decorator_list or not node.bases:               # it has fields
             hook = ast.arguments([], [ast.arg("self")], None, [], [], None, [])
-            node.body.append(ast.FunctionDef("__post_init__", hook, [_report("built", ast.Name("self", ast.Load()))], []))
+            node.body.append(ast.FunctionDef("__post_init__", hook, [_report("built", ast.Name("self", ast.Load()))], [], type_params=[]))
         return node
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.stmt:

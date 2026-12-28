@@ -38,7 +38,7 @@ def check(src: SourceFile, syntax_only: bool = False) -> list[Diagnostic]:
     try:
         with deep_recursion():
             return _check(src, syntax_only)
-    except RecursionError, MemoryError:             # the parser raises MemoryError for the same reason
+    except (RecursionError, MemoryError):           # the parser raises MemoryError for the same reason
         return [Diagnostic("X003", Span(src.path, 1, 1, 1, 1), "the code is nested too deeply to check")]
 
 

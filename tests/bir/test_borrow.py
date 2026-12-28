@@ -16,6 +16,7 @@ from sibon.tool.types.check import check_types
 
 PRELUDE = """\
 # sibon: 2027
+from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 

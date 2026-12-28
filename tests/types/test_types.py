@@ -13,6 +13,7 @@ from sibon.tool.surface.subset import check_source
 
 PRELUDE = """\
 # sibon: 2027
+from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum

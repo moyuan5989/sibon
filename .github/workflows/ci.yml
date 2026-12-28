@@ -18,3 +18,14 @@ jobs:
       - run: uv venv --python 3.15 clean
       - run: uv pip install --python clean/bin/python dist/*.whl
       - run: clean/bin/sibon check --level L3 --no-cache examples
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python ${{ matrix.python }} .venv
+      - run: uv pip install --python .venv/bin/python -e . pytest
+      - run: .venv/bin/python -m pytest

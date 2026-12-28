@@ -8,6 +8,7 @@ from sibon.tool.stages import check, prove
 
 HEADER = """\
 # sibon: 2027
+from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Annotated, NewType, Protocol
 

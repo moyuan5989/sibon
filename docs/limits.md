@@ -3,6 +3,8 @@
 A limit here means that something is not provable, not available or slow. If Sibon says `proved` for something that is
 false, or a checked program behaves differently in CPython, that is a bug: please report it.
 
+Sibon requires CPython 3.12 or newer. Use the same version to check and run a program.
+
 ## Not in this version
 
 The checker reports these with `U001` and says what to write instead.

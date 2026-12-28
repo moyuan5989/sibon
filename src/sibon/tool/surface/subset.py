@@ -8,6 +8,7 @@ The checker never imports or executes the module it checks.
 from __future__ import annotations
 
 import ast
+import sys
 import warnings
 from collections.abc import Iterator
 from importlib import import_module
@@ -117,6 +118,22 @@ def _keyword(call: ast.Call, name: str) -> ast.keyword | None:
     return None
 
 
+def _annotations(stmt: ast.stmt) -> Iterator[ast.expr]:
+    """Annotations evaluated at import. Local variables and the value of a type alias are skipped."""
+    if isinstance(stmt, ast.AnnAssign) and stmt.simple:
+        yield stmt.annotation
+    elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        args = stmt.args
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            if arg.annotation is not None:
+                yield arg.annotation
+        if stmt.returns is not None:
+            yield stmt.returns
+    elif isinstance(stmt, ast.ClassDef):
+        for part in stmt.body:
+            yield from _annotations(part)
+
+
 class SubsetChecker:
     def __init__(self, src: SourceFile, tree: ast.Module) -> None:
         self.src = src
@@ -126,7 +143,7 @@ class SubsetChecker:
         for node in ast.walk(tree):
             for child in ast.iter_child_nodes(node):
                 self.parent[child] = node
-        self.module_names: set[str] = set()
+        self.module_names: dict[str, ast.stmt] = {}
         self.module_imports: dict[str, str] = {}         # local name -> module, for `import m as n`
         self.async_functions: set[str] = set()
         self.enum_members: dict[str, list[str]] = {}     # member name -> enum classes that define it
@@ -212,13 +229,13 @@ class SubsetChecker:
     def _collect_module(self) -> None:
         for stmt in self.tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.module_names.add(stmt.name)
+                self.module_names[stmt.name] = stmt
                 if isinstance(stmt, ast.AsyncFunctionDef):
                     self.async_functions.add(stmt.name)
                 if any(_decorator_name(d) == "trusted" for d in stmt.decorator_list):
                     self.trusted.add(stmt)
             elif isinstance(stmt, ast.ClassDef):
-                self.module_names.add(stmt.name)
+                self.module_names[stmt.name] = stmt
                 bases = {b.id for b in stmt.bases if isinstance(b, ast.Name)}
                 if "Enum" in bases:
                     for item in stmt.body:
@@ -230,19 +247,19 @@ class SubsetChecker:
                     self.protocol_classes.add(stmt)
             elif isinstance(stmt, ast.Assign):
                 for target in stmt.targets:
-                    self.module_names.update(n.id for n in _names_in_target(target))
+                    self.module_names.update((n.id, stmt) for n in _names_in_target(target))
             elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
-                self.module_names.add(stmt.target.id)
+                self.module_names[stmt.target.id] = stmt
             elif isinstance(stmt, ast.TypeAlias):
-                self.module_names.add(stmt.name.id)
+                self.module_names[stmt.name.id] = stmt
             elif isinstance(stmt, ast.Import):
                 for alias in stmt.names:
                     local = alias.asname or alias.name.split(".")[0]
-                    self.module_names.add(local)
+                    self.module_names[local] = stmt
                     self.module_imports[local] = alias.name if alias.asname else alias.name.split(".")[0]
             elif isinstance(stmt, ast.ImportFrom):
                 for alias in stmt.names:
-                    self.module_names.add(alias.asname or alias.name)
+                    self.module_names[alias.asname or alias.name] = stmt
 
     def in_trusted(self, node: ast.AST) -> bool:
         for anc in self.ancestors(node):
@@ -256,6 +273,8 @@ class SubsetChecker:
 
     def run(self) -> None:
         self.check_module_structure()
+        if sys.version_info < (3, 14):
+            self.check_annotation_order()
         for node in ast.walk(self.tree):
             if self.in_trusted(node):
                 continue
@@ -309,6 +328,23 @@ class SubsetChecker:
             ) and not expr.keywords
         return False
 
+    def check_annotation_order(self) -> None:
+        """Before 3.14 Python evaluates annotations while defining the function or class."""
+        if any(isinstance(s, ast.ImportFrom) and s.module == "__future__" and not s.level for s in self.tree.body):
+            return
+        pending = set(self.tree.body)
+        for stmt in self.tree.body:
+            if isinstance(stmt, ast.AnnAssign):
+                pending.remove(stmt)          # Python assigns the value before evaluating the annotation
+            names = (n for expr in _annotations(stmt) for n in ast.walk(expr) if isinstance(n, ast.Name))
+            for node in names:
+                if self.module_names.get(node.id) in pending:
+                    edits = fixes.ensure_import(self.src, self.tree, "__future__", "annotations")
+                    self.report("S408", node, f"`{node.id}` has no value yet when Python evaluates this annotation",
+                                Fix("add `from __future__ import annotations`", tuple(edits)))
+                    return
+            pending.discard(stmt)
+
     def check_module_structure(self) -> None:
         for index, stmt in enumerate(self.tree.body):
             if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef,
@@ -349,7 +385,7 @@ class SubsetChecker:
     def visit_Import(self, node: ast.Import) -> None:
         if not isinstance(self.parent.get(node), ast.Module):
             self.report("S103", node, "imports must be at module top level")
-        if node.is_lazy:
+        if getattr(node, "is_lazy", False):
             self.report("S103", node, "a lazy import runs at the first use of a name; import at once")
         for alias in node.names:
             if self._check_module_name(alias.name, node) and (alias.name == "sibon" or alias.name.startswith("sibon.")):
@@ -358,13 +394,15 @@ class SubsetChecker:
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if not isinstance(self.parent.get(node), ast.Module):
             self.report("S103", node, "imports must be at module top level")
-        if node.is_lazy:
+        if getattr(node, "is_lazy", False):
             self.report("S103", node, "a lazy import runs at the first use of a name; import at once")
         module = node.module or ""
         if any(alias.name == "*" for alias in node.names):
             self.report("S103", node, "`import *` hides where names come from")
             return
         if node.level > 0:
+            return
+        if module == "__future__" and all(a.name == "annotations" for a in node.names):
             return
         if not self._check_module_name(module, node):
             return
@@ -788,7 +826,7 @@ class SubsetChecker:
         self.report("D308", node, "star unpacking is not in the 2027 edition")
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
-        if node.value is None:
+        if node.value is None:                          # pyright: ignore[reportUnnecessaryComparison]  since Python 3.15
             self.report("D308", node, "`**` unpacking is not in the 2027 edition")
 
     def visit_keyword(self, node: ast.keyword) -> None:

@@ -134,6 +134,8 @@ _ALL: tuple[Rule, ...] = (
          "Sequence with tuple(xs) to keep it", stage="types"),
     Rule("S407", "S", "dictionary key, set element or field of a frozen class with a mutable type",
          "use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen", stage="types"),
+    Rule("S408", "S", "annotation uses a name before it has a value",
+         "add `from __future__ import annotations` before the other imports", autofix=True),
     Rule("C408", "C", "the type of an empty or None value is not known", "annotate the variable: "
          "`xs: list[int] = []`", autofix=True, stage="types"),
     Rule("C409", "C", "value computed and not used", "remove it, or assign it to `_`", stage="types"),

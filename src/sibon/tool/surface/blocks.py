@@ -26,7 +26,7 @@ def parse(src: SourceFile) -> ast.Module:
 
 def parse_and_check(src: SourceFile) -> tuple[ast.Module, list[Problem]]:
     """The same, and what is wrong with the names for expressions."""
-    tree = ast.parse(src.text, filename=src.path, feature_version=(3, 15))
+    tree = ast.parse(src.text, filename=src.path)
     found: list[Definition] = []
     problems: list[Problem] = []
     for function in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:

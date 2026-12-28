@@ -50,12 +50,12 @@ $ sibon check --level L3 seats.py
 
 ## 安装
 
-需要 Python 3.15。Sibon 还没有发布到 PyPI，请从源码安装：
+需要 Python 3.12 或更高版本。Sibon 还没有发布到 PyPI，请从源码安装：
 
 ```sh
 git clone https://github.com/moyuan5989/sibon
 cd sibon
-uv venv --python 3.15
+uv venv --python 3.12
 source .venv/bin/activate
 uv pip install .
 ```

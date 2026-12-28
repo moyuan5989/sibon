@@ -199,6 +199,19 @@ def test_two_files_for_one_name(project: Path) -> None:
     assert codes(write(project, "shop/main.py", "from shop.money import add\n")) == ["S102"]
 
 
+def test_future_import_in_the_importing_module(project: Path) -> None:
+    src = write(project, "shop/cart.py", """from __future__ import annotations
+from shop.money import Cents, add
+
+
+def twice(a: Cents) -> Cents:
+    return add(a, a)
+""")
+    assert verdicts(src) == {"twice": "proved"}
+    result = run_contracts(src)["twice"]
+    assert result.runs and not result.failures
+
+
 def test_a_program_survives_the_way_to_another_process(project: Path) -> None:
     src = load_imports(write(project, "shop/cart.py", "from shop.money import add\n"))[0]
     assert unpacked(packed(src)) == src

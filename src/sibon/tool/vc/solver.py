@@ -11,13 +11,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
-from typing import Literal, TypeIs
+from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeIs
 
 # proved: the negation is unsatisfiable. unproved: the solver ran out of ideas. unknown: it ran out of resources.
 type Answer = Literal["proved", "unproved", "unknown"]

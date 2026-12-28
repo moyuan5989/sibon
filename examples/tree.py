@@ -1,5 +1,7 @@
 # sibon: 2027
 """Recursive data. A function that calls itself for a part of its argument needs no measure."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from sibon import SPEC, ensures

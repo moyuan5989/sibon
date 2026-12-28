@@ -1,5 +1,7 @@
 # sibon: 2027
 """Loops that follow the links of a recursive data class, and defaults that call functions."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
 from sibon import SPEC, decreases, ensures, invariant

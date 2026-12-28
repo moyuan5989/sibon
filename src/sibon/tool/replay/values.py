@@ -10,9 +10,12 @@ import types
 import typing
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from functools import cache
-from typing import Any, TypeIs
+from typing import TYPE_CHECKING, Any
 
 import annotated_types
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeIs
 
 LETTERS = "ab0"
 MORE_LETTERS = "ab0 éß²İ"                       # `ß` and `İ` become longer in the other case; `²` is a digit to `isdigit` only
