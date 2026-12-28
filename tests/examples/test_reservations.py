@@ -85,6 +85,12 @@ def test_a_warehouse_that_stays_away(book: Book) -> None:
     assert ship(book, house, "a", 1)
 
 
+def test_every_attempt_is_used(book: Book) -> None:
+    book.reserve("a", (Line("tea", 4),))
+    house = Warehouse(failures=8)
+    assert not ship(book, house, "a", 8) and len(house.calls) == 8
+
+
 def test_unknown_orders(book: Book) -> None:
     before = copy.deepcopy(book)
     for action in (lambda: book.cancel("x"), lambda: book.order("x"), lambda: ship(book, Warehouse(), "x", 1)):
