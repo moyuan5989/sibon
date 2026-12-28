@@ -274,6 +274,9 @@ class Generator:
                 return [f"{self.target(GRID)}.append({self.value(ROW)})"]
             case 5 | 6:
                 method = rng.choice(("append({})", "insert(0, {})")).format(self.number(1))
+                if rng.random() < 0.2:
+                    row, x = self.target(ROW), self.number(1)
+                    return [f"if {x} in {row}:", f"    {row}.remove({x})"]
                 return [f"{self.target(ROW)}.{rng.choice((method, method, 'reverse()', 'clear()', 'sort()'))}"]
             case 7:
                 row = self.target(ROW)
@@ -281,6 +284,8 @@ class Generator:
                     return [f"{row} += {self.place(ROW)}"]
                 return [f"{row}.extend({self.place(ROW)})"]
             case 8:
+                if rng.random() < 0.3:
+                    return [f"del {self.target(rng.choice(MUTABLE))}[{self.index()}]"]
                 return [f"{self.target(rng.choice((GRID, TABLE)))}[{self.index()}] = {self.value(ROW)}"]
             case 9:
                 return [f"{self.target(ROW)}[{self.index()}] {rng.choice(('=', '+='))} {self.number(1)}"]

@@ -223,6 +223,8 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S414", "def f(s: str) -> str:\n    return s.center(3)", "def f(s: str) -> str:\n    return s.upper()"),
     ("S414", "def f(c: Circle) -> int:\n    return c.side", "def f(c: Circle) -> int:\n    return c.radius"),
     ("S414", "def f(c: Circle) -> int:\n    return c.radius()", "def f(c: Circle) -> int:\n    return c.radius"),
+    ("S414", "def f(c: Circle) -> None:\n    del c[0]", "def f(xs: Mut[list[int]], d: Mut[dict[int, int]]) -> None:\n    del xs[0], d[1]"),
+    ("S410", "def f(d: Mut[dict[int, int]]) -> None:\n    del d['a']", "def f(d: Mut[dict[str, int]]) -> None:\n    del d['a']"),
     ("S414", "def f(xs: Sequence[int]) -> None:\n    xs[0] = 1", "def f(xs: Mut[list[int]]) -> None:\n    xs[0] = 1"),
     ("S414", "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return len(e.args)",
      "def f() -> int:\n    try:\n        raise Limited(3)\n    except Limited as e:\n        return e.retry_after"),

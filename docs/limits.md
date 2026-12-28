@@ -43,7 +43,6 @@ There are no floating-point numbers, generators, nested functions, inheritance o
 
 These pass `sibon check`, and `--level L3` reports them as `unsupported`.
 
-- `list.remove` and `list.index`.
 - A refined type inside `Callable[...]`.
 - `==` between values that contain dictionaries inside other containers.
 - An invariant or a refined field in a class that contains itself.

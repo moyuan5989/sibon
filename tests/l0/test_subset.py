@@ -54,6 +54,7 @@ REJECT: list[tuple[str, str, str]] = [
     ("S109", "from collections.abc import Callable\ndef f(old: Callable[[int], int]) -> int:\n    return 1\n", "so is a function value"),
     ("S110", "def f() -> None:\n    global g\n", "global"),
     ("S110", "def f(x: int) -> None:\n    del x\n", "del"),
+    ("C205", "def f(xs: Mut[list[int]]) -> None:\n    del xs[1:3]\n", "del of a slice"),
     ("S111", "def f(a: int, b: int) -> bool:\n    return a is b\n", "is"),
     ("S112", "def f() -> int:\n    g = lambda x: x\n    return g(1)\n", "stored lambda"),
     ("S113", "def f(acc: list[int] = []) -> int:\n    return len(acc)\n", "mutable default"),

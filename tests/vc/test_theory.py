@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from sibon import SPEC, decreases, requires
+from sibon import SPEC, Mut, decreases, requires
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,12 +26,15 @@ class Item:
     size: int
 
 
-def sequences(xs: tuple[int, ...], ys: list[int], k: int) -> int:
+def sequences(xs: tuple[int, ...], ys: Mut[list[int]], k: int) -> int:
     a = sorted(xs) == ys and min(xs, default=0) == max(xs, default=0)
     b = [0] * k == ys and xs * k == xs and tuple(reversed(xs)) == xs
     c = [x + k for x in xs]
     d = [x * 2 for x in xs if x > k]
     e = [i for i in range(k)] == ys
+    if k in ys:
+        ys.remove(k)
+        c.append(ys.index(k) if k in ys else 0)
     f = [i + x for i, x in enumerate(xs)]
     g = [len(p) for p in ("a", "bc")]
     h = sum(1 for x in xs if x > k) + sum(-2 for _ in ys) + len([x for x in xs if x == k])
@@ -127,7 +130,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
             "size_made", "size_parts", "sum_first", "append_flat", "origin_flat", "item_flat", "bits_either_order", "bits_natural", "bits_negative",
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
-            "join_append", "isdigit_empty", "none", "update", "sum_update", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
+            "join_append", "isdigit_empty", "none", "update", "sum_update", "there_first", "before_first", "append_first", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 
 @pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)

@@ -19,9 +19,22 @@ def parse(src: SourceFile) -> ast.Module:
     """The file, in which no block has both clauses and proof steps, and no clause uses a name for an expression.
 
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
-    own, so that everything that reads the tree sees one form.
+    own, so that everything that reads the tree sees one form. `del d[k]` becomes the call that Python makes.
     """
-    return parse_and_check(src)[0]
+    tree = parse_and_check(src)[0]
+    _Deletions().visit(tree)
+    return tree
+
+
+class _Deletions(ast.NodeTransformer):
+    def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
+        found: list[ast.stmt] = []
+        for target in node.targets:
+            if isinstance(target, ast.Subscript):
+                method = ast.copy_location(ast.Attribute(target.value, "__delitem__", ast.Load()), target)
+                call = ast.copy_location(ast.Call(method, [target.slice], []), target)
+                found.append(ast.copy_location(ast.Expr(call), node))
+        return found
 
 
 def parse_and_check(src: SourceFile) -> tuple[ast.Module, list[Problem]]:

@@ -333,6 +333,10 @@ class Model:
                 return s == t
             case "contains", [tuple(s), x]:
                 return x in s
+            case "first", [tuple(s), x] if x in s:
+                return s.index(x)
+            case "cut", [tuple(s), int(i)] if 0 <= i < len(s):
+                return s[:i] + s[i + 1:]
             case "count", [tuple(s), x]:
                 return s.count(x)
             case "reversed", [tuple(s)]:

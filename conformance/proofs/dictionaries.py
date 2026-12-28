@@ -267,3 +267,11 @@ def added(a: Mapping[str, int], b: Mapping[str, int]) -> dict[str, int]:
             invariant(all(r[j] == a.get(j, 0) + (b[j] if j in seen else 0) for j in r))
         r[k] = r.get(k, 0) + n
     return r
+
+
+def forget(d: Mut[dict[str, int]], name: str) -> None:
+    if SPEC:
+        ensures(name not in d)
+        ensures(all(k in d and d[k] == old(d)[k] for k in old(d) if k != name))
+        raises(KeyError, name not in d)
+    del d[name]

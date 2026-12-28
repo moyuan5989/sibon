@@ -1480,16 +1480,25 @@ class Executor:
                 return self.changed(args[0], keywords, span)
             case "list.count" | "tuple.count":
                 base = self.indexable(args[0])
-                elem = element(base.ty)
-                assert elem is not None
-                values.require_plain(elem)
-                return Val(theory.on("count", base.term, values.coerce(args[1], elem).term), INT)
+                return Val(theory.on("count", base.term, self.equal_to(base, args[1])), INT)
+            case "list.index" | "tuple.index":
+                base = self.indexable(args[0])
+                x = self.equal_to(base, args[1])
+                self.succeeds(theory.contains(base.term, x), "ValueError", op.asserts, span, text)
+                return Val(theory.first(base.term, x), INT)
             case "or" | "dict" | "dict.get":
                 return self.table(name, args, ty)
             case _ if name.startswith("str."):
                 return self.text_method(name.removeprefix("str."), args, op.asserts, span, text)
             case _:
                 raise Unsupported(f"`{name}`")
+
+    def equal_to(self, sequence: Val, wanted: Val) -> Term:
+        """What a method of a sequence looks for among the elements."""
+        elem = element(sequence.ty)
+        assert elem is not None
+        self.values.require_plain(elem)
+        return self.values.coerce(wanted, elem).term
 
     def as_set(self, value: Val, ty: SetOf) -> Term:
         """The elements of an iterable, as a set of this type."""
@@ -1664,15 +1673,17 @@ class Executor:
                 return done, values.sequence((), base.ty)
             case "list.reverse":
                 return done, Val(theory.on("reversed", xs), base.ty)
-            case "list.pop":
+            case "list.pop" | "list.__delitem__":
                 index = values.coerce(args[0], INT).term if args else num(-1)
                 self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)
                 self.succeeds(self.in_range(base, index), "IndexError", op.asserts, span, text)
                 where = self.position(index, size)
-                rest = theory.take(xs, where)
-                if args:
-                    rest = theory.concat(rest, theory.drop(xs, where + 1))
-                return Val(theory.at(xs, where), elem), Val(rest, base.ty)
+                rest = theory.without(xs, where) if args else theory.take(xs, where)
+                return Val(theory.at(xs, where), elem) if op.name == "list.pop" else done, Val(rest, base.ty)
+            case "list.remove":
+                x = self.equal_to(base, args[0])
+                self.succeeds(theory.contains(xs, x), "ValueError", op.asserts, span, text)
+                return done, Val(theory.without(xs, theory.first(xs, x)), base.ty)
             case "list.insert":
                 index = values.coerce(args[0], INT).term
                 self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)
@@ -1697,6 +1708,9 @@ class Executor:
                 key = self.key(target, args[0])
                 result = self.looked_up(target, key, self.values.coerce(args[1], target.ty.value))
                 return result, Val(theory.on("set", table, key, result.term), target.ty)
+            case "dict.__delitem__":
+                self.check_subscript(target, args[0], op.asserts, span)
+                return done, Val(theory.on("without", table, self.key(target, args[0])), target.ty)
             case "dict.pop":
                 key = self.key(target, args[0])
                 if len(args) == 1:

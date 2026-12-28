@@ -402,6 +402,10 @@ class Interpreter:
                         result = args[1]
                     else:
                         raise fail("KeyError")
+                case "dict.__delitem__":
+                    if args[0] not in entries:
+                        raise fail("KeyError")
+                    del entries[args[0]]
                 case "dict.setdefault":
                     result = entries.setdefault(args[0], args[1])
                 case "dict.update" | "ior":
@@ -427,6 +431,10 @@ class Interpreter:
                 self.require(not args or -INDEX_LIMIT <= args[0] < INDEX_LIMIT)
                 where = position(args[0] if args else -1, len(xs))
                 return xs[where], ListValue(xs[:where] + xs[where + 1:])
+            case "list.__delitem__":
+                self.require(-INDEX_LIMIT <= args[0] < INDEX_LIMIT)
+                where = position(args[0], len(xs))
+                return None, ListValue(xs[:where] + xs[where + 1:])
             case "list.remove":
                 where = self.find(xs, args[0])
                 return None, ListValue(xs[:where] + xs[where + 1:])

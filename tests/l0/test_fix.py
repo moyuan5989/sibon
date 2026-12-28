@@ -141,5 +141,5 @@ def test_skill_file_names_every_operation() -> None:
 
     text = (Path(__file__).resolve().parents[2] / "skills" / "sibon.md").read_text(encoding="utf-8")
     section = text.split("## Operations\n", 1)[1].split("\n## ", 1)[0]
-    operations = {*table.FUNCTIONS, *(m for ty in (STR, ListOf(INT), DictOf(STR, INT), SetOf(INT)) for m in table.methods(ty))}
+    operations = {*table.FUNCTIONS, *(m for ty in (STR, ListOf(INT), DictOf(STR, INT), SetOf(INT)) for m in table.methods(ty) if not m.startswith("__"))}
     assert {o for o in operations if o not in section.replace("`", " ").split() and f"{o}`" not in section} - {"assert_never"} == set()

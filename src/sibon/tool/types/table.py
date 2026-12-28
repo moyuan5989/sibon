@@ -60,6 +60,7 @@ def _list_methods(ty: ListOf) -> dict[str, Method]:
         "insert": Method((Param(INT), Param(elem)), NONE, procedure=True),
         "pop": Method((Param(INT, optional=True),), elem, procedure=True),
         "remove": Method((Param(elem),), NONE, procedure=True),
+        "__delitem__": Method((Param(INT),), NONE, procedure=True),
         "clear": Method((), NONE, procedure=True),
         "reverse": Method((), NONE, procedure=True),
         "sort": Method((Param(elem, "key", name="key", optional=True), _REVERSE), NONE, procedure=True),
@@ -82,6 +83,7 @@ def _dict_methods(ty: DictOf) -> dict[str, Method]:
     return _map_methods(key, value) | {
         "copy": Method((), ty, copies=True),
         "pop": Method((Param(key), Param(value, optional=True)), value, procedure=True, accepts_none=True),
+        "__delitem__": Method((Param(key),), NONE, procedure=True),
         "setdefault": Method((Param(key), Param(value)), value, procedure=True, copies=True),
         "update": Method((Param(MapView(key, value)),), NONE, procedure=True, copies=True),
         "clear": Method((), NONE, procedure=True),

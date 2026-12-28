@@ -489,7 +489,11 @@ class SubsetChecker:
         self.report("S110", node, "`nonlocal` makes shared mutable state")
 
     def visit_Delete(self, node: ast.Delete) -> None:
-        self.report("S110", node, "`del` breaks definite assignment")
+        for target in node.targets:
+            if not isinstance(target, ast.Subscript):
+                self.report("S110", target, "`del` breaks definite assignment")
+            elif isinstance(target.slice, ast.Slice):
+                self.report("C205", target, "`del` of a slice")
 
     def visit_Assign(self, node: ast.Assign) -> None:
         if len(node.targets) > 1:

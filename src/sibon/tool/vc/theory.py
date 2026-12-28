@@ -568,6 +568,43 @@ class Theory:
                     self.axiom(f"sum_{name}", [y, m], eq(self.on("sum", whole), mul(y, times)), self.on("sum", whole))
         return self.call(name, x, n)
 
+    def first(self, s: Term, x: Term) -> Term:
+        """`s.index(x)`, if `s` contains `x`."""
+        name = f"first.{s.sort}"
+        if name not in self.functions:
+            self.declare(name, (s.sort, x.sort), INT)
+            t, y, z, i = var("s", s.sort), var("x", x.sort), var("y", x.sort), var("i", INT)
+            where, item = self.call(name, t, y), self.at(t, i)
+            there = and_((num(0) <= where, where < self.length(t), eq(self.at(t, where), y)))
+            self.axiom(f"there_{name}", [t, y], implies(self.contains(t, y), there), where)
+            self.axiom(f"before_{name}", [t, y, i], implies(and_((num(0) <= i, i < self.length(t), eq(item, y))), where <= i), (where, item))
+            longer = self.append(t, z)
+            last = implies(eq(z, y), eq(self.call(name, longer, y), ite(self.contains(t, y), where, self.length(t))))
+            self.axiom(f"append_{name}", [t, z, y], and_((last, implies(self.contains(t, y), eq(self.call(name, longer, y), where)))),
+                       self.call(name, longer, y))
+        return self.call(name, s, x)
+
+    def without(self, s: Term, i: Term) -> Term:
+        """`s` after `del s[i]`, for a position `i` in `s`."""
+        name = f"cut.{s.sort}"
+        if name not in self.functions:
+            element = self.elements[s.sort]
+            self.declare(name, (s.sort, INT), s.sort)
+            t, n, y = var("s", s.sort), var("n", INT), var("y", element)
+            whole, gone = self.call(name, t, n), self.at(t, n)
+
+            def rule(label: str, bound: Sequence[Term], body: Term, pattern: Term) -> None:
+                self.axiom(f"{label}_{name}", bound, implies(and_((num(0) <= n, n < self.length(t))), body), pattern)
+
+            rule("parts", [t, n], eq(whole, self.concat(self.take(t, n), self.drop(t, n + 1))), whole)
+            count = self.on("count", whole, y)
+            rule("count", [t, n, y], eq(count, self.on("count", t, y) - ite(eq(gone, y), num(1), num(0))), count)
+            some = self.contains(whole, y)
+            rule("contains", [t, n, y], implies(not_(eq(gone, y)), eq(some, self.contains(t, y))), some)
+            if element == INT:
+                rule("sum", [t, n], eq(self.on("sum", whole), self.on("sum", t) - gone), self.on("sum", whole))
+        return self.call(name, s, i)
+
     def repeated(self, s: Term, n: Term) -> Term:
         """`s * n`"""
         literal = next((v for v, term in self.texts.items() if term == s), "")

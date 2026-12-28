@@ -241,8 +241,8 @@ There is no other builtin function or method.
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
-- `list`: `append clear copy count extend index insert pop remove reverse sort`. `tuple`: `count index`.
-- `dict`: `clear copy get items keys pop setdefault update values`, and `|`.
+- `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
+- `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset
   issuperset symmetric_difference union` and `| & - ^ <=`.
 - `str`: `count endswith find index isalnum isalpha isdigit islower isspace isupper join lower lstrip removeprefix

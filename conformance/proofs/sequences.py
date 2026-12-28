@@ -349,3 +349,32 @@ def late_fee(days: tuple[int, ...], fee: int) -> int:
         if d > 30:
             late += 1
     return late * fee
+
+
+def position(xs: tuple[str, ...], x: str) -> int:
+    if SPEC:
+        ensures(lambda r: xs[r] == x and x not in xs[:r] if x in xs else r == -1)
+    return xs.index(x) if x in xs else -1
+
+
+def without_first(xs: Mut[list[int]], x: int) -> None:
+    if SPEC:
+        ensures(xs.count(x) == old(xs).count(x) - 1)
+        ensures(all(xs.count(y) == old(xs).count(y) for y in xs if y != x))
+        ensures(len(xs) == len(old(xs)) - 1 and sum(xs) == sum(old(xs)) - x)
+        raises(ValueError, x not in xs)
+    xs.remove(x)
+
+
+def cut(xs: Mut[list[int]], i: int) -> None:
+    if SPEC:
+        requires(0 <= i < len(xs))
+        ensures(xs == old(xs)[:i] + old(xs)[i + 1:])
+    del xs[i]
+
+
+def trimmed(xs: Mut[list[int]]) -> None:
+    if SPEC:
+        requires(len(xs) >= 2)
+        ensures(xs == old(xs)[1:-1])
+    del xs[0], xs[-1]
