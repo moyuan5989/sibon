@@ -147,6 +147,46 @@ def test_a_loop_on_one_line_is_left_alone() -> None:
     assert advice("def f(xs: list[int]) -> int:\n    if SPEC:\n        ensures(lambda r: r == sum(xs))\n    t = 0\n    for x in xs: t += x\n    return t\n") is None
 
 
+def test_no_advice_from_a_function_that_cannot_be_verified() -> None:
+    """The guess `s.boxes == old(s.boxes)` compares dicts, for which the verifier has no equality."""
+    text = """\
+@dataclass(slots=True)
+class Shelf:
+    boxes: list[dict[str, int]]
+    seen: int = 0
+
+
+def f(s: Mut[Shelf], n: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == 7)
+    k = 7
+    for i in range(n):
+        if i == 70000:
+            k = 8
+        s.seen = i
+    return k
+"""
+    assert advice("from dataclasses import dataclass\n" + text) in (None, Advice((), 1))
+
+
+def test_a_measure_that_does_not_get_smaller_is_not_advice() -> None:
+    given = advice("""\
+def f(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: 0 <= r <= len(xs))
+    n = 0
+    i = 0
+    while i < len(xs):
+        if xs[i] == 70000:
+            continue
+        if xs[i] > 0:
+            n += 1
+        i += 1
+    return n
+""")
+    assert given is None or not [c.clause for c in given.clauses if c.clause.startswith("decreases")]
+
+
 def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "total.py"
     file.write_text(HEADER + LOOPS["a sum"][0])

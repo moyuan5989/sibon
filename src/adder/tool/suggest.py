@@ -13,11 +13,13 @@ from dataclasses import dataclass
 
 from adder.tool.diag import Diagnostic
 from adder.tool.guess import Facts, clauses, for_function, for_loop, loops, measure, parsed, promises, tidy
+from adder.tool.replay.failure import Claim
 from adder.tool.replay.triage import Outcome
 from adder.tool.source import SourceFile
 from adder.tool.surface.blocks import FunctionNode, body_after_docstring, is_spec_block, parse
 from adder.tool.surface.fixes import apply_edits, ensure_import, parses
 from adder.tool.types.check import TypedModule
+from adder.tool.vc.execute import Goal
 from adder.tool.vc.verify import Report
 
 SECONDS = 20                                    # for one function
@@ -53,6 +55,7 @@ class _Place:
 class _Guess:
     place: _Place
     suggestion: Suggestion
+    header: int                                 # the line of the loop or of the function
 
 
 def _place(src: SourceFile, node: ast.For | ast.While | FunctionNode) -> _Place | None:
@@ -70,14 +73,26 @@ def _place(src: SourceFile, node: ast.For | ast.While | FunctionNode) -> _Place 
     return _Place(first.lineno, indent, opens)
 
 
-def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, dict[int, _Guess]]:
-    """The module with the guesses in it, and the line of each."""
+@dataclass(frozen=True, slots=True)
+class _Lines:
+    """Where the guesses are in a module. A loop that may not end is reported at its header, not at its `decreases`."""
+    clauses: Mapping[int, _Guess]
+    measures: Mapping[int, _Guess]
+
+    def of(self, claim: Goal | Claim) -> _Guess | None:
+        """The guess that is wrong if the claim is."""
+        return self.clauses.get(claim.span.line) or (self.measures.get(claim.span.line) if claim.kind == "termination" else None)
+
+
+def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, _Lines]:
+    """The module with the guesses in it."""
     at: dict[_Place, list[_Guess]] = {}
     for guess in guesses:
         at.setdefault(guess.place, []).append(guess)
     ordered = sorted(at.items(), key=lambda item: item[0].before)
     out: list[str] = []
     lines: dict[int, _Guess] = {}
+    measures: dict[int, _Guess] = {}
     done = 0
     for place, here in ordered:
         out += src.lines[done:place.before - 1]
@@ -87,7 +102,10 @@ def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, dict[
         for guess in here:
             out.append(f"{place.indent}{'    ' * place.opens}{guess.suggestion.clause}\n")
             lines[len(out)] = guess
-    return SourceFile(src.path, "".join([*out, *src.lines[done:]])), lines
+    for guess in (g for _, here in ordered for g in here if g.suggestion.clause.startswith("decreases(")):
+        above = sum(len(here) + place.opens for place, here in ordered if place.before <= guess.header)
+        measures[guess.header + above] = guess
+    return SourceFile(src.path, "".join([*out, *src.lines[done:]])), _Lines(lines, measures)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,16 +126,22 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages)
         return nothing
     functions = [report.function, *dict.fromkeys(g.suggestion.function for g in guesses if g.suggestion.function != report.function)]
 
-    def without(broken: Iterable[int], lines: Mapping[int, _Guess]) -> list[_Guess]:
-        gone = {id(lines[n]) for n in broken if n in lines}
+    def without(broken: Iterable[_Guess | None]) -> list[_Guess]:
+        gone = {*map(id, broken)}
         return [g for g in guesses if id(g) not in gone]
 
     def proofs(kept: Sequence[_Guess]) -> tuple[int, list[_Guess]]:
         """How many goals of the function are open, and the guesses that are proved."""
         text, lines = _with(base, kept)
         found = stages.verify(text, functions)
-        failed = {id(lines[o.goal.span.line]) for r in found for o in r.open if o.goal.span.line in lines}
-        left = sum(o.goal.span.line not in lines for r in found for o in r.open if r.function == report.function)
+        silent = {r.function for r in found if r.verdict == "unsupported"}
+        if silent & {report.function, *(g.suggestion.function for g in kept)}:      # no goals, so nothing is proved
+            if len(kept) < 2 or time.monotonic() > end:
+                return len(report.open), []
+            half = len(kept) // 2
+            return len(report.open), [g for part in (kept[:half], kept[half:]) for g in proofs(part)[1]]
+        failed = {id(lines.of(o.goal)) for r in found for o in r.open}
+        left = sum(lines.of(o.goal) is None for r in found for o in r.open if r.function == report.function)
         return left, [g for g in kept if id(g) not in failed]
 
     while guesses:                              # the ones that mean nothing here
@@ -125,13 +149,13 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages)
         found = stages.check(text)
         if not found:
             break
-        fewer = without((d.span.line for d in found), lines)
+        fewer = without(lines.clauses.get(d.span.line) for d in found)
         if len(fewer) == len(guesses):
             return nothing
         guesses = fewer
     text, lines = _with(base, guesses)
     outcomes = stages.run(text, functions)
-    guesses = without((claim.span.line for o in outcomes.values() for claim, _ in o.failures), lines)
+    guesses = without(lines.of(claim) for o in outcomes.values() for claim, _ in o.failures)
     while True:
         if not guesses or time.monotonic() > end:
             return nothing
@@ -184,7 +208,7 @@ def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int) ->
             return
         old = {tidy(ast.unparse(s)) for block in node.body if is_spec_block(block) for s in block.body}
         new = dict.fromkeys(tidy(c) for text in texts if parses(c := f"{clause}({text})"))
-        found.extend(_Guess(place, Suggestion(node.lineno - added, function, c, clause != "ensures"))
+        found.extend(_Guess(place, Suggestion(node.lineno - added, function, c, clause != "ensures"), node.lineno)
                      for c in [c for c in new if c not in old][:MANY])
 
     for loop in loops(fn):
