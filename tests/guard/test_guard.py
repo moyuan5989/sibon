@@ -1,5 +1,6 @@
 """Calls from ordinary Python: what `guarded` lets through, and what goes wrong without it."""
 import asyncio
+import importlib
 import importlib.util
 import subprocess
 import sys
@@ -467,3 +468,48 @@ def test_the_defaults_are_the_ones_of_the_declaration(host: ModuleType) -> None:
             return by
 
     assert guarded(host.advance)(Implementation()) == 1 and seen == [1]
+
+
+def test_an_invariant_with_specification_functions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One module defines them, another one has the class, and ordinary Python calls it."""
+    (tmp_path / "limits_a.py").write_text("""\
+# adder: 2027
+from adder import ghost, implies
+
+
+@ghost
+def fits(n: int, parts: int) -> bool:
+    return implies(parts > 0, n // parts >= 1)
+""")
+    (tmp_path / "boxes_a.py").write_text("""\
+# adder: 2027
+from dataclasses import dataclass
+
+from adder import SPEC, implies, invariant, requires
+from limits_a import fits
+
+
+@dataclass(frozen=True, slots=True)
+class Box:
+    n: int
+    parts: int
+
+    @invariant
+    def sound(self) -> bool:
+        return fits(self.n, self.parts) and implies(self.n == 0, 10 // (self.n + 1) == 10)
+
+
+def size(b: Box) -> int:
+    if SPEC:
+        limit = b.n + 1
+        requires(limit < 100)
+    return b.n
+""")
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    boxes = importlib.import_module("boxes_a")
+    size = guarded(boxes.size)
+    assert size(boxes.Box(0, 0)) == 0 and size(boxes.Box(6, 2)) == 6
+    with pytest.raises(BrokenContract, match="breaks Box.sound"):
+        size(boxes.Box(1, 2))
+    with pytest.raises(BrokenContract, match="limit < 100"):
+        size(boxes.Box(100, 2))

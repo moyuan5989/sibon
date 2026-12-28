@@ -15,7 +15,7 @@ from adder.tool.diag import Diagnostic
 from adder.tool.guess import Facts, clauses, for_function, for_loop, loops, measure, parsed, promises, tidy
 from adder.tool.replay.triage import Outcome
 from adder.tool.source import SourceFile
-from adder.tool.surface.blocks import FunctionNode, body_after_docstring, is_spec_block
+from adder.tool.surface.blocks import FunctionNode, body_after_docstring, is_spec_block, parse
 from adder.tool.surface.fixes import apply_edits, ensure_import, parses
 from adder.tool.types.check import TypedModule
 from adder.tool.vc.verify import Report
@@ -170,7 +170,7 @@ def _nodes(tree: ast.Module) -> dict[str, FunctionNode]:
 
 
 def _guesses(src: SourceFile, typed: TypedModule, report: Report, added: int) -> list[_Guess]:
-    nodes = _nodes(ast.parse(src.text))
+    nodes = _nodes(parse(src))
     fields = {n: {f.name: f.ty for f in r.fields} for n, r in typed.module.records.items()}
     written = typed.module.written
     if report.function not in nodes:

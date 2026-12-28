@@ -52,10 +52,10 @@ def less(stock: dict[str, int], order: Order) -> dict[str, int]:
     rest = clone(stock)
     for line, n in zip(order.lines, order.granted, strict=True):
         if SPEC:
-            invariant(all(m == stock.get(sku, 0) - sum(k for d, k in done(zip(order.lines, order.granted, strict=True)) if d.sku == sku)
-                          for sku, m in rest.items()))
+            taken = done(zip(order.lines, order.granted, strict=True))
+            invariant(all(m == stock.get(sku, 0) - sum(k for d, k in taken if d.sku == sku) for sku, m in rest.items()))
             invariant(all(sku in stock or any(line.sku == sku for line in order.lines) for sku in rest))
-            invariant(all(sku in rest for sku in stock) and all(d.sku in rest for d, _ in done(zip(order.lines, order.granted, strict=True))))
+            invariant(all(sku in rest for sku in stock) and all(d.sku in rest for d, _ in taken))
         rest[line.sku] = rest.get(line.sku, 0) - n
     return rest
 
@@ -160,6 +160,7 @@ class Book:
             ensures(self.orders == old(self.orders) | {name: replace(old(self.orders)[name], state=State.SHIPPED)})
             ensures(all(n == old(self.shelf).get(sku, 0) - old(self.orders)[name].holds(sku) for sku, n in self.shelf.items()))
             ensures(all(sku in self.shelf for sku in old(self.shelf)))
+            ensures(all(sku in old(self.shelf) or any(line.sku == sku for line in old(self.orders)[name].lines) for sku in self.shelf))
         order = self.orders[name]
         self.shelf = less(self.shelf, order)
         self.held = less(self.held, order)

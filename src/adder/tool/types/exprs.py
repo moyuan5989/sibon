@@ -1070,6 +1070,8 @@ class Expressions:
         if fn.ghost and not self.ghost:
             self.report("S424", expr, f"a call of the lemma `{fn.name}` belongs in a proof block: write `if SPEC:` above it" if fn.lemma else
                         f"the ghost function `{fn.name}` can only be used in specifications and proofs")
+        if fn.invariant and not self.ghost:
+            self.report("S424", expr, f"the class invariant `{fn.name}` can only be used in specifications and proofs")
         if fn.raises and self.in_finally:
             self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "
                                       f"one in flight")
@@ -1264,8 +1266,8 @@ class Expressions:
                               want: Ty | None) -> Ty:
         if not fn.supported:
             return UNKNOWN
-        if fn.effect or any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or fn.ghost and not self.ghost:
-            reason = "has an effect" if fn.effect else "is a lemma" if fn.lemma else "is a ghost function" if fn.ghost and not self.ghost \
+        if fn.effect or any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or (fn.ghost or fn.invariant) and not self.ghost:
+            reason = "has an effect" if fn.effect else "is a lemma" if fn.lemma else "is part of a specification" if (fn.ghost or fn.invariant) and not self.ghost \
                 else "declares an exception" if fn.raises \
                 else "has a precondition" if fn.partial else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
@@ -1697,7 +1699,9 @@ class Expressions:
             self.in_old = saved
             return ty
         if not any(ast.dump(arg) == ast.dump(loop) for loop in self.iterated):
-            self.report("S424", expr, "`done(...)` takes exactly the expression that an enclosing `for` iterates over")
+            known = " or ".join(f"`done({self.text(loop)})`" for loop in self.iterated)
+            self.report("S424", expr, "`done(...)` takes exactly the expression that an enclosing `for` iterates over"
+                                      + (f", so here it is {known}" if known else "; there is no such loop here"))
         elem = self.iterable(arg)
         return STR if self.expr_types.get(arg) == STR else TupleOf(elem)
 

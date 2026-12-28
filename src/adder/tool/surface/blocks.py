@@ -6,6 +6,7 @@ from collections.abc import Iterable, Sequence
 from typing import TypeGuard
 
 from adder.tool.source import SourceFile
+from adder.tool.surface.definitions import Definition, Problem, check_names, definition_of, expand
 from adder.tool.surface.names import CONTRACT_CLAUSES, LOOP_CLAUSES
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -15,32 +16,57 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def parse(src: SourceFile) -> ast.Module:
-    """The file, in which no block has both clauses and proof steps.
+    """The file, in which no block has both clauses and proof steps, and no clause uses a name for an expression.
 
     The first block of a function or a loop can go on with proof steps after its clauses. They become a block of their
     own, so that everything that reads the tree sees one form.
     """
+    return parse_and_check(src)[0]
+
+
+def parse_and_check(src: SourceFile) -> tuple[ast.Module, list[Problem]]:
+    """The same, and what is wrong with the names for expressions."""
     tree = ast.parse(src.text, filename=src.path, feature_version=(3, 15))
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            _split(node.body, 1 if has_docstring(node.body) else 0, CONTRACT_CLAUSES)
-        elif isinstance(node, (ast.For, ast.While)):
-            _split(node.body, 0, LOOP_CLAUSES)
-    return src.assemble(tree)
+    found: list[Definition] = []
+    problems: list[Problem] = []
+    for function in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        _split(function.body, 1 if has_docstring(function.body) else 0, CONTRACT_CLAUSES, function, found, problems)
+        for loop in [n for n in ast.walk(function) if isinstance(n, (ast.For, ast.While))]:
+            _split(loop.body, 0, LOOP_CLAUSES, function, found, problems)
+    check_names(tree, found, problems)
+    return src.assemble(tree), problems
 
 
-def _split(body: list[ast.stmt], at: int, clauses: frozenset[str]) -> None:
+def _split(body: list[ast.stmt], at: int, clauses: frozenset[str], function: ast.AST, found: list[Definition], problems: list[Problem]) -> None:
     first = body[at] if at < len(body) else None
     if first is None or not is_spec_block(first) or first.orelse:
         return
-    count = next((i for i, s in enumerate(first.body) if not is_clause(s, clauses)), len(first.body))
-    if 0 < count < len(first.body):
-        steps = first.body[count:]
-        rest = ast.copy_location(ast.If(ast.copy_location(ast.Name("SPEC", ast.Load()), first.test), steps, []), steps[0])
-        rest.end_lineno, rest.end_col_offset = first.end_lineno, first.end_col_offset
+    count = 0
+    for i, stmt in enumerate(first.body):
+        if is_clause(stmt, clauses):
+            count = i + 1
+        elif definition_of(stmt) is None:
+            break
+    if count == 0:
+        return
+    end = first.body[count - 1]
+    steps = len(first.body) - count
+    if any(not is_clause(s, clauses) for s in first.body[:count]):
+        kept = first.body[count:]
+        first.body = first.body[:count]
+        first.body.append(ast.If(first.test, kept, []))         # a proof step can use the names too
+        expand(first, function, found, problems)
+        rest = first.body.pop()
+        assert isinstance(rest, ast.If)
+        first.body += rest.body
+        count = len(first.body) - steps
+    if steps:
+        proof = first.body[count:]
+        block = ast.copy_location(ast.If(ast.copy_location(ast.Name("SPEC", ast.Load()), first.test), proof, []), proof[0])
+        block.end_lineno, block.end_col_offset = first.end_lineno, first.end_col_offset
         del first.body[count:]
-        first.end_lineno, first.end_col_offset = first.body[-1].end_lineno, first.body[-1].end_col_offset
-        body.insert(at + 1, rest)
+        first.end_lineno, first.end_col_offset = end.end_lineno, end.end_col_offset
+        body.insert(at + 1, block)
 
 
 def is_clause(stmt: ast.stmt, names: frozenset[str]) -> bool:

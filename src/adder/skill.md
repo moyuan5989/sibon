@@ -154,12 +154,14 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   value there: `done(xs)` has the elements so far, as in `for x in xs:` with `invariant(total == sum(done(xs)))`.
   It is a tuple, or a `str` if the loop goes through a text.
 - Proof steps can follow the clauses in the same block. No clause may come after a proof step.
+- `paid = [o for o in orders if o.paid]` above the clauses of a block names an expression for them, in the state that each
+  clause speaks about. Use a name that means nothing else in the function or the module.
 - Any other `if SPEC:` block is a proof block: ghost assignments to fresh names, `assert`,
   `assume`, lemma calls. It may not return, raise, break, await or assign a
   variable the executable code uses.
 - That two sequences have the same elements often needs a split: after `assert xs == xs[:i] + (xs[i], xs[i + 1]) + xs[i + 2:]`
   the checker proves `sorted(xs[:i] + (xs[i + 1], xs[i]) + xs[i + 2:]) == sorted(xs)`.
-- A `@ghost` function is a definition for specifications and proofs: executable code cannot call it. If a contract
+- A `@ghost` function is a definition for specifications, `@invariant` methods and proofs: executable code cannot call it. If a contract
   uses one, write the computation yourself and prove that it agrees.
 - `SPEC` is only ever written as `if SPEC:`, with no `else`.
 
@@ -245,6 +247,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S134 | S | lambda in a gather_all generator captures the generator's variable | pass the value as an ordinary argument instead of capturing it |  |
 | S138 | S | decorator not in the subset | use only dataclass, mutating, invariant, ghost, lemma, opaque, transparent and trusted |  |
 | S139 | S | `Mut` parameter or `@mutating` self is rebound | the caller would not see the new object; use `xs.clear()` then `xs.extend(...)` | yes |
+| S140 | S | wrong name for an expression in a contract | a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else |  |
 | C201 | C | `== None` | `is None` | yes |
 | C202 | C | `zip` without `strict=True` | `zip(a, b, strict=True)` | yes |
 | C203 | C | `for`/`while` with `else` | use a flag variable or a helper function |  |

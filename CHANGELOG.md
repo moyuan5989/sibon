@@ -7,6 +7,9 @@
 - `async def`, `await`, and `gather` and `gather_all` from `adder.aio`, with proofs that hold for every schedule.
 - `calls(http.get)` in contracts and invariants: the calls of a method of a capability so far, with arguments, results and
   failures. A contract can say how often a function asks, with what, and that it reports success only after the answer.
+- An expression can get a name above the clauses that use it: `paid = [o for o in orders if o.paid]` in an `if SPEC:` block.
+- A class invariant is part of the specification: it can use `@ghost` functions and `implies`, and executable code can no
+  longer call it. `guarded` still checks it.
 - `Literal` and `NewType`.
 - `guarded` accepts async functions, and checks the answers of capabilities against their contracts.
 - The checker proves more about sums and comprehensions: after a change of one element, if nothing was selected, over `zip`,

@@ -79,7 +79,8 @@ def field_hints(record: type) -> dict[str, Any]:
 @cache
 def invariants(record: type) -> list[Callable[[Any], bool]]:
     """The `@invariant` methods of a class."""
-    return [m for m in vars(record).values() if getattr(m, "__adder_invariant__", False)]
+    from adder.tool.replay.origin import runnable
+    return [runnable(m) for m in vars(record).values() if getattr(m, "__adder_invariant__", False)]
 
 
 BARE = object()                                 # in `Annotated[C, BARE]`: an object whose own invariants need not hold

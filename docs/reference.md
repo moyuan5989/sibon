@@ -92,6 +92,7 @@ class Stack:
 ```
 
 A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for every object that a caller can see.
+It is part of the specification: it can use `@ghost` functions, and executable code cannot call it.
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
 end.
@@ -408,6 +409,27 @@ the calls of a method of a capability so far,
 
 A `while` loop needs `decreases`. A recursive function needs it only if its arguments do not get smaller by themselves:
 parts of a record, `xs[1:]` and `n - 1` are recognized. The measure of a tree, a list or a text is the number of its parts.
+
+An expression that several clauses use can get a name above them:
+
+```python
+# adder: 2027
+from adder import SPEC, Mut, ensures, old, raises
+
+
+def drop_last(xs: Mut[list[int]]) -> int:
+    if SPEC:
+        before = old(xs)
+        ensures(lambda r: before == xs + [r])
+        ensures(len(xs) == len(before) - 1)
+        raises(IndexError, len(xs) == 0)
+    if len(xs) == 0:
+        raise IndexError()
+    return xs.pop()
+```
+
+The name stands for the expression, in the state that each clause speaks about. It is not a variable, and nothing else in
+the function or the module can have the same name.
 
 ### Proof steps
 

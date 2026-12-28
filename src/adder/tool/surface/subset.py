@@ -15,7 +15,7 @@ from importlib import import_module
 from adder.tool.diag import Diagnostic, Edit, Fix
 from adder.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from adder.tool.surface import fixes
-from adder.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse
+from adder.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
 from adder.tool.surface.names import (
     ADDER_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
@@ -34,7 +34,7 @@ def check_source(src: SourceFile) -> list[Diagnostic]:
     """All syntax-level diagnostics for one file. The caller has established it is an Adder file."""
     edition = src.edition
     try:
-        tree = parse(src)
+        tree, problems = parse_and_check(src)
     except SyntaxError as err:
         return [_syntax_error(src, err)]
     if edition not in KNOWN_EDITIONS:
@@ -42,6 +42,8 @@ def check_source(src: SourceFile) -> list[Diagnostic]:
         return [Diagnostic("X002", span or Span(src.path, 1, 1, 1, 1),
                            f"edition `{edition}` is not known; this checker knows {', '.join(sorted(KNOWN_EDITIONS))}")]
     checker = SubsetChecker(src, tree)
+    for problem in problems:
+        checker.report("S140", problem.node, problem.message)
     checker.run()
     if not checker.diags:
         # The compiler reports what the parser does not, such as `break` outside a loop. Nothing is executed.
@@ -183,8 +185,12 @@ class SubsetChecker:
         fn = self.enclosing_function(node)
         return fn is not None and any(_decorator_name(d) in ("ghost", "lemma") for d in fn.decorator_list)
 
+    def in_invariant(self, node: ast.AST) -> bool:
+        fn = self.enclosing_function(node)
+        return fn is not None and any(_decorator_name(d) == "invariant" for d in fn.decorator_list)
+
     def in_spec(self, node: ast.AST) -> bool:
-        return self.spec_block(node) is not None or self.in_ghost_function(node)
+        return self.spec_block(node) is not None or self.in_ghost_function(node) or self.in_invariant(node)
 
     def locally_bound(self, node: ast.Name) -> bool:
         """Is this name bound by an enclosing comprehension or lambda (a scope of its own)?"""

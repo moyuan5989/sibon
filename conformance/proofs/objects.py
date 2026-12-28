@@ -5,7 +5,7 @@ from typing import Annotated
 
 from annotated_types import Ge
 
-from adder import SPEC, Mut, Own, clone, decreases, done, ensures, invariant, mutating, old, raises, requires
+from adder import SPEC, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, mutating, old, raises, requires
 
 type Nat = Annotated[int, Ge(0)]
 
@@ -349,3 +349,43 @@ class Shelf:
     @mutating
     def extend(self, n: int) -> None:
         self.limit += n
+
+
+@ghost
+def worth(coins: tuple[int, ...]) -> int:
+    return sum(c for c in coins if c > 0)
+
+
+@dataclass(slots=True)
+class Purse:
+    """The invariant uses a function that only specifications can call."""
+    coins: list[int] = field(default_factory=list[int])
+    total: int = 0
+
+    @invariant
+    def counted(self) -> bool:
+        return self.total == worth(tuple(self.coins)) and implies(len(self.coins) == 0, self.total == 0)
+
+    @mutating
+    def put(self, coin: int) -> None:
+        if SPEC:
+            before = old(self.coins)
+            ensures(self.coins == before + [coin])
+            ensures(self.total >= worth(tuple(before)))
+        self.coins.append(coin)
+        if coin > 0:
+            self.total += coin
+
+
+def collect(purse: Mut[Purse], coins: list[int]) -> None:
+    if SPEC:
+        before = old(purse.coins)
+        ensures(purse.coins == before + coins)
+    for coin in coins:
+        if SPEC:
+            so_far = done(coins)
+            added = len(so_far)
+            invariant(purse.coins == old(purse.coins) + list(so_far))
+            invariant(len(purse.coins) == len(old(purse.coins)) + added)
+            assert added <= len(coins)
+        purse.put(coin)

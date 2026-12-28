@@ -106,6 +106,8 @@ _ALL: tuple[Rule, ...] = (
          "use only dataclass, mutating, invariant, ghost, lemma, opaque, transparent and trusted"),
     Rule("S139", "S", "`Mut` parameter or `@mutating` self is rebound",
          "the caller would not see the new object; use `xs.clear()` then `xs.extend(...)`", autofix=True),
+    Rule("S140", "S", "wrong name for an expression in a contract",
+         "a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else"),
     # --- clarity ----------------------------------------------------------------------------------
     Rule("C201", "C", "`== None`", "`is None`", autofix=True),
     Rule("C202", "C", "`zip` without `strict=True`", "`zip(a, b, strict=True)`", autofix=True),

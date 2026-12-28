@@ -169,7 +169,7 @@ class Checker(Expressions):
         self.local_types[fn.name] = self.declared
         if fn.trusted:
             return
-        self.ghost = fn.ghost
+        self.ghost = fn.ghost or fn.invariant
         self.old_allowed = fn.lemma
         falls_through = self.block(body)
         self._check_capabilities(fn)

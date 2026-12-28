@@ -27,13 +27,14 @@ def packing(order: Order) -> tuple[tuple[str, int], ...]:
         ensures(lambda parts: all(n > 0 for _, n in parts))
         ensures(lambda parts: all(sum(n for sku, n in parts if sku == line.sku) == amount(order.lines, order.granted, line.sku)
                                   for line in order.lines))
+        ensures(lambda parts: all(any(line.sku == sku for line in order.lines) for sku, _ in parts))
     parts: tuple[tuple[str, int], ...] = ()
     for line, n in zip(order.lines, order.granted, strict=True):
         if SPEC:
+            packed = done(zip(order.lines, order.granted, strict=True))
             invariant(all(k > 0 for _, k in parts))
-            invariant(all(sum(k for sku, k in parts if sku == d.sku)
-                          == sum(k for e, k in done(zip(order.lines, order.granted, strict=True)) if e.sku == d.sku)
-                          for d in order.lines))
+            invariant(all(any(d.sku == sku for d in order.lines) for sku, _ in parts))
+            invariant(all(sum(k for sku, k in parts if sku == d.sku) == sum(k for e, k in packed if e.sku == d.sku) for d in order.lines))
         if n > 0:
             parts += ((line.sku, n),)
     return parts
@@ -42,16 +43,18 @@ def packing(order: Order) -> tuple[tuple[str, int], ...]:
 def ship(book: Mut[Book], warehouse: Mut[Warehouse], name: str, attempts: int) -> bool:
     """Whether the order is on its way. If the warehouse does not answer, the order stays reserved."""
     if SPEC:
-        raises(UnknownOrder, name not in book.orders, then=book == old(book) and len(calls(warehouse.dispatch)) == 0)
+        sent = calls(warehouse.dispatch)
+        order_before = old(book).orders[name]
+        raises(UnknownOrder, name not in book.orders, then=book == old(book) and len(sent) == 0)
         raises(Closed, name in book.orders and book.orders[name].state == State.CANCELLED,
-               then=book == old(book) and len(calls(warehouse.dispatch)) == 0)
-        ensures(lambda sent: sent == (book.orders[name].state == State.SHIPPED))
-        ensures(lambda sent: sent or book == old(book))
-        ensures(implies(old(book).orders[name].state == State.SHIPPED, book == old(book)))
+               then=book == old(book) and len(sent) == 0)
+        ensures(lambda gone: gone == (book.orders[name].state == State.SHIPPED))
+        ensures(lambda gone: gone or book == old(book))
+        ensures(implies(order_before.state == State.SHIPPED, book == old(book)))
         ensures(all(o == old(book).orders[k] for k, o in book.orders.items() if k != name))
-        ensures(len(calls(warehouse.dispatch)) <= max(0, attempts))
-        ensures(all(c.args == (name, packing(old(book).orders[name])) for c in calls(warehouse.dispatch)))
-        ensures(lambda sent: sent == (old(book).orders[name].state == State.SHIPPED or any(c.ok for c in calls(warehouse.dispatch))))
+        ensures(len(sent) <= max(0, attempts))
+        ensures(all(c.args == (name, packing(order_before)) for c in sent))
+        ensures(lambda gone: gone == (order_before.state == State.SHIPPED or any(c.ok for c in sent)))
     order = book.order(name)
     match order.state:
         case State.CANCELLED:
@@ -63,9 +66,10 @@ def ship(book: Mut[Book], warehouse: Mut[Warehouse], name: str, attempts: int) -
     parts = packing(order)
     for _ in range(attempts):
         if SPEC:
+            failed = calls(warehouse.dispatch)
             invariant(book == old(book))
-            invariant(len(calls(warehouse.dispatch)) == len(done(range(attempts))))
-            invariant(all(not c.ok and c.args == (name, parts) for c in calls(warehouse.dispatch)))
+            invariant(len(failed) == len(done(range(attempts))))
+            invariant(all(not c.ok and c.args == (name, parts) for c in failed))
         try:
             warehouse.dispatch(name, parts)
         except Unavailable:

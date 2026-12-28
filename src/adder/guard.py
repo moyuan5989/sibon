@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import sys
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import fields, is_dataclass
@@ -21,10 +20,8 @@ from typing import Any
 from adder import Mut, Own, clone
 from adder.errors import BrokenContract
 from adder.tool.replay.contract import Contract, shown
-from adder.tool.replay.instrument import define_ghosts, functions
+from adder.tool.replay.origin import origin
 from adder.tool.replay.values import broken, capability_of, confusable, conforms, methods_of, type_arguments
-from adder.tool.source import SourceFile
-from adder.tool.surface.blocks import parse
 
 
 __all__ = ["BrokenContract", "guarded"]
@@ -121,18 +118,10 @@ def _checked(capability: type) -> Callable[[Any], Any]:
 
 def _contract(function: Callable[..., Any]) -> Contract:
     name = getattr(function, "__qualname__", repr(function))
-    module = sys.modules.get(getattr(function, "__module__", ""))
-    if module is None or not inspect.isfunction(function):
+    found = origin(function)
+    if found is None or name not in found.nodes:
         raise TypeError(f"{name} is not a function of an Adder module")
-    lines, _ = inspect.findsource(function)
-    src = SourceFile(module.__file__ or module.__name__, "".join(lines))
-    tree = parse(src)
-    node = functions(tree).get(name)
-    if src.edition is None or node is None:
-        raise TypeError(f"{name} is not a function of an Adder module")
-    namespace = dict(module.__dict__)
-    define_ghosts(tree, src.path, namespace)
-    return Contract(src, name, node, namespace)
+    return Contract(found.src, name, found.nodes[name], found.namespace)
 
 
 def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exception | None]:
