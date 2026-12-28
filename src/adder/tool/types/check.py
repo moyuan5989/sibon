@@ -18,7 +18,7 @@ from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, 
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
-    Unknown, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
+    Unknown, Var, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -288,7 +288,7 @@ class Checker(Expressions):
         with self.specification(old=False):
             for arg in call.args:
                 ty = self.infer(arg)
-                if ty in (BOOL, NONE) or isinstance(ty, (Fn, Cap, Choice)):
+                if ty in (BOOL, NONE) or isinstance(ty, (Fn, Cap, Choice)) or any(isinstance(t, Var) for t in members(ty)):
                     self.report("S410", arg, f"a measure is an integer or a value that has parts, not `{show(ty)}`")
 
     def _loop_specification(self, loop: LoopNode) -> list[ast.stmt]:

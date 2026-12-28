@@ -13,7 +13,7 @@ from typing import Annotated, NewType, Protocol
 
 from annotated_types import Ge
 
-from adder import SPEC, Capability, Mut, decreases, ensures, ghost, invariant, mutating, old, requires
+from adder import SPEC, Capability, Mut, decreases, ensures, ghost, invariant, lemma, mutating, old, requires
 
 UserId = NewType("UserId", int)
 
@@ -52,6 +52,8 @@ def verdicts(text: str) -> dict[str, str]:
     ("S407", "def f(s: Stack[list[int]]) -> int:\n    return 0"),
     ("S407", "def f(s: Stack[Stack[int]]) -> int:\n    return 0"),
     ("C408", "def f() -> int:\n    s = Stack()\n    return len(s.items)"),
+    ("S403", "@dataclass(frozen=True, slots=True)\nclass Tag[T]:\n    v: T\n    T: int"),
+    ("S410", "def f[T](x: T, n: int) -> int:\n    if SPEC:\n        decreases(x, n)\n    return 0"),
     ("S410", "def f(p: Pair[int, str]) -> Pair[str, int]:\n    return p"),
     ("S410", "def f() -> Pair[int, str]:\n    return Pair('a', 1)"),
     ("S410", "def f() -> Pair[int, str]:\n    return Pair[str, int]('a', 1)"),
@@ -232,3 +234,78 @@ class Counted[T]:
 """)
     report = next(r for r in prove(src) if r.function == "Counted.pop")
     assert report.open[0].goal.text == "ValueError is not declared by `raises`"
+
+
+# One proof stands for all types. So a call for another type has to be smaller in the measure of that proof, in which a
+# value of type `T` has no size, even if it is a number or has parts in the call.
+@pytest.mark.parametrize("name, code", [
+    ("never", """
+@lemma
+def never[T](x: T, n: int) -> None:
+    if SPEC:
+        requires(n >= 0)
+        ensures(1 == 2)
+    never(-1, n + 1)
+"""),
+    ("never", """
+@lemma
+def never[T](x: T, n: int) -> None:
+    if SPEC:
+        requires(n >= 9)
+        ensures(1 == 2)
+    never("abc", n + 1)
+"""),
+    ("Box.loop", """
+@dataclass(frozen=True, slots=True)
+class Box[T]:
+    v: T
+
+    def loop(self, n: int) -> int:
+        if SPEC:
+            requires(n > 4)
+            ensures(lambda r: r > 0 and r < 0)
+        return Box("abc").loop(n + 1)
+"""),
+    ("start", """
+@dataclass(frozen=True, slots=True)
+class Box[T]:
+    v: T
+
+
+@lemma
+def start(t: tuple[int, ...], n: int) -> None:
+    if SPEC:
+        requires(len(t) > 2 and n > 9)
+        ensures(1 == 2)
+    again(Box(t[2:]), n + 100)
+
+
+@lemma
+def again[T](b: Box[T], n: int) -> None:
+    if SPEC:
+        requires(n > 9)
+        ensures(1 == 2)
+    start((1, 2, 3), n - 1)
+"""),
+])
+def test_recursion_for_another_type_needs_a_smaller_measure(name: str, code: str) -> None:
+    assert verdicts(code)[name] != "proved"
+
+
+def test_many_copies_of_a_class_are_an_error_and_not_a_hang() -> None:
+    found = check(source("""
+@dataclass(frozen=True, slots=True)
+class Both[T]:
+    v: T
+
+    def left(self) -> Both[Pair[T, int]]:
+        return Both(Pair(self.v, 1))
+
+    def right(self) -> Both[Pair[int, T]]:
+        return Both(Pair(1, self.v))
+
+
+def f(b: Both[int]) -> int:
+    return b.v
+"""))
+    assert any("must not grow" in d.message for d in found)

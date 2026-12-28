@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal
 from annotated_types import Ge, Le
-from adder import SPEC, Mut, Own, ensures, invariant, mutating, old, raises, requires
+from adder import SPEC, Mut, Own, decreases, ensures, invariant, lemma, mutating, old, raises, requires
 from adder.aio import gather, gather_all
 """
 
@@ -393,5 +393,40 @@ class Cell:
     return sample(rng, definitions, start, action, read, before)
 
 
+def another_type(rng: random.Random) -> str:
+    """A generic lemma or method that uses itself, often for another type. If its recursion has no end, what it says is
+    false, and then `f` does not return what its contract says."""
+    ends = rng.random() < 0.3
+    step = rng.choice(("n - 1", "n // 2")) if ends else rng.choice(("n + 1", "n + 100", "n"))
+    least = rng.choice((1, 5))
+    says = f"n >= {least}" if ends else "n < 0"
+    stop = f"if n // 2 < {least}:\n    return\n" if ends else ""
+    x = rng.choice(("x", "-1", "n", '"abc"', "(n, n)", "Box(n)", "Box(x)"))
+    measure = rng.choice(("", "", "", "\n    decreases(n)", "\n    decreases((x,), n)"))
+    definitions = HEADER + """
+
+@dataclass(frozen=True, slots=True)
+class Box[T]:
+    v: T
+"""
+    start = rng.choice(("0", "True", '"a"', "(1, 2)"))
+    method = rng.random() < 0.4
+    if method:
+        x, measure = x.replace("(x)", "(self.v)") if x != "x" else "self.v", measure.replace("(x,)", "(self.v,)")
+    contract = f"if SPEC:\n    requires(n >= {least}){measure}\n    ensures("
+    if method:
+        stop = stop.replace("return", "return 0")
+        body = f"{contract}lambda r: r == 0 and {says})\n{stop}return Box({x}).g({step})\n"
+        definitions += "\n" + block("def g(self, n: int) -> int:\n" + block(body))
+        use = f"assert Box({start}).g({least}) == 0"
+    else:
+        first = rng.random() < 0.7
+        body = f"{contract}{says})\n{stop}g({f'{x}, {step}' if first else f'{step}, {x}'})\n"
+        definitions += f"\n\n@lemma\ndef g[T]({'x: T, n: int' if first else 'n: int, x: T'}) -> None:\n" + block(body)
+        use = f"g({f'{start}, {least}' if first else f'{least}, {start}'})"
+    result = 0 if ends else 1
+    return definitions + f"\n\ndef f() -> int:\n    if SPEC:\n        ensures(lambda r: r == {result})\n        {use}\n    return 0\n"
+
+
 def program(rng: random.Random) -> str:
-    return rng.choice((overlap, overlap, indexed, moved, moved, children, refined, refined, defaults, callback, callback))(rng)
+    return rng.choice((overlap, overlap, indexed, moved, moved, children, refined, refined, defaults, callback, callback, another_type, another_type))(rng)

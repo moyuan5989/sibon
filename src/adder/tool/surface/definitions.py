@@ -13,6 +13,7 @@ import ast
 from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import cast
 
 from adder.tool.surface.names import BUILTIN_NAMES
 
@@ -79,10 +80,16 @@ class _Expand(ast.NodeTransformer):
         return deepcopy(self.value)
 
     def visit(self, node: ast.AST) -> ast.AST:
+        first = node.generators[0] if isinstance(node, COMPREHENSIONS) else None
+        source = first.iter if first is not None else None
+        if first is not None and source is not None:            # it is evaluated outside of the comprehension
+            source, first.iter = cast(ast.expr, self.visit(source)), ast.Constant(None)
         new = _bound_by(node)
         self.bound += new
         result: ast.AST = super().visit(node)
         del self.bound[len(self.bound) - len(new):]
+        if first is not None and source is not None:
+            first.iter = source
         return result
 
 

@@ -166,3 +166,21 @@ def kept(s: Stack[int]) -> Stack[int]:
     c = clone(s)
     c.push(0)
     return c
+
+
+def steps[T](x: T, n: int) -> int:
+    """It calls itself for another type."""
+    if SPEC:
+        requires(n >= 0)
+        ensures(lambda r: r == n)
+    if n == 0:
+        return 0
+    return 1 + steps("", n - 1) if n % 2 == 0 else 1 + steps(n, n - 1)
+
+
+def mapped[A, B](f: Callable[[A], B], xs: tuple[A, ...]) -> tuple[B, ...]:
+    if SPEC:
+        ensures(lambda r: len(r) == len(xs) and all(r[i] == f(xs[i]) for i in range(len(xs))))
+    if len(xs) == 0:
+        return ()
+    return (f(xs[0]),) + mapped(f, xs[1:])

@@ -12,6 +12,7 @@ The checker reports these with `U001` and says what to write instead.
 | `with`, `async with` | keep resources in ordinary Python, and pass a capability in |
 | implementing or wrapping a capability | implement it in ordinary Python |
 | `Mut` and `Own` arguments, `gather` and `gather_all` inside `gather_all` | an async function that returns the new values, or that contains the inner `gather` |
+| a generic class with a method that returns it for a larger type, such as `Seq[Pair[int, T]]` in `Seq[T]` | a function outside of the class |
 | `Protocol` without `Capability`, generic methods, exception classes and capabilities, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
 | `bytes`, `frozendict` | `tuple[int, ...]`, a tuple of pairs |
 | `NewType` of other types than `int` and `str` | a frozen data class with one field |

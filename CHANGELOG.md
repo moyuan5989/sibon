@@ -27,6 +27,8 @@
 - Fixed: in a union such as `int | Annotated[int, Ge(5)]`, the condition was assumed for every `int`, so false contracts could
   be proved. Such unions are now rejected with `S405`.
 - Fixed: more programs for which a false contract could be proved.
+  - A generic function that calls itself for another type, where the measure of the call was compared with a different one.
+    `decreases(x)` with `x: T` is now `S410`.
   - A view of an element (`row = grid[i]`) passed together with an element that the call changes (`grid[j]`). Now `S503`.
   - A method of an element as an argument (`grid[i].count`) beside an element that the call changes.
   - A method that changes its object, or a function with keyword-only parameters, as a function value. Now `S417`.

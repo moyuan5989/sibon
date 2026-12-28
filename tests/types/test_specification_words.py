@@ -73,3 +73,12 @@ def test_done_names_the_right_expression() -> None:
                  "            invariant(n == len(done(xs)))\n        n += 1\n    return n\n")
     (diag,) = check(src)
     assert diag.code == "S424" and "so here it is `done(range(len(xs)))`" in diag.message
+
+
+def test_the_first_source_of_a_comprehension_is_outside_of_it() -> None:
+    src = source("def f(xs: list[int], x: int) -> list[int]:\n    if SPEC:\n        near = [y for y in xs if y > x]\n"
+                 "        ensures(lambda r: r == near and all(x == x for x in near))\n    return [y for y in xs if y > x]\n")
+    assert check(src) == [] and {r.verdict for r in prove(src, ["f"])} == {"proved"}
+    inner = source("def f(xs: list[int], x: int) -> int:\n    if SPEC:\n        near = [y for y in xs if y > x]\n"
+                   "        ensures(all(y in near for x in xs for y in near))\n    return 0\n")
+    assert {d.code for d in check(inner)} == {"S140"}

@@ -1105,7 +1105,7 @@ class Expressions:
                     own = self.module.functions.get(arg.id) if isinstance(arg, ast.Name) and not self.is_variable(arg.id) else None
                     if own is not None and own.types == ():
                         solution.match(want, Fn(tuple(p.ty for p in own.params), own.result))
-                    elif not any(parameters(p) & {*variables} for p in params):
+                    elif not any((parameters(p) & {*variables}) - known.keys() for p in want.params):
                         solution.match(want.result, self.function_value(arg, params, None))
         return solution, unknown
 

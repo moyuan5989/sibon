@@ -446,6 +446,7 @@ the calls of a method of a capability so far,
 
 A `while` loop needs `decreases`. A recursive function needs it only if its arguments do not get smaller by themselves:
 parts of a record, `xs[1:]` and `n - 1` are recognized. The measure of a tree, a list or a text is the number of its parts.
+A value of type `T` has no measure, because a generic function is proved once for all types.
 
 An expression that several clauses use can get a name above them:
 

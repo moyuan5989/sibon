@@ -146,13 +146,19 @@ class Context:
         return callee in self._cycles.get(caller, ())
 
     def measure(self, executor: Executor, name: str, given: Mapping[str, Val]) -> tuple[Term, ...] | None:
-        """What gets smaller with every recursive call. By default: the sizes of the arguments, and then the integers."""
+        """What gets smaller with every recursive call. By default: the sizes of the arguments, and then the integers.
+
+        The proof of a generic function stands for all its instances. So the parts of the measure depend on the declared
+        types only, also in a call of an instance, where a value of type `T` can have a size or be an integer. Sizes are the
+        ones in the instance: they are never smaller than those in the proof, in which a value of type `T` has the size 0.
+        """
         stated = self.contract(name).decreases
         if stated:
             return tuple(self.weight(executor.meaning(f, given, given)) for f in stated)
-        values = list(given.values())
-        sized = [v for v in values if varies(self.theory, v.term.sort)]
-        return tuple(self.weight(v) for v in (*sized, *(v for v in values if v.ty == INTEGER))) or None
+        fn = self.functions[name]
+        declared = {p.name: p.ty for p in self.functions[fn.origin or name].params}
+        sized = [n for n in given if varies(self.theory, self.theory.sort(declared[n]))]
+        return tuple(self.weight(given[n]) for n in (*sized, *(n for n in given if declared[n] == INTEGER))) or None
 
     def weight(self, value: Val) -> Term:
         return value.term if value.ty == INTEGER else size(self.theory, value.term)

@@ -59,6 +59,7 @@ METHOD_DECORATORS = frozenset({"mutating", "invariant"})
 
 
 LONGEST_INSTANCE = 300          # the length of its name
+MOST_INSTANCES = 64             # of one class
 type Message = tuple[str, ast.AST, str, Fix | None]
 
 
@@ -542,6 +543,8 @@ class Collector:
                 ty = UNKNOWN
             if node.name in self.module.exceptions and name in EXCEPTION_ATTRIBUTES:
                 self.report("S403", stmt, f"every exception already has an attribute `{name}`; use another field name")
+            if any(isinstance(p, ast.TypeVar) and p.name == name for p in node.type_params):
+                self.report("S403", stmt, f"the field `{name}` hides the type parameter `{name}`; use another field name")
             if any(f.name == name for f in fields):
                 self.report("S404", stmt, f"the field `{name}` is declared twice")
             if stmt.value is None and any(f.has_default for f in fields):
@@ -557,10 +560,11 @@ class Collector:
     def class_for(self, info: RecordInfo, types: tuple[Ty, ...], where: ast.AST) -> Ty:
         """The type `Stack[int]`. Its class is a copy of `Stack`, whose proof covers it."""
         ty = info.ty.of(types)
-        if len(ty.name) > LONGEST_INSTANCE:
+        known = ty.name in self.module.records
+        if len(ty.name) > LONGEST_INSTANCE or not known and sum(r.ty.cls == info.name for r in self.module.records.values()) > MOST_INSTANCES:
             self.reporter.later(where, f"`{info.name}` for a type of this size", "its type arguments must not grow from one use to the next")
             return UNKNOWN
-        if ty.name not in self.module.records:
+        if not known:
             self.module.records[ty.name] = RecordInfo(ty.name, info.node, (), info.mutable, types=types, params=info.params)
             self._open.append((where, ty.name))
             if self._ready:
