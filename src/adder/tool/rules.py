@@ -47,7 +47,7 @@ _ALL: tuple[Rule, ...] = (
          "use trace(...) for debugging output, or take a capability parameter", autofix=True),
     Rule("S108", "S", "`SPEC` used outside `if SPEC:`",
          "import SPEC from adder under its own name and use it only as `if SPEC:` without `else`"),
-    Rule("S109", "S", "a builtin name is shadowed", "choose another name"),
+    Rule("S109", "S", "a name of the language is shadowed", "choose another name"),
     Rule("S110", "S", "`global`, `nonlocal` or `del`",
          "pass state as a Mut parameter; let a name go out of scope instead of deleting it"),
     Rule("S111", "S", "`is` compares identity", "use `==`; `is` is only for `None`", autofix=True),

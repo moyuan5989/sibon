@@ -145,6 +145,10 @@ def members(ty: Ty) -> tuple[Ty, ...]:
     return () if isinstance(ty, Never) else (ty,)
 
 
+def has_capability(ty: Ty) -> bool:
+    return any(isinstance(m, Cap) or isinstance(m, TupleFix) and any(map(has_capability, m.items)) for m in members(ty))
+
+
 def union(parts: Iterable[Ty]) -> Ty:
     """The union of `parts`, flattened and without repetitions. Unknown absorbs the rest."""
     flat: list[Ty] = []

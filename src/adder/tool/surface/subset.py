@@ -64,6 +64,14 @@ def _names_in_target(target: ast.expr) -> Iterator[ast.Name]:
             yield node
 
 
+def _can_be_called(node: ast.AST) -> bool:
+    """Whether what a node defines could be called by its name."""
+    if isinstance(node, ast.arg):
+        head = node.annotation.value if isinstance(node.annotation, ast.Subscript) else node.annotation
+        return isinstance(head, ast.Name) and head.id == "Callable"
+    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or isinstance(node, ast.alias) and node.asname is not None
+
+
 def _pattern_names(pattern: ast.pattern) -> Iterator[str]:
     for node in ast.walk(pattern):
         if isinstance(node, ast.MatchAs) and node.name is not None:
@@ -1107,3 +1115,5 @@ class SubsetChecker:
             for name, where in names:
                 if name in BUILTIN_NAMES:
                     self.report("S109", where, f"`{name}` shadows a builtin")
+                elif name in ALL_CLAUSES | SPEC_ONLY_FUNCTIONS and _can_be_called(node):
+                    self.report("S109", where, f"`{name}(...)` is part of the language of specifications")

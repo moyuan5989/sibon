@@ -306,6 +306,9 @@ class Monitor:
         """`calls(c.m)`, unless the module has a function of its own with this name."""
         if function is not calls:
             return function(method)
+        frame = self.program.watched_frame(_frame(1))
+        if frame is not None and sum(frame.f_locals.get(p) is method.__self__ for p in self.program.watching.params) > 1:
+            raise Stop                                          # which of the parameters a call went through is not recorded
         return tuple(call for owner, name, call in self.made[start:] if owner is method.__self__ and name == method.__name__)
 
     def gather(self, *children: Awaitable[Any]) -> Awaitable[Any]:

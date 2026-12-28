@@ -1704,7 +1704,7 @@ class Expressions:
     def _history(self, arg: ast.expr) -> Ty:
         """`calls(warehouse.dispatch)`"""
         owner = self.declared.get(arg.value.id) if isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) \
-            and arg.value.id in self.modes else None
+            and arg.value.id in self.modes and not any(arg.value.id in scope for scope in self.scopes) else None
         if not isinstance(arg, ast.Attribute) or not isinstance(owner, Cap):
             self.report("S424", arg, "`calls(...)` takes a method of a capability parameter, as in `calls(http.get)`")
             return UNKNOWN

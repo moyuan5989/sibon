@@ -213,7 +213,7 @@ Generated from the checker's rule table (`adder rules --markdown`); do not edit 
 | S106 | S | double-underscore name | rename it; names starting with `__` cannot appear |  |
 | S107 | S | ambient authority | use trace(...) for debugging output, or take a capability parameter | yes |
 | S108 | S | `SPEC` used outside `if SPEC:` | import SPEC from adder under its own name and use it only as `if SPEC:` without `else` |  |
-| S109 | S | a builtin name is shadowed | choose another name |  |
+| S109 | S | a name of the language is shadowed | choose another name |  |
 | S110 | S | `global`, `nonlocal` or `del` | pass state as a Mut parameter; let a name go out of scope instead of deleting it |  |
 | S111 | S | `is` compares identity | use `==`; `is` is only for `None` | yes |
 | S112 | S | lambda outside an argument position | write the lambda directly as a call argument, or use a named top-level function |  |

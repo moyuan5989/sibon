@@ -49,6 +49,8 @@ REJECT: list[tuple[str, str, str]] = [
     ("S108", "from adder import SPEC, requires\ndef f(x: int) -> int:\n    if SPEC:\n        requires(x > 0)\n"
              "    else:\n        pass\n    return x\n", "else"),
     ("S109", "def f(list: int) -> int:\n    return list\n", "parameter shadows builtin"),
+    ("S109", "def done(x: int) -> int:\n    return x\n", "function named like a word of specifications"),
+    ("S109", "from collections.abc import Callable\ndef f(old: Callable[[int], int]) -> int:\n    return 1\n", "so is a function value"),
     ("S110", "def f() -> None:\n    global g\n", "global"),
     ("S110", "def f(x: int) -> None:\n    del x\n", "del"),
     ("S111", "def f(a: int, b: int) -> bool:\n    return a is b\n", "is"),

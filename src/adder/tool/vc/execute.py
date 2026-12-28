@@ -83,11 +83,6 @@ def _changed(fn: Function, args: Sequence[ir.Arg]) -> list[tuple[ir.Place, str]]
     return [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
 
 
-def _passed(fn: Function, args: Sequence[ir.Arg | int]) -> list[tuple[str, str]]:
-    """The capabilities that a call gets, and the parameters that stand for them."""
-    return [(a.place.root, p.name) for p, a in zip(fn.params, args, strict=True) if isinstance(p.ty, Cap) and isinstance(a, ir.Use)]
-
-
 class Executor:
     """`unfolding`: how often the functions whose definition is being built can still be unfolded."""
 
@@ -961,7 +956,7 @@ class Executor:
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         self.admit(fn, given, span)
-        return self.outcome(fn, given, _changed(fn, args), _passed(fn, args), asserts, span)
+        return self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span)
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
         """What a caller owes for these arguments."""
@@ -1010,6 +1005,16 @@ class Executor:
         return result
 
     # --- histories of calls, see `history.py` ---------------------------------------------------------------------------------
+
+    def passed(self, fn: Function, args: Sequence[ir.Arg | int]) -> list[tuple[str, str]]:
+        """The capabilities of this function that a call gets, and the parameters that stand for them there."""
+        found: list[tuple[str, str]] = []
+        for param, arg in zip(fn.params, args, strict=True):
+            if isinstance(param.ty, Cap):
+                if not isinstance(arg, ir.Use) or arg.place.path or arg.place.root not in self.entry:
+                    raise Unsupported("a capability that is not a parameter")
+                found.append((arg.place.root, param.name))
+        return found
 
     def segments(self, fn: Function, passed: Sequence[tuple[str, str]]) -> dict[str, Val]:
         """The calls that `fn` makes, under the names that its contract has for them. Nothing else is known about them."""
@@ -1085,7 +1090,7 @@ class Executor:
                     fn = self.context.functions[function]
                     given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
                     self.admit(fn, given, at)
-                    yield _Child(fn, given, _changed(fn, args), call.asserts, at, _passed(fn, args))
+                    yield _Child(fn, given, _changed(fn, args), call.asserts, at, self.passed(fn, args))
                 case ir.Each():
                     yield self.ready_for_each(call, at)
 
@@ -1126,7 +1131,7 @@ class Executor:
             return {p.name: shared[p.name] if p.name in shared else self.values.coerce(parts[p.name], p.ty) for p in fn.params}
 
         self.check_comprehension(call.elements, span, lambda: self.admit(fn, given(self.value(call.elements.parts[0])), span))
-        return _Child(fn, shared, (), call.asserts, span, _passed(fn, call.args), self.image(Lazy(call.elements, self.now.env)), given)
+        return _Child(fn, shared, (), call.asserts, span, self.passed(fn, call.args), self.image(Lazy(call.elements, self.now.env)), given)
 
     def outcome_for_each(self, child: _Child) -> Val:
         """What a contract says about the calls of one child is not used."""

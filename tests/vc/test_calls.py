@@ -210,3 +210,40 @@ def test_where_calls_belongs(clause: str, code: str) -> None:
 def test_calls_do_not_belong_in_executable_code() -> None:
     src = SourceFile("program.py", f"{CORPUS}\n\ndef f(bank: Mut[Bank]) -> int:\n    return len(calls(bank.pay))\n")
     assert [d.code for d in check(src)] == ["S123"]
+
+
+@pytest.mark.parametrize("body", [
+    "_ = (one if flag else other).rate()", "one = other\n    _ = one.rate()", "one, n = other, 1\n    _ = one.rate()",
+    "x = one if flag else None\n    if x is not None:\n        _ = x.rate()", "match one:\n        case x:\n            _ = x.rate()",
+    "asked(one if flag else other)",
+])
+def test_a_capability_keeps_its_name(body: str) -> None:
+    """Otherwise a proof would not know which parameter a call goes to."""
+    src = SourceFile("program.py", f"{CORPUS}\n\ndef asked(bank: Bank) -> None:\n    _ = bank.rate()\n\n\n"
+                                   f"def f(one: Bank, other: Bank, flag: bool) -> None:\n    {body}\n")
+    assert [d.code for d in check(src)] == ["S406"]
+
+
+def test_a_shadowed_name_has_no_calls() -> None:
+    src = SourceFile("program.py", f"{CORPUS}\n\ndef f(bank: Mut[Bank]) -> None:\n    if SPEC:\n"
+                                   "        ensures(all(len(calls(bank.pay)) == 0 for bank in (1,)))\n    pass\n")
+    assert "S424" in [d.code for d in check(src)]
+
+
+def test_the_same_object_for_two_parameters_refutes_nothing() -> None:
+    verdict, example = report("""\
+def g(bank: Bank) -> int:
+    return bank.rate()
+
+
+def f(one: Bank, other: Bank, n: int) -> None:
+    if SPEC:
+        decreases(n)
+    if n > 0:
+        f(one, one, n - 1)
+    else:
+        _ = g(one)
+        if SPEC:
+            assert len(calls(one.rate)) == 1 and len(calls(other.rate)) == 0
+""")
+    assert verdict == "unproved" and not example

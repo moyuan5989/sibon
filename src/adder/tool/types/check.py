@@ -18,7 +18,7 @@ from adder.tool.types.patterns import WILD, Built, Either, Pattern, member_key, 
 from adder.tool.types.symbols import Collector, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, int_literal, loop_counter
 from adder.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Record, SeqView, SetOf, TupleFix, TupleOf, Ty, Union,
-    Unknown, erased, is_subtype, is_value, members, plain, runtime_class, show, union, without,
+    Unknown, erased, has_capability, is_subtype, is_value, members, plain, runtime_class, show, union, without,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -172,9 +172,26 @@ class Checker(Expressions):
         self.ghost = fn.ghost
         self.old_allowed = fn.lemma
         falls_through = self.block(body)
+        self._check_capabilities(fn)
         if falls_through and fn.result not in (NONE, UNKNOWN):
             last = body[-1] if body else fn.node
             self.report("S421", last, f"`{fn.node.name}` can reach its end without returning a `{show(fn.result)}`")
+
+    def _check_capabilities(self, fn: Function) -> None:
+        """A capability is always the parameter that it came in with, so every call says which one it goes to."""
+        parameters = {p.name for p in fn.params if isinstance(p.ty, Cap)}
+        for node in ast.walk(fn.node):
+            match node:
+                case ast.Name(name, ast.Store()):
+                    wrong = name in parameters
+                case ast.MatchAs():
+                    wrong = has_capability(self.capture_types.get(node, NONE))
+                case ast.expr() if not isinstance(node, ast.Name):
+                    wrong = has_capability(self.expr_types.get(node, NONE))
+                case _:
+                    wrong = False
+            if wrong:
+                self.report("S406", node, "a capability can only be passed on, by the name of the parameter: it cannot be stored, chosen or bound again")
 
     def _check_function_value_cycles(self) -> None:
         """S418: passing a function as a value inside its own call-graph component hides a recursion."""
