@@ -43,11 +43,12 @@ from adder.tool.types.check import check_types  # noqa: E402
 from adder.tool.types.ty import is_value  # noqa: E402
 from adder.tool.vc import execute, module, state, verify  # noqa: E402
 from adder.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
+import families  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
 import programs  # noqa: E402
 
-GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
+GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program, "families": families.program}
 PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
 RUNS = 150
 STEPS, FEW_STEPS = 1_000_000, 10_000            # of a run that should end, and of one that may not
