@@ -53,6 +53,20 @@ def _assumes(node: FunctionNode) -> bool:
     return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "assume" for n in ast.walk(node))
 
 
+def _is_capability(node: ast.ClassDef) -> bool:
+    """The host implements its methods, and nothing checks them."""
+    return any(isinstance(b, ast.Name) and b.id == "Protocol" for b in node.bases)
+
+
+def _calls_of_parameters(node: FunctionNode) -> Iterator[tuple[str, str]]:
+    """The type of a parameter and the method that is used. A capability is always the whole type of a parameter, or `Mut[...]` of it."""
+    types = {a.arg: {n.id for n in ast.walk(a.annotation) if isinstance(n, ast.Name)}
+             for a in ast.walk(node.args) if isinstance(a, ast.arg) and a.annotation is not None}
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+            yield from ((name, n.attr) for name in types.get(n.value.id, ()))
+
+
 class Outlines:
     """The modules of a program. The bodies of the functions in `words` belong to the meaning of the contracts."""
 
@@ -70,14 +84,17 @@ class Outlines:
                 for part in node.body if isinstance(node, ast.ClassDef) else [node]:
                     if not isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         outside |= _names(part, None)
+        hosts = {c.name: c for _, tree in self.modules for c in tree.body if isinstance(c, ast.ClassDef) and _is_capability(c)}
         for node in self.functions:
             names = _names(node, node)
+            names |= {f"{c}.{method}" for name, method in _calls_of_parameters(node) for c in self._reached({name}) & hosts.keys()}
             self._add(node.name, names)
             if _special(node) or decorated(node, "invariant"):
                 everywhere |= names | {node.name}
         contracts = {n for f in self.functions if (b := _contract(f)) is not None for n in _names(b, f)}
         self.words = self._reached({f.name for f in self.functions if _whole(f)} | contracts | outside)
         self.unproved = {f.name for f in self.functions if decorated(f, "trusted") or _assumes(f)}
+        self.unproved |= {f"{c}.{f.name}" for c, node in hosts.items() for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.always = self._reached(everywhere | outside) & self.unproved
 
     def _add(self, name: str, names: set[str]) -> None:
@@ -94,8 +111,9 @@ class Outlines:
     def of(self, src: SourceFile) -> str:
         tree = next(tree for other, tree in self.modules if other is src)
         lines = re.split("\r\n|\r|\n", src.text)                   # `splitlines` also splits at form feeds, which the parser does not
+        hosted = [f.lineno for c in tree.body if isinstance(c, ast.ClassDef) and _is_capability(c) for f in c.body]
         for node in sorted(_functions(tree), key=lambda f: f.lineno, reverse=True):
-            if node.name in self.words or _whole(node) or _assumes(node):
+            if node.name in self.words or _whole(node) or _assumes(node) or node.lineno in hosted:
                 continue
             block = _contract(node)
             kept = [*node.body[:int(has_docstring(node.body))], *([block] if block is not None else [])]

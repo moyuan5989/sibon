@@ -152,7 +152,14 @@ def test_an_unknown_revision(repository: Path, capsys: pytest.CaptureFixture[str
         assert "git has no revision" in capsys.readouterr().err
 
 
+def test_methods_of_a_capability_are_not_proved() -> None:
+    path = ROOT / "examples/reservations/dispatch.py"
+    text = shown(path.read_text(encoding="utf-8"))
+    assert text.count("  # relies on Warehouse.dispatch\n") == 1 and "raise NotImplementedError" in text
+
+
 HEADER = "# sibon: 2027\nfrom dataclasses import dataclass\nfrom sibon import SPEC, ensures, trusted\n"
+HOST = "from typing import Protocol\nfrom sibon import Capability\nclass Host(Capability, Protocol):\n    def get(self, n: int) -> int:\n        raise NotImplementedError\n"
 READ = "@trusted\ndef read() -> int:\n    if SPEC:\n        ensures(lambda r: r > 0)\n    return 1\n\n"
 
 
@@ -172,10 +179,12 @@ def files(*texts: str) -> dict[str, str]:
      files("m.py", HEADER + "def f() -> str:\n    if SPEC:\n        ensures(lambda r: r == \"\"\"\n\n\n\n\"\"\")\n    return \"\\n\\n\\n\\n\"\n"), "+"),
     (files("m.py", HEADER + READ + "def g() -> int:\n    return 1\n\ndef f() -> int:\n    k = g()\n    return k\n"),
      files("m.py", HEADER + READ + "def g() -> int:\n    return read()\n\ndef f() -> int:\n    k = g()\n    return k\n"), "+    ...  # relies on read"),
+    (files("m.py", HEADER + "from lib import Host as H\ndef f(h: H, d: dict[int, int]) -> int:\n    return d.get(1, 2)\n", "lib.py", HEADER + HOST),
+     files("m.py", HEADER + "from lib import Host as H\ndef f(h: H, d: dict[int, int]) -> int:\n    return h.get(1)\n"), "+    ...  # relies on Host.get"),
     (files("m.py", HEADER + "@dataclass(slots=True)\nclass A:\n    def _f(self) -> int:\n        if SPEC:\n            ensures(lambda r: r < 9)\n        return 1\n"),
      files("m.py", HEADER + "@dataclass(slots=True)\nclass A:\n    def _f(self) -> int:\n        if SPEC:\n            ensures(lambda r: r < 99)\n        return 1\n"),
      "+            ensures(lambda r: r < 99)"),
-], ids=["an imported word", "form feeds", "no longer a module", "one line", "empty lines in a text", "a proof that trusts more", "a private method"])
+], ids=["an imported word", "form feeds", "no longer a module", "one line", "empty lines in a text", "a proof that trusts more", "a capability under another name", "a private method"])
 def test_what_cannot_change_silently(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
                                      old: dict[str, str], new: dict[str, str], line: str) -> None:
     monkeypatch.chdir(tmp_path)
