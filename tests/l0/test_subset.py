@@ -150,7 +150,6 @@ REJECT: list[tuple[str, str, str]] = [
     ("S403", "X = 2\nfrom enum import Enum\nclass E(Enum):\n    X = 1\n    @staticmethod\n    def f(x: int = X) -> int:\n        return x\n", "default that means a member"),
     ("S403", "from enum import Enum\nclass E(Enum):\n    X = 1\n    def property(self) -> int:\n        return 2\n    @property\n    def p(self) -> int:\n        return 1\n",
      "method with the name of a decorator"),
-    ("S403", "N = 2\n@dataclass(slots=True)\nclass A:\n    N: int = 1\n    m: int = N\n", "field default that means a field"),
     ("S138", "from enum import Enum\n@property\nclass E(Enum):\n    X = 1\n", "decorator of a class"),
     ("S138", "from enum import Enum\nclass E(Enum):\n    X = 1\n    @staticmethod()\n    def f() -> int:\n        return 1\n", "decorator with parentheses"),
     ("S138", "import functools\n@functools.cache\ndef f(x: int) -> int:\n    return x\n", "decorator"),

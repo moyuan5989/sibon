@@ -1,5 +1,7 @@
 # sibon: 2027
 """Capabilities, async functions, and `gather`."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Protocol
 

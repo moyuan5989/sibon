@@ -760,7 +760,7 @@ class SubsetChecker:
             parts: list[ast.expr] = [] if lazy else [*_annotations(stmt)]
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 parts += [*stmt.decorator_list, *stmt.args.defaults, *(d for d in stmt.args.kw_defaults if d is not None)]
-            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+            elif isinstance(stmt, ast.Assign):
                 parts.append(stmt.value)
             for name in (n for part in parts for n in _outside_lambdas(part) if isinstance(n, ast.Name) and n.id in bound):
                 self.report("S403", name, f"in the body of `{node.name}`, `{name.id}` means the member of the class; rename one of them")

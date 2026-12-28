@@ -474,6 +474,8 @@ class Collector:
             what = "type parameters of an exception class or a capability"
         elif bases == ["Exception"]:
             self.module.exceptions[node.name] = ExceptionInfo(node.name, node, () if node.decorator_list else None)
+            for method in (s for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                self.reporter.later(method, "methods of exception classes", "write a function that takes the exception")
             classes.append(node)
             return
         elif not bases:

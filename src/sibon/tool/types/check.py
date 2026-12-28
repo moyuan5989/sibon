@@ -439,7 +439,8 @@ class Checker(Expressions):
             if self.module.vocabulary.get(name) == "trace":
                 if self.arguments(expr, 0, len(expr.args)):
                     for arg in expr.args:
-                        self.infer(arg)
+                        if self.infer(arg) not in (INT, BOOL, STR, NONE, UNKNOWN) and shown is not None:
+                            self.report("S415", arg, f"`trace` could call a `{shown}` of this program, unchecked; give it numbers and texts")
                 return True
             if self.module.vocabulary.get(name) == "assert_never":
                 self.call(expr)
@@ -685,7 +686,10 @@ class Checker(Expressions):
         target, value = stmt.target, stmt.value
         accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
         current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
-        if SPECIAL_OPERATORS.get(type(stmt.op)) in self.methods_of(plain(current)) and self.path(target) is not None:
+        own = SPECIAL_OPERATORS.get(type(stmt.op), "")
+        if own in self.methods_of(plain(current)) and self.path(target) is not None:
+            if isinstance(target, ast.Name) and self.modes.get(target.id) == "mut":
+                self._rebinds(target)
             made = self.meant.get(stmt)
             if not isinstance(made, ast.Assign):
                 before = copy.deepcopy(target)
@@ -722,8 +726,7 @@ class Checker(Expressions):
             self._stored(target, result)
         elif target.id in self.declared:
             if self.modes.get(target.id) == "mut":
-                self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
-                                            f"the caller keeps the old value")
+                self._rebinds(target)
             if is_subtype(result, self.declared[target.id]):
                 self._bind(target.id, result)
             else:
@@ -748,6 +751,10 @@ class Checker(Expressions):
         elem = self.iterable(stmt.iter)
         head = self.state.forget(self._touched(stmt.body))
         self.state = head
+    def _rebinds(self, target: ast.Name) -> None:
+        self.report("S139", target, f"`{target.id}` is not a list, a dict or a set here, so this rebinds the local name; "
+                                    f"the caller keeps the old value")
+
         self.iterated.append(stmt.iter)
         counter = loop_counter(stmt)
         self.unset = frozenset(n.id for n in ast.walk(stmt.target) if isinstance(n, ast.Name)) - {counter}
