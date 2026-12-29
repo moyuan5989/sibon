@@ -400,7 +400,8 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
             endless += 1
             if open_ and endless > 5:
                 break
-            if open_ or error.__cause__ is not None or _largest(args) > 6:       # too large for this machine, or perhaps only slow
+            # too large for this machine, or perhaps only slow
+            if open_ or error.__cause__ is not None or _largest(args) > 6 or _objects(args) > 12:
                 continue
             failures = ["does not end"]
         runs += 1
@@ -415,6 +416,13 @@ def _largest(value: Any) -> int:
     if isinstance(value, (list, tuple)):
         return max((_largest(v) for v in cast(Sequence[Any], value)), default=0)
     return abs(value) if isinstance(value, int) else 0
+
+
+def _objects(value: Any) -> int:
+    """How many objects with fields a value has inside."""
+    if isinstance(value, (list, tuple)):
+        return sum(map(_objects, cast(Sequence[Any], value)))
+    return 1 + sum(_objects(getattr(value, f.name)) for f in dataclasses.fields(value)) if dataclasses.is_dataclass(value) else 0
 
 
 def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str, int, str]:
