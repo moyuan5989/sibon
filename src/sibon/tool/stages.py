@@ -4,15 +4,15 @@ from __future__ import annotations
 import ast
 import re
 import sys
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from functools import cache, partial, reduce
+from functools import cache, partial
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
 from sibon.tool.diag import Diagnostic, Fix
-from sibon.tool.invariants import guesses, provable, strongest
+from sibon.tool.invariants import guesses, strongest, weakened
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, screened, search_all
 from sibon.tool.source import Found, SourceFile, Span
@@ -24,8 +24,10 @@ from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
+from sibon.tool.vc.execute import Goal
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.verify import ACCEPTED, Report, breaking, look_inside, unproved, verify
+from sibon.tool.vc.terms import Unsupported
+from sibon.tool.vc.verify import ACCEPTED, Report, evidence, look_inside, unproved, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
@@ -110,7 +112,7 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
-                    escapes=known.get(r.function, ())) for r in reports if FOUND not in r.function]
+                    escapes=known.get(r.function, ())) for r in reports if FOUND not in r.function or r.verdict != "proved"]
 
 
 def invariants(src: SourceFile) -> tuple[Found, ...]:
@@ -138,25 +140,66 @@ def _needed(path: str, key: _Key) -> tuple[Found, ...]:
     if not waiting:
         return found
     files = (*imports, src)
-    more = [f for part in files for f in _likely(replace(part, found=())) if f not in found]
-    for deep in (False, True) if more else ():
-        before = _open(replace(src, found=found), waiting, deep)
-        if _open(replace(src, found=(*found, *more)), waiting, deep) == before:
-            continue                                            # it would not help if all of it were true
-        while kept := reduce(lambda some, part: [*provable(some, partial(_breaking, part, found))], files, more):
-            if kept == more:
-                break
-            more = kept
-        if kept and _open(replace(src, found=(*found, *kept)), waiting, deep) < before:
-            return *found, *kept
-        more = kept
+    likely = [f for part in files for f in _likely(replace(part, found=())) if f not in found]
+    for deep in (False, True) if likely else ():
+        left = unproved(_context(replace(src, found=found), deep), waiting, _is_visible)
+        try:
+            more = _enough(files, found, likely, waiting, left, deep)
+        except Unsupported:                                     # nobody knows what that function does with the objects
+            return found
+        if more:
+            return *found, *more
     return found
 
 
-def _open(src: SourceFile, functions: Collection[str], deep: bool) -> int:
-    """The number of goals of some functions that are left, besides the invariants that are not in the source."""
+def _context(src: SourceFile, deep: bool = False) -> Context:
     linked = load_imports(src)[0]
-    return unproved(Context(linked, check_types(linked), deep), functions, lambda goal: goal.kind != "class invariant" or FOUND not in goal.text)
+    return Context(linked, check_types(linked), deep)
+
+
+def _is_visible(goal: Goal) -> bool:
+    """Whether a goal is about something that is in the source."""
+    return goal.kind != "class invariant" or FOUND not in goal.text
+
+
+def _enough(files: Sequence[SourceFile], known: tuple[Found, ...], likely: Sequence[Found], functions: Collection[str], left: Collection[tuple[str, str]],
+            deep: bool) -> tuple[Found, ...]:
+    """The invariants, among the ones that may hold, that prove some of the goals that are left. Every function in `files` keeps them.
+
+    It starts with the facts that a proof uses when everything likely is true, and adds the ones that are needed to keep those.
+    """
+    guessed = [*likely]
+    while guessed:
+        every = (*known, *guessed)
+        numbers = {f"{FOUND}{i}": f for i, f in enumerate(every)}
+
+        def facts(names: Iterable[str], numbers: Mapping[str, Found] = numbers) -> set[Found]:
+            return {numbers[n.rpartition(".")[2]] for n in names if FOUND in n} - {*known}
+
+        helped = evidence(_context(replace(files[-1], found=every), deep), functions, _is_visible, left)
+        chosen = facts(name for _, used in helped.values() if used is not None for name in used)
+        contexts = [_context(replace(part, found=every)) for part in files] if chosen else []
+        kept: set[Found] = set()
+        broken: set[Found] = set()
+        while new := chosen - kept - broken:
+            names = {n for n, f in numbers.items() if f in new}
+            for context in contexts:
+                for goal, used in evidence(context, None, lambda goal: goal.kind == "class invariant" and goal.text.rpartition(".")[2] in names).values():
+                    if used is None:
+                        broken |= facts([goal.text])
+                    else:
+                        chosen |= facts(used)
+            kept |= new
+        if not broken:
+            some = tuple(f for f in guessed if f in chosen)
+            sound = not any(unproved(_context(replace(part, found=(*known, *some))), None, _is_kept) for part in files)
+            return some if sound else ()
+        guessed = [*weakened(guessed, broken)]
+    return ()
+
+
+def _is_kept(goal: Goal) -> bool:
+    return FOUND in goal.text
 
 
 def _likely(src: SourceFile) -> tuple[Found, ...]:
@@ -169,13 +212,6 @@ def _screened(path: str, key: _Key) -> tuple[Found, ...]:
     linked = load_imports(SourceFile(path, key[0][0][1]))[0]
     typed = check_types(linked)
     return strongest(screened(linked, typed, guesses(linked, typed.module)))
-
-
-def _breaking(src: SourceFile, known: Sequence[Found], found: Sequence[Found]) -> set[int] | None:
-    """The positions of the invariants that a module may break."""
-    linked = load_imports(replace(src, found=(*known, *found)))[0]
-    broken = breaking(linked, check_types(linked), lambda text: FOUND in text)
-    return None if broken is None else {i - len(known) for text in broken if (i := int(text.rpartition(FOUND)[2])) >= len(known)}
 
 
 def effects(src: SourceFile) -> dict[int, str]:

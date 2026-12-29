@@ -6,7 +6,7 @@ ones that are false for some object that calls make, and then the ones that some
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import islice
 
@@ -16,7 +16,6 @@ from sibon.tool.types.ty import INT, NONE, STR, Choice, DictOf, ListOf, New, Rec
 
 DEEPEST = 2                                     # collections inside each other
 MOST = 2_000                                      # guesses for one class
-ROUNDS = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,14 +85,6 @@ def _weaker(fact: Found) -> Found | None:
     return replace(fact, claim=claim) if claim != fact.claim else None
 
 
-def provable(found: Sequence[Found], breaking: Callable[[Sequence[Found]], set[int] | None]) -> tuple[Found, ...]:
-    """The largest part that every function keeps if all of it holds before."""
-    left = tuple(found)
-    for _ in range(ROUNDS):
-        broken = breaking(left) if left else set[int]()
-        if broken is None:
-            break
-        if not broken:
-            return left
-        left = strongest([f for i, each in enumerate(left) if (f := _weaker(each) if i in broken else each) is not None])
-    return ()
+def weakened(found: Sequence[Found], broken: Collection[Found]) -> tuple[Found, ...]:
+    """Without the broken ones, but with `x >= 0` for `x > 0`."""
+    return strongest([f for each in found if (f := _weaker(each) if each in broken else each) is not None])

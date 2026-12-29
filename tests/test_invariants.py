@@ -75,8 +75,14 @@ def verdicts(text: str, path: str = "store.py") -> dict[str, str]:
 def test_keys_that_objects_refer_to() -> None:
     assert set(verdicts(STORE).values()) == {"proved"}
     claims = {f.claim for f in invariants(SourceFile("store.py", STORE))}
-    assert {"all(x0.room in self.rooms for x0 in self.talks.values())", "all(x0 in self.talks for x0 in self.seats.values())"} <= claims
-    assert "all(x0 >= 0 for x0 in self.rooms.values())" not in claims and "all(x0 > 0 for x0 in self.rooms.values())" in claims
+    assert claims == {"all(x0.room in self.rooms for x0 in self.talks.values())", "all(x0 in self.talks for x0 in self.seats.values())"}
+
+
+def test_the_weaker_bound_if_the_stronger_one_can_be_broken() -> None:
+    text = f"{STORE}\n    def share(self, room: str) -> int:\n        return 0 if room not in self.rooms else 100 // (self.rooms[room] + 1)\n"
+    assert "all(x0 > 0 for x0 in self.rooms.values())" in {f.claim for f in invariants(SourceFile("store.py", text))}
+    text = text.replace("size <= 0", "size < 0 or size == 987654")
+    assert "all(x0 >= 0 for x0 in self.rooms.values())" in {f.claim for f in invariants(SourceFile("store.py", text))}
 
 
 @pytest.mark.parametrize("method", [

@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -49,13 +49,15 @@ def find_solver() -> str:
 
 
 def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None,
-          *, unfold: bool = True) -> str:
+          *, unfold: bool = True, marks: Mapping[Term, str] | None = None) -> str:
     """A script that is unsatisfiable exactly if the facts imply the claim.
 
     `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
     "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
-    the definitions of recursive functions; without them it depends on lemmas.
+    the definitions of recursive functions; without them it depends on lemmas. `marks`: names for some of the facts. The
+    solver then says which of them its proof uses.
     """
+    named = {i: f"{marks[fact]}!{i}" for i, fact in enumerate(facts) if fact in marks} if marks is not None else {}
     assertions = [*facts, *_opposite(claim)]
     if before == "unproved":
         assertions = [_unfolded_too(theory, t) for t in assertions]
@@ -66,6 +68,11 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
     rename = _Names()
+    names = {len(axioms) + i: symbol(name) for i, name in named.items()}
+    if marks is not None:
+        return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, rename) \
+            + "".join(f"(assert (! {smt(t, rename)} :named {names[i]}))\n" if i in names else f"(assert {smt(t, rename)})\n" for i, t in enumerate(terms)) \
+            + "(check-sat)\n(get-unsat-core)\n"
     return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, rename) \
         + "".join(f"(assert {smt(t, rename)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
 
@@ -250,6 +257,22 @@ def run(text: str) -> tuple[Answer, bool]:
     if lines[0] == "unsat":
         return "proved", True
     return "unproved" if lines[0] == "sat" or "incomplete" in done.stdout else "unknown", True
+
+
+def used_marks(texts: Sequence[str]) -> list[frozenset[str] | None]:
+    """For each query with marks: the ones that a proof uses, or None without a proof."""
+    def used(text: str) -> frozenset[str] | None:
+        try:
+            done = subprocess.run([find_solver(), "-in", "-smt2"], input=text, capture_output=True, text=True, timeout=SECONDS, check=False)
+        except subprocess.TimeoutExpired:
+            return None
+        answer, _, core = done.stdout.partition("\n")
+        if answer != "unsat" or done.returncode != 0 or "(error" in core:
+            return None
+        return frozenset(name.strip("|").rpartition("!")[0] for name in core.strip().strip("()").split())
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        return list(pool.map(used, texts))
 
 
 _cache: ContextVar[Cache | None] = ContextVar("_cache", default=None)

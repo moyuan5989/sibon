@@ -15,7 +15,7 @@ from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.solver import Answer, query, solve_all
+from sibon.tool.vc.solver import Answer, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom
@@ -254,23 +254,38 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
-def breaking(src: SourceFile, typed: TypedModule, wanted: Callable[[str], bool]) -> set[str] | None:
-    """The class invariants, among the wanted ones, that some function may break or that may have no value. None if a function is not supported."""
-    context = Context(src, typed)
-    goals: list[tuple[str, tuple[Goal, Sequence[Axiom]]]] = []
-    for item in obligations(context):
-        if item.unsupported:
-            return None
-        whole = context.functions[item.function].name if wanted(item.function) else None
-        goals += [(whole or g.text, (g, item.axioms)) for g in item.goals if whole or g.kind == "class invariant" and wanted(g.text)]
-    answers = solve_all([query(context.theory, g.facts, g.claim, axioms) for _, (g, axioms) in goals])
-    return {name for (name, _), answer in zip(goals, answers, strict=True) if answer != "proved"}
+def unproved(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool]) -> set[tuple[str, str]]:
+    """The functions and the names of their goals that the solver does not prove."""
+    found = _chosen(context, only, wanted)
+    return {key for key, answer in zip(found, _answers(context, [*found.values()]), strict=True) if answer != "proved"}
 
 
-def unproved(context: Context, only: Collection[str], wanted: Callable[[Goal], bool]) -> int:
-    """How many goals of some functions the solver does not prove."""
-    goals = [(g, item.axioms) for item in obligations(context, only) for g in item.goals if wanted(g)]
-    return sum(answer != "proved" for answer in _answers(context, goals))
+def evidence(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool],
+             among: Collection[tuple[str, str]] | None = None) -> dict[tuple[str, str], tuple[Goal, frozenset[str] | None]]:
+    """The class invariants that the proof of each goal uses, or None without a proof."""
+    found = {key: goal for key, goal in _chosen(context, only, wanted).items() if among is None or key in among}
+    marks = context.refinements.names
+    parts = [(key, (*goal.facts, *claims[:n]), claim, axioms) for key, (goal, axioms) in found.items()
+             for claims in (conjuncts(goal.claim),) for n, claim in enumerate(claims)]
+    used = used_marks([query(context.theory, facts, claim, axioms, marks=marks) for _, facts, claim, axioms in parts])
+    left = [i for i, names in enumerate(used) if names is None]
+    for i, names in zip(left, used_marks([query(context.theory, *parts[i][1:], "unproved", marks=marks) for i in left]), strict=True):
+        used[i] = names
+    result: dict[tuple[str, str], tuple[Goal, frozenset[str] | None]] = {key: (goal, frozenset()) for key, (goal, _) in found.items()}
+    for (key, *_), names in zip(parts, used, strict=True):
+        goal, known = result[key]
+        result[key] = goal, None if known is None or names is None else known | names
+    return result
+
+
+def _chosen(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool]) -> dict[tuple[str, str], tuple[Goal, Sequence[Axiom]]]:
+    found: dict[tuple[str, str], tuple[Goal, Sequence[Axiom]]] = {}
+    for item in obligations(context, only):
+        if item.unsupported and only is None:
+            raise Unsupported(item.unsupported)
+        goals = [g for g in item.goals if wanted(g)]
+        found |= {(item.function, name): (goal, item.axioms) for name, goal in zip(goal_names(goals), goals, strict=True)}
+    return found
 
 
 def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], waiting: Callable[[Report], bool]) -> list[Report]:

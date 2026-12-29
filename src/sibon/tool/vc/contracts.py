@@ -10,7 +10,7 @@ from sibon.tool.bir.lower import Lowerer
 from sibon.tool.surface.blocks import contract_block, is_rule
 from sibon.tool.types.symbols import REFINING, Function, Module, int_literal, literal_value
 from sibon.tool.types.ty import DictOf, MapView, Record, SetOf, TupleFix, Ty, Union, element, runtime_class
-from sibon.tool.vc.terms import INT, Term, Unsupported, and_, eq, implies, num, or_, quantify, var
+from sibon.tool.vc.terms import INT, Term, Unsupported, and_, conjuncts, eq, implies, num, or_, quantify, var
 from sibon.tool.vc.values import Val, Values, is_sequence
 
 RESULT = "%result"
@@ -72,6 +72,7 @@ class Refinements:
         self.constant = constant
         self.invariant = invariant
         self.depth = 0
+        self.names: dict[Term, str] = {}                        # the class invariant that a fact comes from
 
     def of_annotation(self, annotation: ast.expr | None, value: Val) -> Term:
         """What the annotation says about a value beyond its type, including the fields and invariants of records."""
@@ -87,6 +88,7 @@ class Refinements:
         for test, part in self.values.cases(value):
             if isinstance(part.ty, Record):
                 found += [(m.origin or m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants]
+        self.names |= {fact: name for name, claim in found for fact in conjuncts(claim)}
         return found
 
     def _head(self, annotation: ast.expr) -> str:
