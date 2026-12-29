@@ -405,7 +405,7 @@ def by_room(meetings: list[Meeting]) -> dict[str, list[Meeting]]:
 def test_loops_that_a_contract_describes_need_no_clauses() -> None:
     found = {r.function: r for r in prove(SourceFile("rooms.py", FREE))}
     assert {n: (r.verdict, bool(r.inferred)) for n, r in found.items() if n in ("free", "by_room")} \
-        == {"free": ("proved", True), "by_room": ("proved", True)}
+        == {"free": ("proved", False), "by_room": ("proved", True)}
 
 
 @pytest.mark.parametrize("change", [("return False", "continue"), ("return True", "return len(meetings) < 2"), ("[m.room].append(m)", "[m.room] = [m]")])

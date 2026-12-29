@@ -60,6 +60,7 @@ class Context:
         self._invariants: dict[str, tuple[Term, Term] | None] = {}
         self._cycles = _cycles(typed.calls)
         self.definitions: set[Term] = set()             # equations that define a new constant
+        self.implied: set[Term] = set()                 # goals that follow from the facts before them, not claims of the program
         self.counter = 0
         self._contracts: dict[str, Contract] = {}
         self._constants: dict[str, Val] = {}
@@ -75,6 +76,7 @@ class Context:
         """
         self.counter = 0
         self.definitions.clear()
+        self.implied.clear()
 
     def fresh(self, name: str, sort: str) -> Term:
         self.counter += 1

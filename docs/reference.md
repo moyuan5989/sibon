@@ -580,6 +580,23 @@ A `while` loop needs `decreases`, unless its test shows what gets smaller, as in
 parts of a record, `xs[1:]` and `n - 1` are recognized. The measure of a tree, a list or a text is the number of its parts.
 A value of type `T` has no measure, because a generic function is proved once for all types.
 
+What a round of a `for` loop finds out about values that the loop does not change is known for all finished rounds, so a
+search needs no invariant:
+
+```python
+# sibon: 2027
+from sibon import SPEC, ensures
+
+
+def index_of(xs: list[int], wanted: int) -> int | None:
+    if SPEC:
+        ensures(lambda r: wanted not in xs if r is None else xs[r] == wanted and wanted not in xs[:r])
+    for i in range(len(xs)):
+        if xs[i] == wanted:
+            return i
+    return None
+```
+
 An expression that several clauses use can get a name above them:
 
 ```python
@@ -669,6 +686,15 @@ def sum_to(n: int) -> int:
 A `@ghost` function exists only for specifications. A `@lemma` is a function whose contract is a theorem and whose body is
 the proof. The checker does the induction by itself: it knows the theorem for all arguments with a smaller `decreases`. If that is
 not enough, the lemma can call itself for the arguments that matter, such as `closed_form(n - 1)`.
+
+To prove something for every element, write a loop. After this one, the checker knows
+`all(2 * triangle(k) == k * (k + 1) for k in range(n))`:
+
+```
+if SPEC:
+    for k in range(n):
+        closed_form(k)
+```
 
 ## Contracts that say too little
 

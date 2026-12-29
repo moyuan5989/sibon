@@ -10,6 +10,8 @@
   files is a Sibon module.
 - `sibon check` finds measures and invariants of common loops, such as sums, searches, grouping by a key and filling a list, so many loops need
   no clauses.
+- What a round of a `for` loop finds out about values that the loop does not change is known for all finished rounds. Searches need no
+  invariant, also in nested loops, and a loop in `if SPEC:` proves something for every element.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.

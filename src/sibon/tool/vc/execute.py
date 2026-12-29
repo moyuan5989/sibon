@@ -55,6 +55,12 @@ class Goal:
     claim: Term
 
 
+def number_of(term: Term) -> int | None:
+    """The number of a constant that `Context.fresh` made."""
+    _, mark, number = term.op.rpartition("!")
+    return int(number) if mark and not term.args and term.kind == "app" and number.isdigit() else None
+
+
 def usual(term: Term) -> Term | None:
     """An index that is counted from the end or cut off in some cases, as it is in all others.
 
@@ -134,6 +140,11 @@ class Executor:
             return
         if claim not in (TRUE, *self.now.facts):
             self.goals.append(Goal(kind, span, text, self.now.facts, claim))
+        parts = conjuncts(claim)
+        if kind == "assertion":
+            self.context.implied.difference_update(parts)
+        else:
+            self.context.implied.update(p for p in parts if p not in self.now.facts)
         self.assume(claim)
 
     def leave(self, kind: str, value: Val | None = None, exception: str = "") -> None:
@@ -800,12 +811,13 @@ class Executor:
     def triggers(self, bound: Sequence[Term], body: Term) -> list[tuple[Term, ...]]:
         """Patterns: applications of declared functions that together contain every bound variable."""
         wanted = frozenset(bound)
+        free = frozenset(variables(body))                       # and not those of a quantifier inside
         candidates: list[tuple[Term, frozenset[Term]]] = []
         for term in subterms([rewrite(body, usual)]):
             if term.op not in self.theory.functions or term.sort == BOOL_SORT and term.op.startswith("equal."):
                 continue
             inside = frozenset(variables(term)) & wanted
-            if inside and all(t.op in self.theory.functions or t.kind == "var" or not frozenset(variables(t)) & wanted
+            if inside and free.issuperset(variables(term)) and all(t.op in self.theory.functions or t.kind == "var" or not frozenset(variables(t)) & wanted
                               for t in subterms([term])):
                 candidates.append((term, inside))
         candidates.sort(key=lambda c: (len(list(subterms([c[0]]))), repr(c[0])))
@@ -1896,11 +1908,12 @@ class Executor:
             (replace(ghost, statements=rest),) if rest else ()
 
     def loop(self, stmt: ir.While | ir.For, invariants: Sequence[ir.Formula], round_: Callable[[], State | None],
-             at: Callable[[State, str], State]) -> None:
+             at: Callable[[State, str], State], completed: Callable[[Sequence[State]], tuple[Term, Term]] | None = None) -> None:
         """Prove the invariants on entry, execute one arbitrary round, and continue from its exits.
 
         `round_` runs the test and the body from the head and returns the state after the last round. `at` gives the
-        environment of the invariants at a point: "entry", "head" or "end".
+        environment of the invariants at a point: "entry", "head" or "end". `completed` gives what is known, from the
+        states in which a round ends, about all rounds before this one, and about all rounds.
         """
         if self.pure:
             raise Unsupported("a loop in a definition")
@@ -1922,9 +1935,10 @@ class Executor:
         for exit_ in exits:
             if exit_.kind == "continue":
                 ends.append(exit_.state)
-        leaving = [after] if after is not None else []
-        leaving += [e.state for e in exits if e.kind == "break"]
-        self.sinks[-1].extend(e for e in exits if e.kind in ("return", "raise"))
+        earlier, every = completed(ends) if completed is not None else (TRUE, TRUE)
+        leaving = [after.knowing(every)] if after is not None else []
+        leaving += [e.state.knowing(earlier) for e in exits if e.kind == "break"]
+        self.sinks[-1].extend(replace(e, state=e.state.knowing(earlier)) for e in exits if e.kind in ("return", "raise"))
         for end in ends:
             self.state = at(end, "end")
             if changes_owner:
@@ -1983,6 +1997,8 @@ class Executor:
         raw = view.whole()
         x = var("x", self.theory.elements[raw.sort])
         same = view.wrap(x)
+        before = self.context.counter
+        known: set[Term] = set()
         outer = self.now.env.get(stmt.done)
         whole: Ty | None = TupleOf(same.ty) if same.term == x else None         # the type of `done(...)`, if it can be expressed
         if isinstance(stmt.source, ir.Elements) and raw.sort == TEXT:
@@ -2009,13 +2025,47 @@ class Executor:
             self.assume(self.context.refinements.of_type(item))
             self.assume(*self.steps(item, raw))
             self.bind_target(stmt.target, item)
+            known.update(self.now.facts)
             self.block(proof)
             self.block(stmt.body)
             return consumed(head.knowing(eq(k, view.count)), view.count)
 
-        self.loop(stmt, invariants, round_, at)
+        def completed(ends: Sequence[State]) -> tuple[Term, Term]:
+            if not ends:
+                return eq(k, num(0)), eq(view.count, num(0))
+            learned = or_(and_(self.lasting([f for f in end.facts if f not in known], before)) for end in ends)
+            return self.for_rounds(k, k, learned), self.for_rounds(k, view.count, learned)
+
+        self.loop(stmt, invariants, round_, at, completed)
         if self.state is not None:
             self.state = self.state.without((stmt.done,)) if outer is None else self.state.bind(stmt.done, outer)
+
+    def lasting(self, facts: Sequence[Term], before: int) -> Iterator[Term]:
+        """The facts about values that are older than the constant with the number `before`, without what follows from others."""
+        meaning: dict[Term, Term] = {}
+        for fact in facts:
+            if fact in self.context.definitions:
+                meaning[fact.args[0]] = substitute(fact.args[1], meaning)
+                continue
+            if fact in self.context.implied:
+                continue
+            fact = substitute(fact, meaning)
+            if all((number_of(t) or 0) <= before for t in subterms([fact])):
+                yield fact
+
+    def for_rounds(self, k: Term, count: Term, learned: Term) -> Term:
+        """What was learned in round `k` of a loop, for each of the first `count` rounds."""
+        x = var(f"{k.op}@", "Int")
+        found: list[Term] = []
+        for fact in conjuncts(learned):
+            bound: tuple[Term, ...] = (x,)
+            body = substitute(fact, {k: x})
+            while body.kind == "forall" and not {*bound} & {*body.bound}:
+                bound, body = (*bound, *body.bound), body.args[0]
+            if x in variables(body):
+                each = self.quantify("forall", bound, implies(and_((num(0) <= x, x < count)), body))
+                found += [each] if each.patterns else []
+        return and_(found)
 
     def steps(self, item: Val, raw: Term) -> list[Term]:
         """If the loop counts, the step of every sequence at the counter."""

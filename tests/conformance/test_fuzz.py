@@ -46,7 +46,7 @@ SHOWN_BY = {
     "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "integers",
     "procedures_change_nothing": "constructors", "first_exception_wins": "records", "finally_runs_once": "records",
     "trusted_bodies_are_known": "integers", "callee_never_raises": "records",
-    "facts_of_other_functions": "same_names",
+    "facts_of_other_functions": "same_names", "rounds_share_variables": "rounds",
 }
 
 

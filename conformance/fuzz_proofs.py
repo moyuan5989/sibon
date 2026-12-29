@@ -551,9 +551,16 @@ def _defects() -> dict[str, Callable[[], None]]:
             self.counter = 0
         context.restart = restart
 
+    def rounds_share_variables() -> None:
+        def lasting(self: Any, facts: Any, before: int) -> Any:
+            return original_lasting(self, facts, sys.maxsize)
+        original_lasting = executor.lasting
+        executor.lasting = lasting
+
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
-                                    trusted_bodies_are_known, callee_never_raises, facts_of_other_functions)}
+                                    trusted_bodies_are_known, callee_never_raises, facts_of_other_functions,
+                                    rounds_share_variables)}
 
 
 DEFECTS = _defects()
