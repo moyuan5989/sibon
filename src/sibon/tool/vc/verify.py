@@ -17,7 +17,7 @@ from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.solver import Answer, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
-from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, conjuncts, eq, implies, not_, or_
+from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom
 from sibon.tool.vc.values import Binding, Val
 
@@ -317,7 +317,35 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
 
 
 def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
-    """Decide every goal. If the solver finds no proof of a conjunction, it gets the parts, each with the ones before it."""
+    """Decide every goal, first together with others that have the same facts."""
+    groups = [g for g in _groups(goals) if len(g) > 1]
+    together = solve_all([query(context.theory, goals[g[0]][0].facts, and_(goals[i][0].claim for i in g), goals[g[0]][1]) for g in groups])
+    proved = {i for group, answer in zip(groups, together, strict=True) if answer == "proved" for i in group}
+    left = iter(_one_by_one(context, [g for i, g in enumerate(goals) if i not in proved]))
+    return ["proved" if i in proved else next(left) for i in range(len(goals))]
+
+
+def _groups(goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[list[int]]:
+    """Neighbours of which each has the facts of the one before it, and perhaps its claim: what one way out of a function has to satisfy.
+
+    The first facts are among those of the others, so what follows from them is proved for all. A claim with a quantifier stays
+    alone, because the solver handles it better as the only one.
+    """
+    groups: list[list[int]] = []
+    for i, (goal, axioms) in enumerate(goals):
+        if i and not goal.claim.bound:
+            before, same = goals[i - 1]
+            known = len(before.facts)
+            if same is axioms and not before.claim.bound and goal.span == before.span and goal.kind == before.kind and goal.facts[:known] == before.facts \
+                    and {*goal.facts[known:]}.issubset(conjuncts(before.claim)):
+                groups[-1].append(i)
+                continue
+        groups.append([i])
+    return groups
+
+
+def _one_by_one(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
+    """If the solver finds no proof of a conjunction, it gets the parts, each with the ones before it."""
     answers = _decide(context, [(g.facts, g.claim, axioms) for g, axioms in goals])
     parts = {i: conjuncts(goals[i][0].claim) for i, answer in enumerate(answers) if answer != "proved"}
     again = [(i, ((*goals[i][0].facts, *claims[:n]), claim, goals[i][1]))
