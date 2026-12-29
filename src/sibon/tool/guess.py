@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sibon.tool.surface.blocks import FunctionNode, is_spec_block
-from sibon.tool.types.ty import BOOL, INT, Cap, DictOf, ListOf, Record, SeqView, SetOf, TupleFix, TupleOf, Ty
+from sibon.tool.types.ty import BOOL, INT, STR, Cap, DictOf, ListOf, Record, SeqView, SetOf, TupleFix, TupleOf, Ty
 
 type Loop = ast.For | ast.While
 SOME = 6                                        # variables of one kind that are compared with each other
@@ -48,14 +48,14 @@ def replaced(node: ast.expr, changes: Mapping[str, ast.expr]) -> ast.expr:
 
 
 def simplified(node: ast.expr) -> ast.expr:
-    """Without the parts of a condition that are decided because the result is known to be `None` or `True`."""
+    """Without the parts of a condition that are decided because the result is known to be `None` or a `bool`."""
     match node:
         case ast.Compare(ast.Constant(None), [ast.Is()], [ast.Constant(None)]):
             return ast.Constant(True)
         case ast.Compare(ast.Constant(None), [ast.IsNot()], [ast.Constant(None)]):
             return ast.Constant(False)
-        case ast.Compare(ast.Constant(True), [ast.Eq()], [other]):
-            return other
+        case ast.Compare(ast.Constant(bool() as known), [ast.Eq()], [other]):
+            return other if known else ast.UnaryOp(ast.Not(), other)
         case ast.BoolOp(op, values):
             parts = [simplified(v) for v in values]
             deciding = isinstance(op, ast.Or)
@@ -122,7 +122,7 @@ def is_sequence(ty: Ty | None) -> bool:
 
 
 def has_length(ty: Ty | None) -> bool:
-    return is_sequence(ty) or isinstance(ty, (DictOf, SetOf))
+    return is_sequence(ty) or ty == STR or isinstance(ty, (DictOf, SetOf))
 
 
 def changed(stmts: Sequence[ast.AST], types: Mapping[str, Ty]) -> set[str]:
@@ -161,6 +161,8 @@ class Effects:
                         del local[name]
                 case ast.Assign([ast.Subscript(target, key)], value):
                     note(target, "store", key, value)
+                case ast.Assign([target], ast.BinOp(before, ast.Add() | ast.Sub() as op, value)) if ast.unparse(before) == ast.unparse(target):
+                    note(target, "+" if isinstance(op, ast.Add) else "-", value)
                 case ast.Assign([target], value) | ast.AnnAssign(target, _, ast.expr() as value):
                     note(target, "=", value)
                 case ast.AugAssign(target, ast.Add(), value):
@@ -195,6 +197,12 @@ class Facts:
         a = self.fn.args
         return [p.arg for p in (*a.posonlyargs, *a.args, *a.kwonlyargs)]
 
+    def sequences(self, among: Sequence[str]) -> list[str]:
+        """The variables, and the fields of variables, that have elements at positions."""
+        found = [(n, self.types[n]) for n in among]
+        found += [(f"{n}.{f}", kind) for n, ty in found if isinstance(ty, Record) for f, kind in self.fields.get(ty.name, {}).items()]
+        return [n for n, ty in found if is_sequence(ty) or ty == STR]
+
 
 # --- loops --------------------------------------------------------------------------------------------------------------
 
@@ -218,7 +226,7 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
     first = _initial(fn, loop)
     effects = Effects()
     effects.read(loop.body, before, [], {})
-    ways = _progress(loop, facts, [n for n in types if n in before], effects)
+    ways = _progress(loop, facts, [n for n in types if n in before], effects, first)
 
     for way in ways:
         yield from _repeated(way, effects, first, moving)
@@ -228,10 +236,18 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
     if isinstance(loop, ast.While):             # what is compared by the test can be equal in the end
         sides = [(c.left, c.comparators[0]) for c in ast.walk(loop.test) if isinstance(c, ast.Compare)]
         ends += [other for a, b in sides for one, other in ((a, b), (b, a)) for end in ends if ast.unparse(end) == ast.unparse(one)]
-    positions = [*dict.fromkeys(name for way in ways if way.target == "k" for name in way.inside)]
+    positions = [*dict.fromkeys(n for way in ways if way.target == "k" for n in way.inside if way.seen.endswith(f"{n})"))]
     for name, updates in effects.updates.items():               # the elements that no round has reached
         if any(kind == "store" for kind, _, _ in updates) and name in facts.params and is_sequence(types.get(name)):
             yield from (f"all({name}[k] == old({name})[k] for k in range({at}, len({name})))" for at in positions)
+        for at in positions:                                    # and the ones that are filled in
+            if len(updates) == 1 and updates[0][0] == "store" and not updates[0][2] and ast.unparse(updates[0][1][0]) == at:
+                value = replaced(updates[0][1][1], {at: ast.Name("k")})
+                if name not in names(value):
+                    yield f"all({name}[k] == {ast.unparse(value)} for k in range({at}))"
+    yield from _filled(first, moving)
+    for name in [n for n in first if n in moving and names(first[n]) & moving]:
+        yield f"{name} == {ast.unparse(first[name])}"
     for result, promise in promises(fn):
         for end in ends if result is not None else [None]:
             whole = promise if end is None or result is None else simplified(replaced(promise, {result: end}))
@@ -247,6 +263,9 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
     for needed in (c for clause in clauses(fn, "requires") for c in conjuncts(clause)):
         if names(needed) & moving:
             yield ast.unparse(needed)
+        copies: dict[str, ast.expr] = {ast.unparse(v): ast.Name(n) for n, v in first.items() if n in moving and isinstance(v, ast.Name)}
+        if names(needed) & copies.keys():
+            yield ast.unparse(replaced(needed, copies))
     yield from _frames(facts, [n for n in facts.params if n in moving])
     yield from _calls(facts, loop, ways)
     yield from bounds(facts, loop)
@@ -271,7 +290,10 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
 def _up_to(position: str, claim: ast.expr) -> Iterator[str]:
     """`all(... for k in range(n))` for the numbers below a position. A variable with that name gets another one."""
     match claim:
-        case ast.Call(ast.Name("all"), [ast.GeneratorExp(generators=[ast.comprehension(iter=ast.Call(ast.Name("range"), [*_, stop])), *_])]) \
+        case ast.UnaryOp(ast.Not(), inner):
+            yield from (f"not {part}" for part in _up_to(position, inner))
+            return
+        case ast.Call(ast.Name("all" | "any"), [ast.GeneratorExp(generators=[ast.comprehension(iter=ast.Call(ast.Name("range"), [*_, stop])), *_])]) \
                 if ast.unparse(stop) != position:
             pass
         case _:
@@ -295,7 +317,26 @@ def _bound(node: ast.expr) -> set[str]:
 
 def _start(name: str, first: Mapping[str, ast.expr], moving: set[str]) -> list[str]:
     """What a variable is before the loop, if that can still be said inside."""
-    return [ast.unparse(first[name])] if name in first and not names(first[name]) & moving else []
+    if name not in first or names(first[name]) & moving - _measured(first[name]):
+        return []
+    return [ast.unparse(first[name])]
+
+
+def _filled(first: Mapping[str, ast.expr], moving: set[str]) -> Iterator[str]:
+    """The lengths of the lists that start as `[x] * n`."""
+    for name in sorted(moving & first.keys()):
+        match first[name]:
+            case ast.BinOp(ast.List([_]), ast.Mult(), size) if not names(size) & moving - _measured(size):
+                yield f"len({name}) == {ast.unparse(size)}"
+            case _:
+                pass
+
+
+def _measured(node: ast.expr) -> set[str]:
+    """The names of which an expression uses only the length, which a loop seldom changes."""
+    lengths = {id(part) for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "len"
+               for arg in n.args for part in ast.walk(arg)}
+    return names(node) - {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in lengths}
 
 
 def bounds(facts: Facts, loop: Loop) -> Iterator[str]:
@@ -308,14 +349,19 @@ def bounds(facts: Facts, loop: Loop) -> Iterator[str]:
     effects.read(loop.body, before, [], {})
     ints = [n for n in types if n in before and types[n] == INT]
     lengths = [f"len({n})" for n in types if n in before and has_length(types[n])]
-    counts = [*dict.fromkeys(way.count for way in _progress(loop, facts, [n for n in types if n in before], effects))]
+    counts = [*dict.fromkeys(way.count for way in _progress(loop, facts, [n for n in types if n in before], effects, first))]
     limits = [ast.unparse(e) for c in ast.walk(loop.test) if isinstance(c, ast.Compare) for e in (c.left, *c.comparators)] \
         if isinstance(loop, ast.While) else []
+    for c in ast.walk(loop.test) if isinstance(loop, ast.While) else ():        # the last round goes one further
+        if isinstance(c, ast.Compare) and isinstance(c.ops[0], (ast.GtE, ast.LtE)) and not isinstance(c.left, ast.Constant):
+            limit = ast.unparse(c.comparators[0])
+            past = ("-1" if limit == "0" else f"{limit} - 1") if isinstance(c.ops[0], ast.GtE) else f"{limit} + 1"
+            yield f"{ast.unparse(c.left)} {'>=' if isinstance(c.ops[0], ast.GtE) else '<='} {past}"
     for name in [n for n in ints if n in moving][:SOME]:
         start = _start(name, first, moving)
         ends_at = [f"{s} + {c}" for s in start if s != "0" for c in counts]
         for term in dict.fromkeys([*ends_at, *start, "0", *counts, *limits, *lengths[:SOME], *[n for n in ints if n != name][:SOME]]):
-            if term != name:
+            if name not in names(parsed(term)):
                 yield from (f"{name} == {term}", f"{name} <= {term}", f"{name} >= {term}")
     for name in [n for n in types if n in moving and has_length(types[n])][:SOME]:
         yield from (f"len({name}) {op} {term}" for term in dict.fromkeys([*counts, *lengths[:SOME]]) if term != f"len({name})" for op in ("==", "<="))
@@ -325,12 +371,18 @@ def measure(loop: Loop) -> str | None:
     """What gets smaller in every round of a `while` loop, by its test or by the first way out."""
     if not isinstance(loop, ast.While):
         return None
-    for test in conjuncts(loop.test):
-        if (found := _distance(test, loop, True)) is not None:
-            return found
+    found = [(d, test) for test in conjuncts(loop.test) if (d := _distance(test, loop, True)) is not None]
+    always = changed([s for s in executable(loop.body) if not isinstance(s, ast.If)], {})
+    for distance, test in found:
+        if names(test) & always:
+            return distance
+    if len(found) > 1 and all(" - " in d for d, _ in found):    # each round changes one of them
+        return " + ".join(d for d, _ in found)
+    if found:
+        return found[0][0]
     for stmt in executable(loop.body):
-        if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Break, ast.Return)) and (found := _distance(stmt.test, loop, False)) is not None:
-            return found
+        if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Break, ast.Return)) and (last := _distance(stmt.test, loop, False)) is not None:
+            return last
     return None
 
 
@@ -342,6 +394,10 @@ def _distance(test: ast.expr, loop: Loop, holds: bool) -> str | None:
         case ast.Compare(ast.Call(ast.Name("len"), [ast.Name(name)]), [ast.Gt()], [ast.Constant(0)]) if holds and any(
                 isinstance(n, ast.Attribute) and n.attr in ("append", "extend") and root(n) == name for n in ast.walk(loop)):
             return name                         # a worklist: its elements have parts
+        case ast.Compare(ast.Name(one), [ast.NotEq()], [right]) if holds and one in (smaller := _lowered(loop)):
+            if isinstance(right, ast.Name) and right.id in smaller:
+                return f"{one} + {right.id}"
+            return one if ast.unparse(right) == "0" else f"{one} - {_operand(right)}"
         case ast.Compare(left, [op], [right]):
             down = isinstance(op, (ast.Gt, ast.GtE) if holds else (ast.Lt, ast.LtE)) or not holds and isinstance(op, ast.Eq)
             up = isinstance(op, (ast.Lt, ast.LtE, ast.NotEq) if holds else (ast.Gt, ast.GtE))
@@ -352,6 +408,20 @@ def _distance(test: ast.expr, loop: Loop, holds: bool) -> str | None:
             return ast.unparse(more) + ("" if ast.unparse(less) == "0" else f" - {_operand(less)}") + one
         case _:
             return None
+
+
+def _lowered(loop: Loop) -> set[str]:
+    """The variables from which a loop takes something away."""
+    found: set[str] = set()
+    for node in ast.walk(loop):
+        match node:
+            case ast.AugAssign(ast.Name(name), ast.Sub()):
+                found.add(name)
+            case ast.Assign([ast.Name(name)], ast.BinOp(ast.Name(before), ast.Sub())) if name == before:
+                found.add(name)
+            case _:
+                pass
+    return found
 
 
 def _operand(node: ast.expr) -> str:
@@ -375,19 +445,33 @@ class _Way:
     partly: Mapping[str, ast.expr]              # what an expression about everything becomes
 
 
-def _progress(loop: Loop, facts: Facts, before: Sequence[str], effects: Effects) -> list[_Way]:
-    sequences = [n for n in before if is_sequence(facts.types[n])]
+def _progress(loop: Loop, facts: Facts, before: Sequence[str], effects: Effects, first: Mapping[str, ast.expr]) -> list[_Way]:
+    sequences = facts.sequences(before)
     if isinstance(loop, ast.While):
         found: list[_Way] = []
-        for index in [n for n, updates in effects.updates.items() if [u[0] for u in updates] == ["+"] and facts.types.get(n) == INT]:
-            limits = [ast.unparse(c.comparators[0]) for c in ast.walk(loop.test) if isinstance(c, ast.Compare) and ast.unparse(c.left) == index]
-            found += _by_position(index, "", limits, sequences)
+        for index, updates in effects.updates.items():
+            steps = {(kind, ast.unparse(values[-1])) for kind, values, _ in updates if isinstance(values[-1], ast.Constant)}
+            if len(steps) != 1 or len(updates) != 1 or facts.types.get(index) != INT:
+                continue
+            (kind, amount), = steps
+            tests = [c for c in ast.walk(loop.test) if isinstance(c, ast.Compare) and ast.unparse(c.left) == index]
+            begin = ast.unparse(first[index]) if index in first else "0"
+            if kind == "+":
+                limits = {k: v for c in tests for k, v in _limits(index, c.comparators[0], first, isinstance(c.ops[0], ast.LtE)).items()}
+                found += _by_position(index, "", limits, sequences)
+                if not begin.isdigit():
+                    found += _by_position(index, begin, limits, sequences)
+            elif kind == "-" and amount == "1":
+                ends = {f"{type(c.ops[0]).__name__} {ast.unparse(c.comparators[0])}" for c in tests}
+                found += _downwards(index, begin, bool(ends & {"GtE 0", "Gt -1", "NotEq -1"}), sequences)
         return found
     match loop.target, loop.iter:
         case ast.Name(index), ast.Call(ast.Name("range"), [stop]) if index != "_":
-            return _by_position(index, "", [ast.unparse(stop)], sequences)
+            return _by_position(index, "", _limits(index, stop, first), sequences)
         case ast.Name(index), ast.Call(ast.Name("range"), [start, stop]):
-            return _by_position(index, ast.unparse(start), [ast.unparse(stop)], sequences)
+            return _by_position(index, ast.unparse(start), _limits(index, stop, first), sequences)
+        case ast.Name(index), ast.Call(ast.Name("range"), [start, stop, step]) if ast.unparse(step) == "-1" and ast.unparse(stop) == "-1":
+            return _downwards(index, ast.unparse(start), True, sequences)
         case ast.Tuple([ast.Name(index), ast.Name(item)]), ast.Call(ast.Name("enumerate"), [collection]) if "_" not in (index, item):
             name = ast.unparse(collection)
             part = parsed(f"{name}[:{index}]")
@@ -402,15 +486,39 @@ def _progress(loop: Loop, facts: Facts, before: Sequence[str], effects: Effects)
             return [_Way(target, seen, f"len({seen})", target if isinstance(loop.target, ast.Name) and target != "_" else None, {}, whole)]
 
 
-def _by_position(index: str, start: str, stops: Sequence[str], sequences: Sequence[str]) -> list[_Way]:
+def _limits(index: str, stop: ast.expr, first: Mapping[str, ast.expr], included: bool = False) -> dict[str, ast.expr]:
+    """What the end of a loop is, in terms of the counter, which reaches `stop`. `included`: it goes one further."""
+    def back(n: int) -> ast.expr:
+        return parsed(index if n == 0 else f"{index} - {n}" if n > 0 else f"{index} + {-n}")
+
+    match stop:
+        case ast.Constant():
+            return {}
+        case ast.BinOp(whole, ast.Add() | ast.Sub() as op, ast.Constant(int() as n)):
+            return {ast.unparse(stop): back(included), ast.unparse(whole): back(included + (n if isinstance(op, ast.Add) else -n))}
+        case _:
+            known = first.get(ast.unparse(stop))                # `n = len(xs)`
+            return {ast.unparse(s): back(included) for s in (stop, known) if s is not None and not isinstance(s, ast.Constant)}
+
+
+def _by_position(index: str, start: str, limits: Mapping[str, ast.expr], sequences: Sequence[str]) -> list[_Way]:
     """The rounds of a loop that counts a position up from `start`."""
     cut = {n: parsed(f"{n}[{start}:{index}]") for n in sequences}
-    limits = {s: parsed(index) for s in stops if not s.isdigit()}
-    whole = limits | {f"len({n})": parsed(index) for n in sequences} | cut
+    whole = {**limits, **{f"len({n})": parsed(index) for n in sequences}, **cut}
     rounds = f"range({start}, {index})" if start else f"range({index})"
     count = f"{index} - {start}" if start else index
     return [_Way("k", rounds, count, None, {index: parsed("k")}, limits),
             *(_Way("e", f"{n}[{start}:{index}]", count, "e", {f"{n}[{index}]": parsed("e")}, whole) for n in sequences)]
+
+
+def _downwards(index: str, start: str, to_zero: bool, sequences: Sequence[str]) -> list[_Way]:
+    """The rounds of a loop that counts a position down from `start`. `to_zero`: the last round is the one with 0, and not with 1."""
+    done = f"{index} + 1" if to_zero else index
+    here = index if to_zero else f"{index} - 1"
+    first = start if not to_zero else start.removesuffix(" - 1") if start.endswith(" - 1") else f"{start} + 1"
+    return [_Way("k", f"range({done}, {first})", f"{first} - {done}" if done == index else f"{first} - {index} - 1", None, {here: parsed("k")}, {}),
+            *(_Way("e", f"{n}[{done}:]", f"len({n}) - {index}" + " - 1" * to_zero, "e", {f"{n}[{here}]": parsed("e")}, {n: parsed(f"{n}[{done}:]")})
+              for n in sequences)]
 
 
 def _initial(fn: FunctionNode, loop: Loop) -> dict[str, ast.expr]:
@@ -430,7 +538,7 @@ def _initial(fn: FunctionNode, loop: Loop) -> dict[str, ast.expr]:
 def _repeated(way: _Way, effects: Effects, first: Mapping[str, ast.expr], moving: set[str]) -> Iterator[str]:
     """What a variable is after some rounds, if every round adds one thing to it."""
     for name, updates in effects.updates.items():
-        if len(updates) != 1 or name not in first:
+        if len(updates) != 1 or name not in first or name in names(parsed(way.count)):
             continue
         kind, values, tests = updates[0]
         start = ast.unparse(first[name])
@@ -441,6 +549,9 @@ def _repeated(way: _Way, effects: Effects, first: Mapping[str, ast.expr], moving
         value = ast.unparse(values[-1])
         plain = value == way.target and not tests
         match kind:
+            case "+" if start == "''":
+                if plain:
+                    yield f"{name} == {way.seen}"
             case "+" | "-":
                 total = f"sum({way.seen})" if plain else f"sum({value} {each})"
                 yield f"{name} == {total}" if start == "0" and kind == "+" else f"{name} == {start} {kind} {total}"

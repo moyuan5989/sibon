@@ -214,13 +214,14 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
     text, lines = _with(base, guesses)
     outcomes = stages.run(text, functions)
     guesses = without(lines.of(claim) for o in outcomes.values() for claim, _ in o.failures)
+    left = {*written}
     while True:
-        if not guesses or late(effort.rounds):
+        if not guesses or late(effort.rounds if left else ROUNDS):      # with no goal open, only the guesses are in question
             return nothing
         left, held = proofs(guesses)
         if len(held) == len(guesses):
             break
-        if effort.counted and left and rounds >= FIRST:         # no proof, so this is not worth more time
+        if effort.counted and left and rounds > 2 * FIRST:         # no proof, so this is not worth more time
             return nothing
         guesses = held
     if not left < written.keys():

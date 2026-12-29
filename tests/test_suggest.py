@@ -274,6 +274,58 @@ def f(xs: Mut[list[int]]) -> None:
         if xs[i] < 0:
             xs[i] = -xs[i]
 """,
+    "from the end": """\
+def f(xs: list[int]) -> int:
+    if SPEC:
+        requires(len(xs) > 0)
+        ensures(lambda r: all(x <= r for x in xs))
+    i = len(xs) - 1
+    r = xs[i]
+    while i >= 0:
+        if xs[i] > r:
+            r = xs[i]
+        i = i - 1
+    return r
+""",
+    "a text": """\
+def f(a: str, b: str) -> str:
+    if SPEC:
+        ensures(lambda r: a.startswith(r) and b.startswith(r))
+    r = ""
+    for i in range(min(len(a), len(b))):
+        if a[i] != b[i]:
+            return r
+        r += a[i]
+    return r
+""",
+    "two loops": """\
+def f(xs: list[int]) -> bool:
+    if SPEC:
+        ensures(lambda r: r == any(i != j and xs[i] + xs[j] == 0 for i in range(len(xs)) for j in range(len(xs))))
+    n = len(xs)
+    i = 0
+    while i < n:
+        j = 0
+        while j < n:
+            if i != j and xs[i] + xs[j] == 0:
+                return True
+            j = j + 1
+        i = i + 1
+    return False
+""",
+    "two numbers that go down": """\
+def f(a: int, b: int) -> int:
+    if SPEC:
+        requires(a >= 1 and b >= 1)
+        ensures(lambda r: r >= 1)
+    x, y = a, b
+    while x != y:
+        if x > y:
+            x -= y
+        else:
+            y -= x
+    return x
+""",
     "no element twice": """\
 def f(xs: list[int]) -> bool:
     if SPEC:
