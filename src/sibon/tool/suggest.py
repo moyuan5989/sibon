@@ -20,7 +20,7 @@ from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, is_spe
 from sibon.tool.surface.fixes import apply_edits, ensure_import, parses
 from sibon.tool.types.check import TypedModule
 from sibon.tool.vc.execute import Goal
-from sibon.tool.vc.verify import Report
+from sibon.tool.vc.verify import Open, Report
 
 SECONDS = 20                                    # for one function
 ROUNDS = 16                                     # of proofs, for the clauses that are found without being asked for
@@ -80,10 +80,15 @@ class _Lines:
     """Where the guesses are in a module. A loop that may not end is reported at its header, not at its `decreases`."""
     clauses: Mapping[int, _Guess]
     measures: Mapping[int, _Guess]
+    new: Sequence[int]
 
     def of(self, claim: Goal | Claim) -> _Guess | None:
         """The guess that is wrong if the claim is."""
         return self.clauses.get(claim.span.line) or (self.measures.get(claim.span.line) if claim.kind == "termination" else None)
+
+    def before(self, line: int) -> int:
+        """The number that a line had without the guesses."""
+        return line - sum(n < line for n in self.new)
 
 
 def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, _Lines]:
@@ -95,28 +100,31 @@ def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, _Line
     out: list[str] = []
     lines: dict[int, _Guess] = {}
     measures: dict[int, _Guess] = {}
+    new: list[int] = []
     done = 0
     for place, here in ordered:
         out += src.lines[done:place.before - 1]
         done = place.before - 1
+        first = len(out) + 1
         if place.opens:
             out.append(f"{place.indent}if SPEC:\n")
         for guess in here:
             out.append(f"{place.indent}{'    ' * place.opens}{guess.suggestion.clause}\n")
             lines[len(out)] = guess
+        new += range(first, len(out) + 1)
     for guess in (g for _, here in ordered for g in here if g.suggestion.clause.startswith("decreases(")):
         above = sum(len(here) + place.opens for place, here in ordered if place.before <= guess.header)
         measures[guess.header + above] = guess
-    return SourceFile(src.path, "".join([*out, *src.lines[done:]])), _Lines(lines, measures)
+    return SourceFile(src.path, "".join([*out, *src.lines[done:]])), _Lines(lines, measures, new)
 
 
 @dataclass(frozen=True, slots=True)
 class Effort:
-    """How far a search goes. `loops`: which invariants are guessed. `all_or_nothing`: only clauses of loops, and only if
-    they complete the proof within so many `rounds`. Then as many as possible are left out if the result is to be `short`.
+    """How far a search goes. `loops`: which invariants are guessed. `counted`: only clauses of loops, for at most so many
+    `rounds`. In the end, as many as possible are left out if the result is to be `short`.
     """
     loops: Callable[[Facts, Loop], Iterator[str]] = for_loop
-    all_or_nothing: bool = False
+    counted: bool = False
     rounds: int = ROUNDS
     short: bool = True
 
@@ -127,29 +135,33 @@ SIMPLE = Effort(bounds, True)
 
 @dataclass(frozen=True, slots=True)
 class Advice:
-    """Clauses to add. `left`: how many goals of the function are still open with them."""
+    """Clauses to add. `left`: the goals of the function that are still open with them."""
     clauses: tuple[Suggestion, ...]
-    left: int
+    left: tuple[Open, ...]
     applied: SourceFile | None = None           # the module with them
 
 
 def infer(src: SourceFile, typed: TypedModule, report: Report, stages: Stages, short: bool = False) -> Report:
-    """The verdict on a function with measures and invariants that its loops lack, if it is proved with them.
+    """The verdict on a function with measures and invariants that its loops lack. Without a proof, fewer goals are open.
 
     The verifier decides about the function with the clauses in it, as if they had been written. A verdict must not
     depend on how fast the machine is, so the search counts proofs and not seconds.
     """
-    advice = suggest(src, typed, report, stages, SIMPLE)
-    if not advice.clauses:
-        advice = suggest(src, typed, report, stages, Effort(all_or_nothing=True, rounds=FIRST, short=short))
-    if not advice.clauses:
+    simple = suggest(src, typed, report, stages, SIMPLE)
+    thorough = simple if simple.clauses and not simple.left else \
+        suggest(src, typed, report, stages, Effort(counted=True, rounds=FIRST, short=short))
+    advice = min((a for a in (simple, thorough) if a.clauses), key=lambda a: len(a.left), default=None)
+    if advice is None:
         return report
+    clauses = tuple((s.line, s.clause) for s in advice.clauses)
+    if advice.left:
+        return replace(report, open=advice.left, inferred=clauses)
     text = advice.applied
     assert text is not None
     proved = next(r for r in stages.verify(text, [report.function]) if r.function == report.function)
     if proved.verdict != "proved":
         return report
-    return replace(report, verdict="proved", open=(), goals=proved.goals, tried=0, inferred=tuple((s.line, s.clause) for s in advice.clauses))
+    return replace(report, verdict="proved", open=(), goals=proved.goals, tried=0, inferred=clauses)
 
 
 def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages, effort: Effort = THOROUGH) -> Advice:
@@ -158,21 +170,23 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
     rounds = 0
 
     def late(most: int = ROUNDS) -> bool:
-        return rounds >= most if effort.all_or_nothing else time.monotonic() > end
+        return rounds >= most if effort.counted else time.monotonic() > end
 
-    nothing = Advice((), len(report.open))
+    nothing = Advice((), report.open)
     base = _imported(src)
     guesses = _guesses(src, base, typed, report, effort)
     if not guesses:
         return nothing
+    written = {_key(o.goal, o.goal.span.line): o for o in report.open}
+    moved = _lines_before(src, base)
     functions = [report.function, *dict.fromkeys(g.suggestion.function for g in guesses if g.suggestion.function != report.function)]
 
     def without(broken: Iterable[_Guess | None]) -> list[_Guess]:
         gone = {*map(id, broken)}
         return [g for g in guesses if id(g) not in gone]
 
-    def proofs(kept: Sequence[_Guess]) -> tuple[int, list[_Guess]]:
-        """How many goals of the function are open, and the guesses that are proved."""
+    def proofs(kept: Sequence[_Guess]) -> tuple[set[_Key], list[_Guess]]:
+        """The goals of the function that are open, and the guesses that are proved."""
         nonlocal rounds
         rounds += 1
         text, lines = _with(base, kept)
@@ -180,11 +194,12 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         silent = {r.function for r in found if r.verdict == "unsupported"}
         if silent & {report.function, *(g.suggestion.function for g in kept)}:      # no goals, so nothing is proved
             if len(kept) < 2 or late():
-                return len(report.open), []
+                return {*written}, []
             half = len(kept) // 2
-            return len(report.open), [g for part in (kept[:half], kept[half:]) for g in proofs(part)[1]]
+            return {*written}, [g for part in (kept[:half], kept[half:]) for g in proofs(part)[1]]
         failed = {id(lines.of(o.goal)) for r in found for o in r.open}
-        left = sum(lines.of(o.goal) is None for r in found for o in r.open if r.function == report.function)
+        left = {_key(o.goal, moved(lines.before(o.goal.span.line)))
+                for r in found for o in r.open if r.function == report.function and lines.of(o.goal) is None}
         return left, [g for g in kept if id(g) not in failed]
 
     while guesses:                              # the ones that mean nothing here
@@ -203,12 +218,10 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         if not guesses or late(effort.rounds):
             return nothing
         left, held = proofs(guesses)
-        if effort.all_or_nothing and left:                     # fewer clauses do not prove more
-            return nothing
         if len(held) == len(guesses):
             break
         guesses = held
-    if left >= len(report.open):
+    if not left < written.keys():
         return nothing
     size = (len(guesses) + 1) // 2 if effort.short else 0       # leave out as many as possible, the long ones first
     while size and not late():
@@ -221,7 +234,22 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
             if fewer and proofs(fewer) == (left, fewer):
                 guesses = fewer
         size //= 2
-    return Advice(tuple(sorted((g.suggestion for g in guesses), key=lambda s: (s.line, s.clause))), left, _with(base, guesses)[0])
+    return Advice(tuple(sorted((g.suggestion for g in guesses), key=lambda s: (s.line, s.clause))),
+                  tuple(o for key, o in written.items() if key in left), _with(base, guesses)[0])
+
+
+type _Key = tuple[str, str, int, int]
+
+
+def _key(goal: Goal, line: int) -> _Key:
+    return goal.kind, goal.text, line, goal.span.col
+
+
+def _lines_before(src: SourceFile, changed: SourceFile) -> Callable[[int], int]:
+    """The numbers in `src` of the lines of the same module with more imports."""
+    added = len(changed.lines) - len(src.lines)
+    start = next((n for n, (old, new) in enumerate(zip(src.lines, changed.lines), 1) if old != new), len(src.lines))
+    return lambda line: line - added * (line > start)
 
 
 def _imported(src: SourceFile) -> SourceFile:
@@ -241,8 +269,7 @@ def _nodes(tree: ast.Module) -> dict[str, FunctionNode]:
 
 def _guesses(written_as: SourceFile, src: SourceFile, typed: TypedModule, report: Report, effort: Effort) -> list[_Guess]:
     """Guesses for `src`, which is `written_as` with more imports."""
-    added = len(src.lines) - len(written_as.lines)
-    start = next((n for n, (old, new) in enumerate(zip(written_as.lines, src.lines), 1) if old != new), len(written_as.lines))
+    before = _lines_before(written_as, src)
     nodes = _nodes(parse(src))
     fields = {n: {f.name: f.ty for f in r.fields} for n, r in typed.module.records.items()}
     written = typed.module.written
@@ -257,14 +284,14 @@ def _guesses(written_as: SourceFile, src: SourceFile, typed: TypedModule, report
             return
         old = {tidy(ast.unparse(s)) for block in node.body if is_spec_block(block) for s in block.body}
         new = dict.fromkeys(tidy(c) for text in texts if parses(c := f"{clause}({text})"))
-        found.extend(_Guess(place, Suggestion(node.lineno - added * (node.lineno > start), function, c, clause != "ensures"), node.lineno)
+        found.extend(_Guess(place, Suggestion(before(node.lineno), function, c, clause != "ensures"), node.lineno)
                      for c in [c for c in new if c not in old][:MANY])
 
     for loop in loops(fn):
         if not clauses(loop, "decreases") and (smaller := measure(loop)) is not None:
             put(loop, report.function, "decreases", [smaller])
         put(loop, report.function, "invariant", effort.loops(Facts(fn, typed.local_types[report.function], fields), loop))
-    if effort.all_or_nothing:
+    if effort.counted:
         return found
     called = (typed.module.everything.get(name) for name in typed.calls.get(report.function, ()))
     for name in sorted({fn.origin or fn.name for fn in called if fn is not None}):

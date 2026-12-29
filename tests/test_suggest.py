@@ -99,7 +99,7 @@ def f(xs: Mut[list[int]]) -> int:
 def test_with_the_clauses_the_function_is_proved(name: str) -> None:
     text, expected = LOOPS[name]
     given = advice(text)
-    assert given is not None and given.left == 0 and all(c.in_loop for c in given.clauses)
+    assert given is not None and not given.left and all(c.in_loop for c in given.clauses)
     assert expected is None or {c.clause for c in given.clauses} == expected
     whole = added(text, given).replace("import SPEC,", "import SPEC, decreases, done, invariant,")
     src = SourceFile("program.py", whole)
@@ -119,7 +119,7 @@ def f(n: int) -> int:
         ensures(lambda r: r <= 100)
     return clipped(n, 100)
 """)
-    assert given is not None and given.left == 0
+    assert given is not None and not given.left
     (clause,) = given.clauses
     assert (clause.function, clause.line, clause.in_loop) == ("clipped", 5, False)
 
@@ -136,7 +136,7 @@ def f(xs: list[int]) -> int:
         t += x if x > 0 else 0
     return t
 """)
-    assert given is not None and [c.clause for c in given.clauses] == ["invariant(t >= 0)"] and given.left == 1
+    assert given is not None and [c.clause for c in given.clauses] == ["invariant(t >= 0)"] and len(given.left) == 1
 
 
 def test_no_advice_for_what_is_false() -> None:
@@ -166,7 +166,8 @@ def f(s: Mut[Shelf], n: int) -> int:
         s.seen = i
     return k
 """
-    assert advice("from dataclasses import dataclass\n" + text) in (None, Advice((), 1))
+    given = advice("from dataclasses import dataclass\n" + text)
+    assert given is None or not given.clauses
 
 
 def test_a_measure_that_does_not_get_smaller_is_not_advice() -> None:
@@ -251,6 +252,22 @@ def test_nothing_is_inferred_for_a_wrong_loop(change: tuple[str, str]) -> None:
     text = HEADER + COUNTERS["a counter"][0]
     (report,) = prove(SourceFile("program.py", text.replace(*change, 1)), ["f"])
     assert report.verdict != "proved" and not report.inferred
+
+
+def test_only_the_goal_that_lacks_a_clause_stays_open() -> None:
+    (report,) = prove(SourceFile("program.py", HEADER + """\
+def f(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r != 1000003)
+    n = 0
+    i = 0
+    while i < len(xs):
+        n += xs[i]
+        i += 1
+    return n
+"""), ["f"])
+    assert report.verdict == "unproved" and [(o.name, o.goal.text) for o in report.open] == [("postcondition#1", "r != 1000003")]
+    assert "decreases(len(xs) - i)" in [clause for _, clause in report.inferred]
 
 
 FREE = """\

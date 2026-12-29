@@ -97,7 +97,7 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     reports = refute(linked, typed, verify(linked, typed, only))
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
-    proved = {r.function for r in reports if r.inferred}
+    proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare) for r in reports]
 
@@ -150,7 +150,7 @@ def advise(src: SourceFile, reports: Sequence[Report]) -> dict[str, Advice]:
     """Clauses that are missing in the functions that are not proved, although no run breaks a goal, and the ones that
     `prove` has found.
     """
-    known = {r.function: Advice(tuple(Suggestion(line, r.function, clause, True) for line, clause in r.inferred), 0) for r in reports if r.inferred}
+    known = {r.function: Advice(tuple(Suggestion(line, r.function, clause, True) for line, clause in r.inferred), r.open) for r in reports if r.inferred}
     waiting = [r for r in reports if _waiting(r)]
     if not waiting:
         return known

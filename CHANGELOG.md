@@ -10,6 +10,7 @@
   files is a Sibon module.
 - `sibon check` finds measures and invariants of common loops, such as sums, searches and grouping by a key, so many loops need
   no clauses.
+- If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.

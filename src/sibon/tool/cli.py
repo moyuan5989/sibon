@@ -116,7 +116,7 @@ def _check(args: argparse.Namespace) -> int:
             if (each := advice.get((path, report.function))) is not None:
                 for clause in each.clauses:
                     print(json.dumps({"schema": "sibon.suggestion/1", "for": f"{path.stem}.{report.function}", "file": str(path),
-                                      **asdict(clause), "open_after": each.left}, ensure_ascii=False))
+                                      **asdict(clause), "open_after": len(each.left)}, ensure_ascii=False))
         print(json.dumps(end_record(args, sources, skipped, all_diags, reports), ensure_ascii=False))
     else:
         for diag in all_diags:
@@ -157,7 +157,7 @@ def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], skipped:
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
     counts = Counter(r.verdict for _, r in reports)
-    found = sum(bool(r.inferred) for _, r in reports)
+    found = sum(bool(r.inferred) and not r.open for _, r in reports)
     bare = sum(r.bare and r.verdict == "proved" for _, r in reports)
     notes = [f"{found} with clauses that the checker found; `--suggest` shows them"] * bool(found) \
         + [f"{bare} without `ensures`: only that no error occurs"] * bool(bare)
@@ -240,9 +240,9 @@ def proof_text(report: Report) -> str:
 
 def advice_text(path: Path, report: Report, advice: Advice) -> str:
     lines = [f"{path}:{c.line}:1: add to {'this loop' if c.in_loop else c.function}: {c.clause}" for c in advice.clauses]
-    goals = "goal is" if advice.left == 1 else "goals are"
+    goals = "goal is" if len(advice.left) == 1 else "goals are"
     lines.append(f"    the checker proves {'this' if len(lines) == 1 else 'these'}"
-                 + (f", and with {'it' if len(lines) == 1 else 'them'} {report.function}" if not advice.left else f"; {advice.left} {goals} still open"))
+                 + (f", and with {'it' if len(lines) == 1 else 'them'} {report.function}" if not advice.left else f"; {len(advice.left)} {goals} still open"))
     return "".join(f"{line}\n" for line in lines)
 
 
