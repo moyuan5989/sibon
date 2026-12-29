@@ -379,8 +379,10 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
     def first(args: Sequence[Any]) -> Failure | None:
         return next(iter(program.run(args, FEW_STEPS if open_ else STEPS)), None)
 
+    induction = typed.module.everything[name].lemma           # its proof uses the lemma, so an open goal can break any other
+
     def expected(failure: Failure | None) -> bool:
-        return failure is None or bool(open_ & set(failure.broken(claims)))
+        return failure is None or bool(open_ and (induction or open_ & set(failure.broken(claims))))
 
     for _ in range(RUNS * 3):
         args = [values.random(h, rng) for h in program.watching.hints]
@@ -430,7 +432,7 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
         text = bare(name, text)
     try:
         outcome, claims, open_ = verdict(name, text)
-        inferred = infer and outcome == "unproved" and any(r.inferred for r in prove(SourceFile("program.py", text), [name]))
+        inferred = infer and outcome == "unproved" and any(r.inferred and not r.open for r in prove(SourceFile("program.py", text), [name]))
         if inferred:
             outcome, open_ = "proved", set[int]()
     except Exception as error:

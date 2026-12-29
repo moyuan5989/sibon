@@ -43,7 +43,7 @@ def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
 
 # A file whose variants show the defect. Drawn from all of them, every new file would change the odds.
 SHOWN_BY = {
-    "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "loops",
+    "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "integers",
     "procedures_change_nothing": "constructors", "first_exception_wins": "records", "finally_runs_once": "records",
     "trusted_bodies_are_known": "integers", "callee_never_raises": "records",
     "facts_of_other_functions": "same_names",
@@ -53,7 +53,7 @@ SHOWN_BY = {
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
     more = ["--trust"] if defect == "trusted_bodies_are_known" else []
-    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", *more)
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "90", *more)
     assert code == 1 and "failures: 1" in output, output
 
 
