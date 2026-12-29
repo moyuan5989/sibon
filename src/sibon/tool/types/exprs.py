@@ -87,6 +87,7 @@ class Expressions:
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
+        self.lent = frozenset[str]()                                # the parameters that the function can only read
         self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
         self.known_keys: list[tuple[str, Path, int]] = []           # what loops over a dictionary bind, the dictionary, and the scope
         self.complete: set[ast.Call] = set()                        # calls that make the object at the end of an `__init__`
@@ -561,15 +562,26 @@ class Expressions:
 
     def reads_default(self, expr: ast.Subscript) -> None:
         """`d[k]` of a `defaultdict` adds a missing key. Specifications only read, so there the key has to be known."""
-        if not self.ghost and expr not in self.filled and not self._has_key(expr):
-            self.report("S416", expr, f"`{self.text(expr)}` adds the key if it is missing, but Python evaluates something else of this "
-                                      f"statement before it; use `.get(...)` with a default, or a statement of its own")
+        if self.ghost or expr in self.filled or self._has_key(expr):
+            return
+        adds = f"`{self.text(expr)}` adds the key if it is missing"
+        if self.is_lent(expr.value):
+            self.report("S505", expr, f"{adds}, but the dictionary belongs to the caller; use `.get(...)` with a default")
+        else:
+            self.report("S416", expr, f"{adds}, but Python evaluates something else of this statement before it; "
+                                      f"use `.get(...)` with a default, or a statement of its own")
+
+    def is_lent(self, expr: ast.expr) -> bool:
+        """Whether a place is in a parameter that the function can only read."""
+        path = self.path(expr)
+        return path is not None and path[0] in self.lent and not any(path[0] in s for s in self.scopes)
 
     def _has_key(self, expr: ast.Subscript) -> bool:
         """Whether a loop over the dictionary itself gives the key."""
         key, place = expr.slice, self.path(expr.value)
-        return isinstance(key, ast.Name) and any(name == key.id and found == place and not any(name in s for s in self.scopes[depth:])
-                                                 for name, found, depth in self.known_keys)
+        return isinstance(key, ast.Name) and any(
+            name == key.id and found == place and not any(name in s or found[0] in s for s in self.scopes[depth:])
+            for name, found, depth in self.known_keys)
 
     @contextmanager
     def keys_known(self, target: ast.expr, source: ast.expr, body: Sequence[ast.stmt] = ()) -> Generator[None]:
@@ -1981,7 +1993,7 @@ class Expressions:
         made = factory(want.value)
         if not self.arguments(expr, 1, 1) or made is None:
             return
-        given = expr.args[0].value if isinstance(expr.args[0], ast.Subscript) else expr.args[0]
+        given = expr.args[0]
         if not isinstance(given, ast.Name) or given.id != made or self.is_variable(made):
             self.report("S410", expr.args[0], f"the default of a `{show(want)}` is `{made}()`, so write `defaultdict({made})`")
         self.meant[expr] = empty = ast.copy_location(ast.Dict([], []), expr)

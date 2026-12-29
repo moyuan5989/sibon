@@ -13,6 +13,7 @@ from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse_program,
 )
+from sibon.tool.surface.plain import is_made
 from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
@@ -255,6 +256,7 @@ class Checker(Expressions):
         self.loops = []
         self.result = fn.result
         self.node = fn.node
+        self.lent = frozenset(p.name for p in fn.params if p.mode == "ro") - bound_names(body)
         block = contract_block(fn.node)
         if block is not None:
             self._contract(block, fn)
@@ -400,7 +402,9 @@ class Checker(Expressions):
         return True
 
     def _unreachable(self, stmts: Sequence[ast.stmt]) -> None:
-        if stmts:
+        if stmts and is_made(stmts[0]) and stmts[0] is self.node.body[-1]:
+            self.node.body.pop()
+        elif stmts:
             self.report("S426", stmts[0], "this statement can never run")
 
     def _branch(self, state: State | None, stmts: Sequence[ast.stmt]) -> State | None:
@@ -546,11 +550,12 @@ class Checker(Expressions):
             if not harmless(expr.value):
                 return False
             harmless(expr.slice)
+            self.infer(expr.slice)
             ty = plain(self.infer(expr.value))
             if not isinstance(ty, DictOf) or not ty.filling or self.path(expr.value) is None or expr in self.filled or self._has_key(expr):
                 return expr in self.filled
             made = factory(ty.value)
-            if made is None:
+            if made is None or self.is_lent(expr.value):
                 return False
             first, again = (expr.slice, copy.deepcopy(expr.slice)) if isinstance(expr.slice, ast.Constant) else self._once(expr.slice)
             expr.slice = again
@@ -571,7 +576,9 @@ class Checker(Expressions):
                 case ast.Constant() | ast.Name():
                     return True
                 case ast.Attribute(value):
-                    return harmless(value) and self.path(expr) is not None
+                    ready = harmless(value)
+                    self.infer(expr)
+                    return ready and self.path(expr) is not None                # a property is a call
                 case ast.Subscript(_, ast.Slice()):
                     return False
                 case ast.Subscript():

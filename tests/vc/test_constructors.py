@@ -41,6 +41,9 @@ def source(text: str) -> SourceFile:
 
 
 @pytest.mark.parametrize("code, text", [
+    ("S129", "class A:\n    def __init__(self) -> None:\n        self.xs: list[int] = []\n        return self.xs.append(1)"),
+    ("S129", "class A:\n    def __init__(self) -> None:\n        self.n = 1\n        try:\n            return\n        finally:\n            self.n = 2"),
+    ("S129", "class A:\n    def __init__(self, B: int, A: int) -> None:\n        self.n = A"),
     ("S402", "class A:\n    def __init__(self, c: bool) -> None:\n        if c:\n            self.x = 1"),
     ("S402", "class A:\n    def __init__(self) -> None:\n        self.x: int = self.y\n        self.y = 1"),
     ("S410", "class A:\n    def __init__(self, n: int) -> None:\n        self.x = n\n        self.x = 'a'"),
@@ -89,3 +92,37 @@ def test_the_class_stays_as_it_is_in_python() -> None:
     assert (module["deposit"](), module["nodes"](), module["held"](), module["many"](4)) == (5, 7, 3, 4)
     with pytest.raises(ValueError, match="negative balance"):
         module["Account"]("ann", -1)
+
+
+@pytest.mark.parametrize("block", [
+    "match n:\n            case 0:\n                pass\n            case self:\n                self.n = 1",
+    "try:\n            pass\n        except ValueError as self:\n            self.n = 1",
+])
+def test_the_new_object_keeps_its_name(block: str) -> None:
+    text = f"class A:\n    def __init__(self, n: int) -> None:\n        self.n = n\n        {block}"
+    assert "S129" in [d.code for d in check(source(text))]
+
+
+def test_an_init_can_end_in_branches_that_all_return() -> None:
+    text = """\
+class A:
+    def __init__(self, b: bool) -> None:
+        if SPEC:
+            ensures(self.n == (1 if b else 2))
+        match b:
+            case True:
+                self.n = 1
+                return
+            case False:
+                self.n = 2
+                return
+
+
+def called(Box: Callable[[int], int]) -> int:
+    if SPEC:
+        ensures(lambda r: r == Box(1))
+    return Box(1)
+"""
+    program = SourceFile("program.py", HEADER.replace("from dataclasses", "from collections.abc import Callable\nfrom dataclasses") + text)
+    assert check(program) == []
+    assert [r for r in prove(program) if r.open] == []

@@ -123,11 +123,22 @@ def problems_of(node: ast.ClassDef) -> Iterator[Problem]:
         if name in methods and name not in seen:
             yield place, f"`{node.name}` has a method `{name}` too"
         seen.add(name)
-    yield from _uses(init, itself, set(types), methods)
+    yield from _uses(node.name, init, itself, set(types), methods)
 
 
-def _uses(init: ast.FunctionDef, itself: str, fields: set[str], methods: set[str]) -> Iterator[Problem]:
-    """The uses of `self` before there is an object."""
+def _bound(node: ast.AST) -> set[str]:
+    """The names that this node gives a value to."""
+    match node:
+        case ast.arg(name) | ast.Name(name, ast.Store()) | ast.ExceptHandler(name=str() as name) | ast.MatchStar(str() as name) \
+                | ast.MatchAs(name=str() as name) | ast.MatchMapping(rest=str() as name):
+            return {name}
+        case _:
+            return set()
+
+
+def _uses(cls: str, init: ast.FunctionDef, itself: str, fields: set[str], methods: set[str]) -> Iterator[Problem]:
+    """What `__init__` does that a function which returns the object cannot do, first of all the uses of `self` before there is an object."""
+    first = (init.args.posonlyargs or init.args.args)[0]
     allowed = set[int]()
     for call in _clauses(init, "ensures"):
         for arg in call.args:
@@ -139,8 +150,15 @@ def _uses(init: ast.FunctionDef, itself: str, fields: set[str], methods: set[str
             for name in before:
                 yield name, f"there is no `{itself}` before `__init__`, so `old` cannot be about it"
     for node in ast.walk(init):
-        if isinstance(node, ast.arg) and node.arg == itself and node is not (init.args.posonlyargs or init.args.args)[0]:
+        if node is not first and itself in _bound(node):
             yield node, f"`{itself}` is the new object here; use another name"
+        if isinstance(node, ast.arg) and node.arg == cls:
+            yield node, f"a parameter of `__init__` cannot have the name of the class; use another name for `{cls}`"
+        if isinstance(node, ast.Return) and node.value is not None and not (isinstance(node.value, ast.Constant) and node.value.value is None):
+            yield node.value, "`__init__` returns None"
+        if isinstance(node, ast.Try) and node.finalbody:
+            for stmt in (n for s in (*node.body, *node.handlers, *node.orelse) for n in ast.walk(s) if isinstance(n, ast.Return)):
+                yield stmt, "`return` in a `try` with `finally`, which could still change the object; put it after the `try`"
         if isinstance(node, ast.Attribute) and _is_field(node, itself) and id(node) not in allowed:
             if node.attr in fields:
                 allowed.add(id(node.value))
@@ -208,10 +226,9 @@ class _Body(ast.NodeTransformer):
         return stmt
 
 
-def _ends(body: Sequence[ast.stmt]) -> bool:
-    """Whether nothing runs after these statements."""
-    last = body[-1] if body else None
-    return isinstance(last, (ast.Return, ast.Raise)) or isinstance(last, ast.If) and _ends(last.body) and _ends(last.orelse)
+def is_made(stmt: ast.stmt) -> bool:
+    """Whether `convert` has added this `return` of the object. It is not needed if the end of `__init__` cannot be reached."""
+    return isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Attribute) and stmt.value.func.attr == NEW
 
 
 def convert(tree: ast.Module) -> None:
@@ -227,12 +244,11 @@ def convert(tree: ast.Module) -> None:
         body = _Body(node, itself, list(types))
         at = int(bool(init.body) and isinstance(init.body[0], ast.Expr) and isinstance(init.body[0].value, ast.Constant))
         at += len(init.body) > at and isinstance(block := init.body[at], ast.If) and isinstance(block.test, ast.Name) and block.test.id == "SPEC"
-        ended = _ends(init.body)
         made = [cast(ast.stmt, body.visit(s)) for s in init.body]
         variables: list[ast.stmt] = [ast.copy_location(ast.AnnAssign(body.variable(n, ast.Store()), copy.deepcopy(t), None, 1), first) for n, t in types.items()]
         for stmt in variables:
             ast.copy_location(cast(ast.AnnAssign, stmt).target, first)
-        init.body = [*made[:at], *variables, *made[at:], *([] if ended else [body.made(first)])]
+        init.body = [*made[:at], *variables, *made[at:], body.made(first)]
         init.returns = ast.copy_location(ast.Name(node.name, ast.Load()), init.returns or first)
         init.decorator_list = [ast.copy_location(ast.Name("staticmethod", ast.Load()), first)]
         fields: list[ast.stmt] = [ast.copy_location(ast.AnnAssign(ast.copy_location(ast.Name(n, ast.Store()), t), copy.deepcopy(t), None, 1), t)
@@ -243,8 +259,16 @@ def convert(tree: ast.Module) -> None:
     def function(name: ast.expr) -> ast.expr:
         return ast.copy_location(ast.Attribute(name, "__init__", ast.Load()), name) if isinstance(name, ast.Name) and name.id in found else name
 
-    for node_ in ast.walk(tree) if found else ():
-        if isinstance(node_, ast.Call):
-            node_.func = function(node_.func)
-        elif isinstance(node_, ast.keyword) and node_.arg == "default_factory":
-            node_.value = function(node_.value)
+    def rename(node: ast.AST, hidden: set[str]) -> None:
+        """Calls of the classes, except where `hidden` names mean something else."""
+        if isinstance(node, (*_FUNCTIONS, ast.Lambda)):
+            hidden = hidden | {name for n in ast.walk(node) for name in _bound(n)}
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in hidden):
+            node.func = function(node.func)
+        elif isinstance(node, ast.keyword) and node.arg == "default_factory":
+            node.value = function(node.value)
+        for child in ast.iter_child_nodes(node):
+            rename(child, hidden)
+
+    if found:
+        rename(tree, set())

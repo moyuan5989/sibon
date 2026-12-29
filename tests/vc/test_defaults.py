@@ -69,3 +69,42 @@ def test_reading_adds_the_key(text: str, shown: str) -> None:
     assert check(src) == []
     report = next(r for r in prove(src) if r.function == "f")
     assert report.verdict == "refuted" and shown in str(report)
+
+
+BAG = """\
+@dataclass
+class Bag:
+    d: defaultdict[int, int]
+
+    @property
+    def size(self) -> int:
+        if SPEC:
+            ensures(lambda r: r == len(self.d))
+        return len(self.d)
+
+
+"""
+
+
+@pytest.mark.parametrize("code, text", [
+    ("S416", "def f(b: Mut[Bag]) -> int:\n    return b.size + b.d[7]"),
+    ("S416", "def f(ds: list[defaultdict[str, int]], d: dict[str, int]) -> int:\n    return sum(d[k] for k in d for d in ds)"),
+    ("S505", "def f(b: Bag) -> int:\n    return b.d[7]"),
+    ("S410", "def f() -> int:\n    d: defaultdict[int, list[int]] = defaultdict(list[1 // 0])\n    return len(d)"),
+])
+def test_a_missing_key_is_not_added_too_early(code: str, text: str) -> None:
+    program = SourceFile("program.py", HEADER.replace("from collections ", "from dataclasses import dataclass\nfrom collections ") + BAG + text + "\n")
+    assert code in [d.code for d in check(program)]
+
+
+def test_a_property_that_gives_the_key_is_read_once() -> None:
+    text = """\
+def f(b: Mut[Bag]) -> int:
+    if SPEC:
+        requires(len(b.d) == 0)
+        ensures(lambda r: r == 0 and b.d == {0: 0})
+    return b.d[b.size]
+"""
+    program = SourceFile("program.py", HEADER.replace("from collections ", "from dataclasses import dataclass\nfrom collections ") + BAG + text)
+    assert check(program) == []
+    assert next(r for r in prove(program) if r.function == "f").open == ()
