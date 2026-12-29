@@ -165,6 +165,85 @@ def outside_the_precondition(n: int) -> None:
     assert [n for n, r in found.items() if n in ("depth", "<module>") or r.verdict == "proved"] == ["<module>", "depth"]
 
 
+MEASURES = '''\
+# sibon: 2027
+from __future__ import annotations
+from dataclasses import dataclass
+from sibon import SPEC, decreases, ensures, invariant, lemma, requires
+
+
+def after_finally(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+        ensures(lambda r: r <= n)
+    i = n
+    while i > 0:
+        if SPEC:
+            decreases(i)
+        try:
+            i -= 1
+            continue
+        finally:
+            i += 5
+    return i
+
+
+def resets(a: int, b: int) -> int:
+    if SPEC:
+        requires(a >= 0 and b >= 0)
+        ensures(lambda r: r <= b)
+    x, y = a, b
+    while x > 0:
+        if SPEC:
+            invariant(y >= 0)
+            decreases(x, y)
+        x -= 1
+        y = y + 10
+    return y
+
+
+def partial_measure(xs: list[int], k: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == k)
+    i = k
+    while i < len(xs) and i >= 0:
+        if SPEC:
+            decreases(xs[i])
+        i = xs[i]
+    return i
+
+
+@dataclass(frozen=True)
+class Leaf:
+    pass
+
+
+@dataclass(frozen=True)
+class Node[T]:
+    value: T
+    rest: Node[T] | Leaf
+
+
+@lemma
+def generic_false[T](t: Node[T] | Leaf, x: T) -> None:
+    if SPEC:
+        ensures(t == Leaf() or t == Node(x, Leaf()))
+
+
+@lemma
+def shadowed(n: int, xs: tuple[int, ...]) -> None:
+    if SPEC:
+        requires(n >= 0)
+        ensures(all(n < 7 or n == x for n in range(n) for x in xs))
+'''
+
+
+def test_a_measure_that_grows_or_is_reset_proves_nothing_false() -> None:
+    found = reports(MEASURES)
+    assert {n: r.verdict for n, r in found.items() if n != "<module>"} \
+        == dict.fromkeys(("after_finally", "resets", "partial_measure", "generic_false", "shadowed"), "refuted")
+
+
 PLANTED = {
     "lower_bound_off_by_one": ["postcondition: all(x >= target for x in xs[r:])"],
     "lower_bound_stuck": ["termination: the loop ends: `decreases(...)` gets smaller"],
