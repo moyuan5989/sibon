@@ -10,6 +10,7 @@ import ast
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.bir import ir
@@ -24,7 +25,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
 from sibon.tool.vc.history import History, handed_on, mentions
-from sibon.tool.vc.state import Exit, Order, State, assigned, path_condition
+from sibon.tool.vc.state import Exit, Order, State, assigned, path_condition, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
     FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
@@ -2031,6 +2032,36 @@ class Executor:
                 found[name] = value, names
         return found
 
+    def filled(self, loop: ir.While | ir.For, changed: Iterable[str]) -> list[tuple[Val, Callable[[], Val]]]:
+        """The collections of which a loop changes only elements: what they are before it, and how to find them later."""
+        found: list[tuple[Val, Callable[[], Val]]] = []
+        done = [w for w in writes((loop,)) if w.name in changed]
+        for name in sorted(changed):
+            value = self.now.env.get(name)
+            mine = [w for w in done if w.name == name]
+            if not isinstance(value, Val):
+                continue
+            if isinstance(value.ty, (DictOf, ListOf)) and all(w.inside for w in mine):
+                found.append((value, partial(self.root, name)))
+            elif isinstance(value.ty, Record) and all(w.field is not None for w in mine):
+                for field in self.context.module.records[value.ty.name].fields:
+                    own = [w for w in mine if w.field == field.name]
+                    if own and isinstance(field.ty, (DictOf, ListOf)) and all(w.inside for w in own):
+                        found.append((self.values.field(value, field.name), partial(self._field_of, name, field.name)))
+        return found
+
+    def _field_of(self, name: str, field: str) -> Val:
+        return self.values.field(self.root(name), field)
+
+    def still_there(self, old: Val, new: Val) -> Term:
+        """That a dictionary has all keys that it had, or a list its length."""
+        if isinstance(old.ty, ListOf):
+            return eq(self.theory.length(new.term), self.theory.length(old.term))
+        assert isinstance(old.ty, DictOf)
+        k = var("k", self.theory.sort(old.ty.key))
+        before, now = (self.theory.on("has", d.term, k) for d in (old, new))
+        return quantify("forall", [k], implies(before, now), [(before,), (now,)])
+
     def loop_formulas(self, ghost: ir.Ghost | None) -> tuple[list[ir.Formula], list[ir.Formula], ir.Block]:
         """The invariants, the measure, and the other statements of the block at the loop head."""
         if ghost is None:
@@ -2056,7 +2087,7 @@ class Executor:
             raise Unsupported("a loop in a definition")
         entry, span = self.now, self.where
         changed, passed = assigned((stmt,)), handed_on(stmt)
-        kept = self.kept(stmt, changed)
+        kept, filled = self.kept(stmt, changed), self.filled(stmt, changed)
         changes_owner = self.owner is not None and self.owner.name in changed
         if changes_owner:
             self.intact_owner(span)
@@ -2064,6 +2095,7 @@ class Executor:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
         self.forget(changed)
         self.assume(*(self.same(old, self.root(n), names) for n, (old, names) in kept.items()))
+        self.assume(*(self.still_there(old, now()) for old, now in filled))
         self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
         self.state = at(self.now, "head")
         for invariant in invariants:

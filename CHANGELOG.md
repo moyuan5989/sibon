@@ -6,6 +6,7 @@
   all methods keep them. So `self.rooms[self.talks[title].room]` needs no `@invariant` and no check. `--suggest` lists them.
 - `[d[k] for k in d if ...]` and `[v for k, v in d.items() if ...]` are the same to the checker, also as the result of a loop, and
   `sum(d[k] for k in d)` is `sum(d.values())`.
+- After a loop that only sets `d[k]` or `xs[i]`, or changes what they hold, the old keys are still there and the list has its length. That needs no invariant.
 - Functions that call many others are checked much faster: 0.2.0a2 could take minutes for one.
 
 ## 0.2.0a2 (2026-12-29)

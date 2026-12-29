@@ -118,10 +118,13 @@ def path_condition(state: State) -> Term:
 
 @dataclass(frozen=True, slots=True)
 class Write:
-    """A variable that gets another value. `field`: in an object, only this field. `call`: only what a function does to its parameter."""
+    """A variable that gets another value. `field`: in an object, only this field. `call`: only what a function does to its parameter.
+    `inside`: only an element of the collection that the variable or the field holds; a dictionary can get a new key.
+    """
     name: str
     field: str | None = None
     call: tuple[str, int] | None = None
+    inside: bool = False
 
 
 def assigned(block: ir.Block) -> set[str]:
@@ -169,7 +172,10 @@ def writes(block: ir.Block) -> Iterator[Write]:
 
 def _write(place: ir.Place, call: tuple[str, int] | None = None) -> Write:
     first = place.path[0] if place.path else None
-    return Write(place.root, first.name) if isinstance(first, ir.Field) else Write(place.root, call=call if first is None else None)
+    within = place.path[isinstance(first, ir.Field):]
+    inside = bool(within) and isinstance(within[0], ir.At) and not place.open
+    return Write(place.root, first.name, inside=inside) if isinstance(first, ir.Field) else \
+        Write(place.root, call=call if first is None else None, inside=inside)
 
 
 def _changed(value: ir.Value) -> Iterator[Write]:
