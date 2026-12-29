@@ -758,3 +758,58 @@ def test_objects_of_a_class_with_init(tmp_path: Path) -> None:
             guarded(module.Meter.__init__)
     finally:
         del sys.modules["plain_meters"]
+
+
+INHERITED = """\
+# sibon: 2027
+from dataclasses import dataclass
+from sibon import SPEC, ensures, invariant
+
+
+@dataclass(frozen=True)
+class Base:
+    n: int
+
+    @invariant
+    def positive(self) -> bool:
+        return self.n > 0
+
+
+@dataclass(frozen=True)
+class Sub(Base):
+    m: int
+
+
+def size(b: Base) -> int:
+    if SPEC:
+        ensures(lambda r: r > 0)
+    return b.n
+
+
+def size_sub(b: Sub) -> int:
+    if SPEC:
+        ensures(lambda r: r > 0)
+    return b.n
+"""
+
+
+def test_a_subclass_is_allowed_and_has_the_invariants_of_its_base(tmp_path: Path) -> None:
+    path = tmp_path / "inherited_example.py"
+    path.write_text(INHERITED)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module: Any = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    try:
+        spec.loader.exec_module(module)
+        assert guarded(module.size)(module.Sub(1, 2)) == guarded(module.size_sub)(module.Sub(1, 2)) == 1
+        for function, wrong in ((module.size, module.Base(-1)), (module.size, module.Sub(-1, 2)), (module.size_sub, module.Sub(-1, 2))):
+            with pytest.raises(BrokenContract, match="Base.positive"):
+                guarded(function)(wrong)
+        with pytest.raises(BrokenContract, match="does not have the type"):
+            guarded(module.size_sub)(module.Base(1))
+        other = type("Other", (module.Base,), {"__module__": "elsewhere"})
+        with pytest.raises(BrokenContract, match="does not have the type"):
+            guarded(module.size)(other(1))
+    finally:
+        del sys.modules[path.stem]

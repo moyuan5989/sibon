@@ -152,9 +152,16 @@ def with_arguments(hint: Any, given: Mapping[Any, Any]) -> Any:
 
 @cache
 def invariants(record: type) -> list[Callable[[Any], bool]]:
-    """The `@invariant` methods of a class."""
+    """The `@invariant` methods of a class, also the ones of its bases."""
     from sibon.tool.replay.origin import runnable
-    return [runnable(m) for m in vars(record).values() if getattr(m, "__sibon_invariant__", False)]
+    methods = {name: m for cls in reversed(record.__mro__) for name, m in vars(cls).items()}
+    return [runnable(m) for m in methods.values() if getattr(m, "__sibon_invariant__", False)]
+
+
+def _heirs(record: type) -> list[type]:
+    """The classes that are allowed in the place of this one. The proofs do not know a class of another module."""
+    heirs: list[type] = record.__subclasses__()
+    return [c for c in heirs if c.__module__ == record.__module__]
 
 
 BARE = object()                                 # in `Annotated[C, BARE]`: an object whose own invariants need not hold
@@ -229,7 +236,8 @@ def checker(hint: Any) -> Callable[[Any], bool]:
         return lambda v: _exactly(v, origin) and len(v) == len(parts) and all(test(x) for test, x in zip(parts, v, strict=True))
     if (found := record_of(hint)) is not None:
         fields, own = _fields_conform(hint), invariants(found[0])
-        return lambda v: fields(v) and all(_satisfied(i, v) for i in own)
+        heirs = [checker(c) for c in _heirs(found[0])]
+        return lambda v: fields(v) and all(_satisfied(i, v) for i in own) or any(test(v) for test in heirs)
     if isinstance(hint, typing.TypeVar):
         return _is_value
     if is_capability(hint):
