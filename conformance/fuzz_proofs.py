@@ -42,6 +42,7 @@ from sibon.tool.source import Found, SourceFile  # noqa: E402
 from sibon.tool import stages  # noqa: E402
 from sibon.tool.stages import check, deep_recursion, invariants, prove, run_contracts  # noqa: E402
 from sibon.tool.surface.blocks import FunctionNode, parse  # noqa: E402
+from sibon.tool.surface.link import load_imports  # noqa: E402
 from sibon.tool.surface.inherit import classes_of  # noqa: E402
 from sibon.tool.types.check import check_types  # noqa: E402
 from sibon.tool.types.ty import is_value  # noqa: E402
@@ -402,13 +403,14 @@ def queries(src: SourceFile, name: str | None = None) -> dict[str, list[list[str
 
 
 def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim] = (),
-                open_: frozenset[int] | set[int] = frozenset()) -> tuple[str | None, int]:
+                open_: frozenset[int] | set[int] = frozenset(), found: tuple[Found, ...] = ()) -> tuple[str | None, int]:
     """Run the function on random arguments. The first thing that is wrong, and the number of runs.
 
     If some goals are open, a run may fail, but the first thing that goes wrong must break one of those. In a recursive
     function that can happen in an inner call, which only a run of its own shows. It can also be a `forall` that Python cannot decide.
+    `found`: invariants that are not in the source and that all objects satisfy.
     """
-    src = SourceFile("program.py", text)
+    src = load_imports(SourceFile("program.py", text, found))[0]
     typed = check_types(src)
     program = Program(src, name, recursive_callees(typed, name), escapes={n: fn.escapes for n, fn in typed.module.written.items()})
     constants = [n.value for n in ast.walk(typed.tree) if isinstance(n, ast.Constant)]
@@ -630,10 +632,16 @@ def _defects() -> dict[str, Callable[[], None]]:
         def screened(src: SourceFile, typed: Any, guessed: Sequence[Found]) -> list[Found]:
             return [g for g in guessed if g.claim in known]
 
-        def provable(found: Sequence[Found], breaking: Any) -> tuple[Found, ...]:
-            return tuple(found)
+        def evidence(context: Any, only: Any, *rest: Any) -> Any:
+            found = original_evidence(context, only, *rest)
+            return found if only is not None else {key: (goal, used or frozenset()) for key, (goal, used) in found.items()}
+
+        def unproved(context: Any, only: Any, wanted: Any) -> Any:
+            return original_unproved(context, only, wanted) if only is not None else set[tuple[str, str]]()
+        original_evidence, original_unproved = verify.evidence, verify.unproved
         setattr(stages, "screened", screened)
-        setattr(stages, "provable", provable)
+        setattr(stages, "evidence", evidence)
+        setattr(stages, "unproved", unproved)
 
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,

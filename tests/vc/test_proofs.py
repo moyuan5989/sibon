@@ -8,7 +8,7 @@ import pytest
 
 from sibon.tool.cli import main
 from sibon.tool.source import SourceFile
-from sibon.tool.stages import check, prove
+from sibon.tool.stages import check, invariants, prove
 from sibon.tool.vc.verify import Report
 from fuzz_proofs import false_claim
 
@@ -50,7 +50,7 @@ def test_correct_programs_are_proved(path: Path) -> None:
     found = reports(text)
     assert {n: (r.verdict, r.reason, open_goals(r)) for n, r in found.items() if r.verdict not in ("proved", "trusted")} == {}
     for name in sorted(n for n, r in found.items() if n != "<module>" and r.verdict == "proved"):
-        wrong, runs = false_claim(name, text, random.Random(name))
+        wrong, runs = false_claim(name, text, random.Random(name), found=invariants(SourceFile("program.py", text)))
         assert wrong is None and (runs == 0 if name in NEVER_RUN else runs > 10), (name, wrong, runs)
 
 

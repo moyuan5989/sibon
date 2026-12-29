@@ -75,7 +75,8 @@ def verdicts(text: str) -> dict[str, str]:
     ("    if n in p.slots.values():\n        return\n    if k in p.slots or n < 0:\n        return\n    p.add(k, n)\n    assert k in p.slots\n", "proved"),
     ("    taken = n in p.slots.values()\n    p.add(k, n)\n    assert not taken\n", "proved"),
     ("    before = p.slots.copy()\n    p.add(k, n)\n    assert p.slots == before | {k: n}\n", "proved"),
-    ("    before = p.count\n    p.add(k, n)\n    assert p.count == before + 1 and p.count > 0\n", "refuted"),
+    ("    before = p.count\n    p.add(k, n)\n    assert p.count == before + 1 and p.count > 0\n", "proved"),
+    ("    p.add(k, n)\n    assert p.count > 1\n", "refuted"),
     ("    plan = Plan()\n    if n >= 0 and k != 'b':\n        a = plan.add(k, n)\n        b = plan.add('b', n + 1)\n        assert (a, b) == (1, 2)\n", "proved"),
     ("    plan = Plan()\n    if n >= 0:\n        plan.add(k, n)\n        plan.add('b', n)\n        assert False\n", "proved"),
 ])

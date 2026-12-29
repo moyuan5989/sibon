@@ -65,8 +65,8 @@ def rows_cleared(rows: Mut[list[list[int]]]) -> int:
 
 
 def move(stock: Mut[dict[str, int]], a: str, b: str, times: int) -> int:
-    if SPEC:
-        requires(a in stock and b in stock)
+    if a not in stock or b not in stock:
+        return 0
     for _ in range(times):
         stock[a], stock[b] = stock[b], stock[a]
     return stock[a] - stock[b]
