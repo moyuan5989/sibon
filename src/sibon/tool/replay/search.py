@@ -6,6 +6,7 @@ line says how much was tried.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import random
@@ -13,9 +14,12 @@ import resource
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
+from functools import partial
 from itertools import chain, islice, zip_longest
+from types import CodeType
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Failure
@@ -26,7 +30,9 @@ from sibon.tool.source import Span
 from sibon.tool.surface.link import unpacked
 
 STEPS = 2_000_000                               # of all runs together
-SMALL, RANDOM = 3_000, 1_000                    # runs with allowed arguments
+SMALL, RANDOM, GROWN = 3_000, 1_000, 2_000      # runs with allowed arguments
+MOST_GROWN = 5
+RETURNED = 200                                  # runs that returned, to start others from
 LARGEST = 40                                    # the total size of small arguments
 CANDIDATES = 40_000                             # arguments of either kind, allowed or not
 SEED = 2027
@@ -58,6 +64,33 @@ class Summary:
     uncompared: str | None = None               # why there are none
 
 
+class News:
+    """Whether a line of a module has run for the first time."""
+
+    TOOL = sys.monitoring.PROFILER_ID
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.some = False
+        if sys.monitoring.get_tool(self.TOOL) is None:
+            sys.monitoring.use_tool_id(self.TOOL, "sibon")
+        sys.monitoring.restart_events()
+        sys.monitoring.register_callback(self.TOOL, sys.monitoring.events.LINE, partial(self._reached, sys.monitoring.DISABLE))
+        sys.monitoring.set_events(self.TOOL, sys.monitoring.events.LINE)
+
+    def _reached(self, once: object, code: CodeType, _: int) -> object:
+        self.some |= code.co_filename == self.path
+        return once
+
+    def close(self) -> None:
+        """Exceptions of a callback during the end of the interpreter would be printed."""
+        sys.monitoring.set_events(self.TOOL, 0)
+
+    def taken(self) -> bool:
+        some, self.some = self.some, False
+        return some
+
+
 class Search:
     """The arguments to try, and what happened to them."""
 
@@ -72,6 +105,11 @@ class Search:
         self.unfinished: list[str] = []
         self.failed = self.ended = False
         self.kept: dict[object, list[Sequence[Any]]] = {}       # arguments of runs in which nothing is wrong, by how they end
+        self.returned: deque[list[Any]] = deque(maxlen=RETURNED)
+        self.further: list[list[Any]] = []                      # the ones that reached a line, or a kind of result, for the first time
+        self.known = 0
+        self.kinds: set[object] = set()
+        self.news = News(program.watching.src.path)
         self.compared = 0
         self.uncompared: str | None = None
         self.loose: tuple[str, str] | None = None
@@ -102,6 +140,12 @@ class Search:
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
                        tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared)
 
+    def kinds_of_result(self) -> object:
+        """What a run returned and what it changed, without the details."""
+        program = self.program
+        changed = [now for before, now in zip(program.given, program.now, strict=True) if type(now) is type(before) and now != before]
+        return self.values.kind(program.result), *map(self.values.kind, changed)
+
     def _small(self) -> Iterator[Sequence[Any]]:
         """Arguments by their total size, so that the first ones that fail are among the smallest."""
         for size in range(LARGEST if self.hints else 1):
@@ -112,9 +156,25 @@ class Search:
         while self.hints or self.program.stand_ins.used:        # without parameters, only the answers can vary
             yield [self.values.random(h, rng) for h in self.hints]
 
+    def _grown(self, turn: int) -> Iterator[Sequence[Any]]:
+        """Arguments that differ a little from the ones of a run that returned. So the search gets further into a history,
+        of which most continuations are errors. It goes on as long as a turn gets further than the one before.
+        """
+        if turn and len(self.further) == self.known:
+            return
+        self.known = len(self.further)
+        rng = random.Random(SEED + turn)
+        while self.hints and self.returned:
+            start = self.further if self.further and rng.random() < 0.5 else self.returned
+            args = copy.deepcopy(start[-1 - int(len(start) * rng.random() ** 2)])
+            for _ in range(rng.choice((1, 1, 2))):
+                at = rng.randrange(len(args))
+                args[at] = self.values.near(self.hints[at], args[at], rng)
+            yield args
+
     def failing_runs(self) -> Iterator[tuple[str, list[Failure]]]:
         """Every run in which something is wrong, until a limit is reached."""
-        for source, runs in ((self._small(), SMALL), (self._random(), RANDOM)):
+        for source, runs in ((self._small(), SMALL), (self._random(), RANDOM), *((self._grown(n), GROWN) for n in range(MOST_GROWN))):
             end = self.runs + runs // self.share
             for args in islice(source, CANDIDATES // self.share):
                 if self.runs >= end or self.steps <= 0:
@@ -138,6 +198,12 @@ class Search:
                 kept.append(args)
         self.runs += 1
         self.raised += not self.program.returned
+        if self.program.returned:
+            self.returned.append(list(args))
+            new = self.kinds_of_result()
+            if self.news.taken() or new not in self.kinds:
+                self.kinds.add(new)
+                self.further.append(list(args))
         self.steps -= limit - max(self.program.monitor.steps, 0)
         if failures:
             self.failed = True
@@ -174,6 +240,7 @@ def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | S
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")
         return
+    trying.news.close()
     trying.look_for_others()
     yield trying.summary()
 

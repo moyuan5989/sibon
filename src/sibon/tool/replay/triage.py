@@ -76,7 +76,9 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
 
 
 def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
-    constants = [n.value for n in ast.walk(ast.parse(src.text)) if isinstance(n, ast.Constant)]
+    tree = ast.parse(src.text)
+    said = {id(n) for s in ast.walk(tree) if isinstance(s, ast.Raise) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for n in ast.walk(s)}
+    constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in said]
     shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
               "texts": sorted({c for c in constants if isinstance(c, str)})}
     requests = [json.dumps(shared | asdict(task)) for task in tasks]

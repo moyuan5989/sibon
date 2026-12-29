@@ -534,6 +534,80 @@ class Values:
             text = text[:at] + rng.choice(("", *self.letters)) + text[at + removed:]
         return text
 
+    def kind(self, value: object) -> object:
+        """A value without what seldom decides how a program goes on: numbers but for their sign, unknown texts, repetition."""
+        parts: Any = value
+        if type(value) is int:
+            return (value > 0) - (value < 0)
+        if isinstance(value, str):
+            return value if value in self.texts else value != ""
+        if isinstance(value, dict):
+            return frozenset((self.kind(k), self.kind(v)) for k, v in parts.items())
+        if isinstance(value, tuple):
+            return tuple(self.kind(v) for v in parts)
+        if isinstance(value, (list, set, frozenset)):
+            return frozenset(self.kind(v) for v in parts)
+        if dataclasses.is_dataclass(value):
+            return type(parts).__name__, *(self.kind(getattr(parts, f.name)) for f in dataclasses.fields(value))
+        return parts if _hashable(parts) else None
+
+    def near(self, hint: Any, value: Any, rng: random.Random) -> Any:
+        """A value that differs from another one in one place. It can share parts with it."""
+        hint = _resolved(hint)
+        origin, args = typing.get_origin(hint), typing.get_args(hint)
+        if origin is typing.Annotated and BARE not in args[1:]:
+            return next((v for v in (self.near(args[0], value, rng) for _ in range(20)) if conforms(v, hint)), value)
+        if origin in (typing.Union, types.UnionType):
+            return self.near(next((a for a in args if conforms(value, a)), rng.choice(args)), value, rng) if rng.random() < 0.7 else self.random(hint, rng)
+        if origin is list or args[1:] == (...,):
+            items = self._near_items(args[0], [*value], rng)
+            return items if origin is list else tuple(items)
+        if origin is tuple and args:
+            at = rng.randrange(len(args))
+            return *value[:at], self.near(args[at], value[at], rng), *value[at + 1:]
+        if origin is dict:
+            entries: dict[Any, Any] = {**value}
+            if not entries or rng.random() < 0.3:
+                return entries | {self.random(args[0], rng, 1): self.random(args[1], rng, 1)}
+            key = rng.choice([*entries])
+            if rng.random() < 0.3:
+                del entries[key]
+            else:
+                entries[key] = self.near(args[1], entries[key], rng)
+            return entries
+        if type(value) is str and self.texts and rng.random() < 0.7:
+            return rng.choice(self.texts)
+        if type(value) is int and rng.random() < 0.5:
+            return value + rng.choice((1, -1, 1, 2, 5))
+        if (found := record_of(hint)) is not None and type(value) is found[0] and (fields := [*found[1].items()]):
+            record: Any = found[0]
+            own, given = invariants(record), [getattr(value, name) for name, _ in fields]
+            for _ in range(TRIES):
+                at = rng.randrange(len(fields))
+                made = maker(record)(*given[:at], self.near(fields[at][1], given[at], rng), *given[at + 1:])
+                if all(_satisfied(i, made) for i in own):
+                    return made
+            return value
+        return self.random(hint, rng)
+
+    def _near_items(self, hint: Any, items: list[Any], rng: random.Random) -> list[Any]:
+        """Items with one more, one less, or one that is different."""
+        at, way = rng.randrange(len(items) + 1), rng.randrange(6)
+        if at < len(items) and way == 0:
+            del items[at]
+        elif at < len(items) and way == 1:
+            items.insert(rng.randrange(len(items) + 1), items[at])
+        elif at < len(items) and way in (2, 3):
+            items[at] = self.near(hint, items[at], rng)
+        elif items and way == 4:
+            new = rng.choice(items)
+            for _ in range(rng.choice((1, 2, 3))):
+                new = self.near(hint, new, rng)
+            items.append(new)
+        else:
+            items.append(self.random(hint, rng, 1))
+        return items
+
     def random(self, hint: Any, rng: random.Random, depth: int = 0) -> Any:
         """Containers inside containers multiply, and so do the attempts to satisfy conditions. After `PARTS` parts, the
         rest of the value is as small as possible.

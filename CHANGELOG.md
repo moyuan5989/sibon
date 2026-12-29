@@ -14,6 +14,8 @@
   invariant, also in nested loops, and a loop in `if SPEC:` proves something for every element.
 - Type aliases can have parameters: `type Outcome[T] = Good[T] | Bad`.
 - Specifications can quantify over all values of a type: `forall(int, lambda n: ...)` and `exists(...)`.
+- `sibon check` and `sibon test` also start runs from earlier ones that returned, with one more element or one change. They find errors that need
+  several steps, such as the fourth event of an order.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.

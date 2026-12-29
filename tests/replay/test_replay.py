@@ -1,6 +1,7 @@
 """The search for counterexamples: what it finds, what it says, and when it stops."""
 import json
 import os
+import random
 import sys
 import threading
 from dataclasses import dataclass
@@ -68,7 +69,41 @@ def test_small_values_are_distinct_and_of_the_type(hint: Any) -> None:
     assert len({repr(v) for v in found}) == len(found)
 
 
+@pytest.mark.parametrize("hint", [int, bool, str, int | None, tuple[int, bool], tuple[int, ...], list[list[int]], dict[int, bool], set[int],
+                                  Annotated[int, Ge(1)], Mut[list[int]], Tree, list[Tree]])
+def test_a_value_near_another_one_is_of_the_type(hint: Any) -> None:
+    values, rng = Values([7], ["one", "two"]), random.Random(0)
+    value = values.random(hint, rng)
+    found = [value := values.near(hint, value, rng) for _ in range(300)]
+    assert conforms(value, hint) and len({repr(v) for v in found}) > 1
+    assert sum(conforms(v, hint) for v in found) > 250          # the runs leave out the ones that a condition excludes
+
+
 # --- failures -----------------------------------------------------------------------------------------------------
+
+def test_an_error_that_needs_a_history() -> None:
+    assert failures("""\
+@dataclass(frozen=True, slots=True)
+class Event:
+    minute: int
+    action: str
+
+
+NEXT: dict[tuple[str, str], str] = {("new", "pay"): "paid", ("paid", "pack"): "packed", ("packed", "ship"): "sent", ("sent", "return"): "new"}
+
+
+def f(events: list[Event]) -> str:
+    if SPEC:
+        raises(ValueError)
+        ensures(lambda r: len(events) < 4 or r != "new")
+    state, last = "new", 0
+    for e in events:
+        if e.minute < last or (state, e.action) not in NEXT:
+            raise ValueError("not now")
+        state, last = NEXT[(state, e.action)], e.minute
+    return state
+""")
+
 
 def test_an_invariant_that_is_false_in_a_real_run() -> None:
     assert failures("""\
@@ -358,7 +393,7 @@ def f(pair: Mut[Pair], n: int) -> None:
     pair.left.add(n)
 """
     found = outcome(source)
-    assert found.failures == () and found.runs == 4000
+    assert found.failures == () and found.runs is not None and found.runs >= 4000
 
 
 def test_a_negative_exponent() -> None:

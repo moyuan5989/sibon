@@ -72,7 +72,7 @@ def f(sent: Mut[list[str]], post: Mut[Post], text: str) -> bool:
 
 def test_other_outcomes_for_the_same_answers() -> None:
     found = loose(SEND.format("not r or text in sent"))
-    assert found is not None and found.startswith("f([], Post(), ''): returns True; the contract also allows False, if Post.send(Post(), '') returns True")
+    assert found is not None and "Post(), ''): returns True; the contract also allows False, if Post.send(Post(), '') returns True" in found
     assert loose(SEND.format("r == calls(post.send)[0].result and sent == (old(sent) + [text] if r else old(sent))")) is None
 
 
