@@ -67,6 +67,20 @@ def simplified(node: ast.expr) -> ast.expr:
             return node
 
 
+def projected(node: ast.expr) -> ast.expr:
+    """With `x` in the place of `(x, y)[0]`."""
+    class Project(ast.NodeTransformer):
+        def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+            self.generic_visit(node)
+            match node:
+                case ast.Subscript(ast.Tuple(parts), ast.Constant(int() as at)) if 0 <= at < len(parts) and not any(isinstance(p, ast.Starred) for p in parts):
+                    return parts[at]
+                case _:
+                    return node
+    done: ast.expr = Project().visit(node)
+    return done
+
+
 def names(node: ast.AST) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
@@ -212,8 +226,9 @@ def loops(fn: FunctionNode) -> list[Loop]:
 
 def _before(facts: Facts, loop: Loop) -> set[str]:
     """The variables that have a value when the loop starts."""
+    inner = {id(n) for c in ast.walk(facts.fn) if isinstance(c, ast.comprehension) for n in ast.walk(c.target)}
     return {*facts.params, *(n.id for n in ast.walk(facts.fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-                             and n.lineno < loop.lineno)}
+                             and n.lineno < loop.lineno and id(n) not in inner)}
 
 
 def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
@@ -230,6 +245,7 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
 
     for way in ways:
         yield from _repeated(way, effects, first, moving)
+        yield from _collected(way, effects, first, moving)
         yield from _not_left(way, effects, moving)
     yield from _balanced(facts, effects, first, moving)
     ends = [r.value for r in ast.walk(fn) if isinstance(r, ast.Return) and r.value is not None and r.lineno > loop.lineno]
@@ -250,7 +266,7 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
         yield f"{name} == {ast.unparse(first[name])}"
     for result, promise in promises(fn):
         for end in ends if result is not None else [None]:
-            whole = promise if end is None or result is None else simplified(replaced(promise, {result: end}))
+            whole = promise if end is None or result is None else simplified(projected(replaced(promise, {result: end})))
             if isinstance(whole, ast.Constant):
                 continue
             for way in ways:
@@ -567,6 +583,22 @@ def _repeated(way: _Way, effects: Effects, first: Mapping[str, ast.expr], moving
                 yield f"{name} == {some}" if value == "True" else f"{name} == (not {some})"
             case _:
                 pass
+
+
+def _collected(way: _Way, effects: Effects, first: Mapping[str, ast.expr], moving: set[str]) -> Iterator[str]:
+    """The keys that a dictionary or a set has after some rounds, if every round adds one unless it is there."""
+    for name, updates in effects.updates.items():
+        start = ast.unparse(first[name]) if name in first else ""
+        if start not in ("{}", "set()") or any(kind not in ("store", "add") for kind, _, _ in updates):
+            continue
+        keys = {ast.unparse(replaced(values[0], way.inside)) for _, values, _ in updates}
+        tests = {ast.unparse(t) for _, values, tests in updates for t in tests if ast.unparse(t) not in _absent(ast.unparse(values[0]), name)}
+        if len(keys) == 1 and not tests and not names(parsed(key := keys.pop())) & moving:
+            yield f"{name if start == 'set()' else f'set({name})'} == {{{key} for {way.target} in {way.seen}}}"
+
+
+def _absent(key: str, name: str) -> tuple[str, ...]:
+    return f"{key} not in {name}", f"not {key} in {name}", f"not ({key} in {name})"
 
 
 def _balanced(facts: Facts, effects: Effects, first: Mapping[str, ast.expr], moving: set[str]) -> Iterator[str]:

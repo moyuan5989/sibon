@@ -8,7 +8,7 @@
   record says whether anything is left to prove.
 - `sibon check` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
   files is a Sibon module.
-- `sibon check` finds measures and invariants of common loops, such as sums, searches, grouping by a key and filling a list, so many loops need
+- `sibon check` finds measures and invariants of common loops, such as sums, searches, grouping by a key, collecting keys and filling a list, so many loops need
   no clauses.
 - What a round of a `for` loop finds out about values that the loop does not change is known for all finished rounds. Searches need no
   invariant, also in nested loops, and a loop in `if SPEC:` proves something for every element.

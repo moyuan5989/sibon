@@ -1,13 +1,14 @@
 """The search for clauses that are missing in a proof."""
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
 import pytest
 
 from sibon.tool.cli import main
-from sibon.tool.guess import tidy
+from sibon.tool.guess import projected, tidy
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import advise, check, prove
 from sibon.tool.suggest import Advice
@@ -346,6 +347,44 @@ def f(xs: list[int]) -> bool:
 def test_loops_over_the_elements_need_no_clauses(name: str) -> None:
     (report,) = prove(SourceFile("program.py", HEADER + ELEMENTS[name]), ["f"])
     assert report.verdict == "proved" and report.inferred
+
+
+JOURNAL = """\
+STATES: tuple[str, ...] = ("new", "paid", "shipped")
+
+
+def f(events: list[tuple[str, str]]) -> tuple[list[str], str]:
+    if SPEC:
+        raises(ValueError)
+        ensures(lambda r: len(r[0]) == len({e[0] for e in events}))
+        ensures(lambda r: all(s in STATES for s in r[0]))
+    state = "new"
+    seen: dict[str, str] = {}
+    log: list[str] = []
+    for e in events:
+        if e[0] in seen:
+            if seen[e[0]] == e[1]:
+                continue
+            raise ValueError("used twice")
+        if state == "new" and e[1] == "pay":
+            state = "paid"
+        elif state == "paid" and e[1] == "ship":
+            state = "shipped"
+        else:
+            raise ValueError("not now")
+        seen[e[0]] = e[1]
+        log.append(state)
+    return (log, state)
+"""
+
+
+def test_the_keys_that_a_loop_collects() -> None:
+    src = SourceFile("program.py", HEADER.replace("requires", "raises, requires") + JOURNAL)
+    assert [r.verdict for r in prove(src, ["f"])] == ["proved"]
+
+
+def test_a_clause_about_one_part_of_the_result() -> None:
+    assert ast.unparse(projected(ast.parse("all(p(x) for x in (log, state)[0])", mode="eval").body)) == "all((p(x) for x in log))"
 
 
 def test_only_the_goal_that_lacks_a_clause_stays_open() -> None:
