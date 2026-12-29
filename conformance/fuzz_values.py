@@ -122,7 +122,7 @@ def mutable_objects(value: Any) -> Iterator[int]:
         parts = [getattr(value, f.name) for f in dataclasses.fields(value)]
     elif type(value).__init__ is not object.__init__ and hasattr(value, "__dict__") and not isinstance(value, Exception | enum.Enum):
         yield id(value)
-        parts = vars(value).values()
+        parts = cast(dict[str, Any], value.__dict__).values()
     for part in parts:
         yield from mutable_objects(part)
 

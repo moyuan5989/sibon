@@ -57,12 +57,16 @@ def on_alarm(_signal: int, _frame: FrameType | None) -> None:
 
 # --- values ---------------------------------------------------------------------------------------
 
+def takes_fields(cls: type) -> bool:
+    return dataclasses.is_dataclass(cls) or issubclass(cls, Exception)
+
+
 def new_object(cls: Any, fields: Mapping[str, Any]) -> Any:
     """An object with these fields. The `__init__` of a class that is not a data class has other parameters."""
-    if dataclasses.is_dataclass(cls) or issubclass(cls, Exception):
+    if takes_fields(cls):
         return cls(*fields.values())
-    made = object.__new__(cls)
-    vars(made).update(fields)
+    made: Any = object.__new__(cls)
+    made.__dict__.update(fields)
     return made
 
 
