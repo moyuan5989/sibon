@@ -12,7 +12,7 @@ from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_bloc
 from sibon.tool.types.symbols import loop_counter
 
 FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
-BEFORE, MEASURE, MARK, MONITOR = "_sibon_before", "_sibon_measure", "_sibon_mark", "_sibon"
+BEFORE, MEASURE, MARK, MONITOR, ITEM = "_sibon_before", "_sibon_measure", "_sibon_mark", "_sibon", "_sibon_item"
 
 
 def functions(tree: ast.Module) -> dict[str, FunctionNode]:
@@ -97,6 +97,37 @@ def _implication(node: ast.Call) -> ast.expr:
 
 
 _PLAIN = frozenset({"int", "str", "bool", "list", "dict", "set", "frozenset", "tuple"})
+
+
+class _Reads(ast.NodeTransformer):
+    """Specifications read `d[k]` without adding the key to a `defaultdict`, as `ITEM(d, k)`."""
+
+    def __init__(self) -> None:
+        self.inside = False
+
+    def visit(self, node: ast.AST) -> ast.AST:
+        before = self.inside
+        if isinstance(node, FUNCTIONS):
+            self.inside = any(decorated(node, d) for d in ("ghost", "invariant", "lemma"))
+            node.body = [typing.cast(ast.stmt, self.visit(s)) for s in node.body]
+        elif isinstance(node, ast.AnnAssign):
+            node.value = typing.cast(ast.expr, self.visit(node.value)) if node.value is not None else None
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Subscript | ast.Name) and (isinstance(node.func, ast.Subscript) or node.func.id == "done"):
+            node.args = node.args if isinstance(node.func, ast.Name) else [typing.cast(ast.expr, self.visit(a)) for a in node.args]
+        else:
+            self.inside = before or isinstance(node, ast.stmt) and is_spec_block(node)
+            node = self.generic_visit(node)
+            if self.inside and isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and not isinstance(node.slice, ast.Slice):
+                node = ast.copy_location(ast.Call(ast.Name(ITEM, ast.Load()), [node.value, node.slice], []), node)
+        self.inside = before
+        return node
+
+
+def reading(tree: ast.Module) -> ast.Module:
+    """The module with reads of a `defaultdict` as specifications mean them."""
+    if any(isinstance(s, ast.ImportFrom) and s.module == "collections" for s in tree.body):
+        _Reads().visit(tree)
+    return tree
 
 
 class Instrument(ast.NodeTransformer):

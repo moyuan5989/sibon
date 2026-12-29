@@ -9,13 +9,14 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY, CRATE = (
+INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY, CRATE, FILLED, COUNTS = (
     "int", "list[int]", "list[list[int]]", "dict[int, list[int]]", "tuple[list[int], list[int]]", "tuple[list[int], int]",
-    "tuple[int, list[int]]", "Crate")
+    "tuple[int, list[int]]", "Crate", "defaultdict[int, list[int]]", "defaultdict[int, int]")
 MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL, CRATE)
 
 HEADER = """\
 # sibon: 2027
+from collections import defaultdict
 from collections.abc import Callable
 from sibon import Mut, Own, clone
 
@@ -115,7 +116,7 @@ class Generator:
         """Expressions that denote an existing value of type `ty`."""
         found = self.names(ty)
         if ty == ROW:
-            found += [f"{g}[{self.index()}]" for g in self.names(GRID) + self.names(TABLE)]
+            found += [f"{g}[{self.index()}]" for g in self.names(GRID) + self.names(TABLE) + self.names(FILLED)]
             found += [f"{p}[{self.rng.choice(('0', '1', '-1'))}]" for p in self.names(PAIR)]
             found += [f"{c}.{self.rng.choice(('row', 'other'))}" for c in self.names(CRATE)]
             found += [f"{c}[0]" for c in self.names(CELL)] + [f"{e}[1]" for e in self.names(ENTRY)]
@@ -297,7 +298,25 @@ class Generator:
 
     def simple(self) -> list[str]:
         rng = self.rng
-        match rng.randrange(20):
+        match rng.randrange(23):
+            case 20:
+                name = self.name()
+                ty, made = rng.choice(((FILLED, "list"), (COUNTS, "int")))
+                self.scope.append((name, ty))
+                return [f"{name}: {ty} = defaultdict({made})"]
+            case 21 | 22 if self.names(COUNTS) or self.names(FILLED):
+                counts, filled = self.names(COUNTS), self.names(FILLED)
+                options: list[Callable[[], list[str]]] = []
+                if counts:
+                    c = rng.choice(counts)
+                    options += [lambda: [f"{c}[{self.number(1)}] += {self.number(1)}"], lambda: self.assign(INT, f"{c}[{self.number(1)}] + {self.number(1)}"),
+                                lambda: self.assign(INT, f"{c}[{self.index()}] - {c}[{self.index()}]"), lambda: self.assign(INT, f"len({c})"),
+                                lambda: self.assign(INT, f"{c}[{c}[{self.index()}]]"), lambda: self.assign(ROW, f"[{c}[k] for k in {c}]")]
+                if filled:
+                    f = rng.choice(filled)
+                    options += [lambda: [f"{f}[{self.number(1)}].append({self.number(1)})"], lambda: self.assign(TABLE, f"dict({f})"),
+                                lambda: self.assign(INT, f"len({f}[{self.index()}]) + len({f})"), lambda: [f"{f}[{self.index()}] = {self.value(ROW)}"]]
+                return rng.choice(options)()
             case 0 | 1 | 2:
                 ty = rng.choice(MUTABLE)
                 return self.assign(ty, self.value(ty))

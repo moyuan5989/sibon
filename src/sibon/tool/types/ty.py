@@ -29,8 +29,10 @@ class ListOf:
 
 @dataclass(frozen=True, slots=True)
 class DictOf:
+    """`dict[key, value]`, or `defaultdict[key, value]`, whose default is the empty value or zero of the type `value`."""
     key: Ty
     value: Ty
+    filling: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,7 +286,9 @@ def same(a: Ty, b: Ty) -> bool:
             return same(x, y)
         case SetOf(x, frozen), SetOf(y, other):
             return frozen == other and same(x, y)
-        case (DictOf(k, v), DictOf(l, w)) | (MapView(k, v), MapView(l, w)):
+        case DictOf(k, v, filling), DictOf(l, w, other):
+            return filling == other and same(k, l) and same(v, w)
+        case MapView(k, v), MapView(l, w):
             return same(k, l) and same(v, w)
         case TupleFix(xs), TupleFix(ys):
             return len(xs) == len(ys) and all(same(x, y) for x, y in zip(xs, ys, strict=True))
@@ -296,6 +300,26 @@ def same(a: Ty, b: Ty) -> bool:
             return a == b
 
 
+def factory(ty: Ty) -> str | None:
+    """What makes the default of a `defaultdict` with values of a type."""
+    match ty:
+        case Prim(name) if ty in (INT, STR, BOOL):
+            return name
+        case ListOf():
+            return "list"
+        case DictOf(filling=False):
+            return "dict"
+        case SetOf(frozen=False):
+            return "set"
+        case _:
+            return None
+
+
+def unfilled(ty: Ty) -> Ty:
+    """What a `defaultdict` is compared as."""
+    return DictOf(ty.key, ty.value) if isinstance(ty, DictOf) else ty
+
+
 def fits_argument(ty: Ty, param: Ty) -> bool:
     """Subtyping, plus the read-only parameter types."""
     match ty, param:
@@ -303,7 +327,7 @@ def fits_argument(ty: Ty, param: Ty) -> bool:
             return same(x, y)
         case TupleFix(items), SeqView(y):
             return all(same(x, y) for x in items)
-        case DictOf(k, v), MapView(l, w):
+        case DictOf(k, v, False), MapView(l, w):
             return same(k, l) and same(v, w)
         case _:
             return is_subtype(ty, param)
@@ -358,7 +382,7 @@ def show(ty: Ty, qualified: bool = False) -> str:
         case SetOf(elem):
             return f"{ty.name}[{of(elem)}]"
         case DictOf(key, value):
-            return f"dict[{of(key)}, {of(value)}]"
+            return f"{'default' if ty.filling else ''}dict[{of(key)}, {of(value)}]"
         case Union(parts):
             return " | ".join(of(t) for t in parts)
         case SeqView(elem):
@@ -391,14 +415,14 @@ def instance_name(name: str, types: Sequence[Ty]) -> str:
 
 
 def erased(ty: Ty) -> Ty:
-    """The type without the names that `NewType` gives."""
-    return rebuilt(ty, plain)
+    """The type for the later stages, without the names that `NewType` gives. No `defaultdict` is left in the program either."""
+    return rebuilt(ty, plain, filling=False)
 
 
-def rebuilt(ty: Ty, simple: Callable[[Ty], Ty]) -> Ty:
+def rebuilt(ty: Ty, simple: Callable[[Ty], Ty], filling: bool = True) -> Ty:
     """The type with other types in the place of the ones that have no parts."""
     def of(part: Ty) -> Ty:
-        return rebuilt(part, simple)
+        return rebuilt(part, simple, filling)
 
     match ty:
         case TupleOf(elem):
@@ -410,7 +434,7 @@ def rebuilt(ty: Ty, simple: Callable[[Ty], Ty]) -> Ty:
         case SetOf(elem, frozen):
             return SetOf(of(elem), frozen)
         case DictOf(key, value):
-            return DictOf(of(key), of(value))
+            return DictOf(of(key), of(value), filling and ty.filling)
         case MapView(key, value):
             return MapView(of(key), of(value))
         case TupleFix(items):

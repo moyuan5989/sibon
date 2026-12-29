@@ -21,9 +21,9 @@ from typing import Any, NoReturn
 from sibon import Call, aio, calls
 from sibon.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
 from sibon.tool.replay.failure import Claim, Failure, contains
-from sibon.tool.replay.instrument import BEFORE, MEASURE, MONITOR, Instrument, functions
+from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, Instrument, functions, reading
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Values, broken, capability_of, conforms, data_class, field_hints, weight
+from sibon.tool.replay.values import Values, broken, capability_of, conforms, data_class, field_hints, item, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import parse
 from sibon.tool.surface.names import ERRORS
@@ -434,8 +434,8 @@ class Program:
         self.error: Exception | None = None
         self.returned = False                                   # whether the last run returned normally
         self.stand_ins = StandIns(values or Values())
-        tree = parse(src)
-        self.nodes = functions(parse(src))
+        tree = reading(parse(src))
+        self.nodes = functions(reading(parse(src)))
         instrument = Instrument(src, functions(tree)[name], run_trusted)
         instrument.visit(tree)
         self.clauses = instrument.clauses
@@ -446,6 +446,7 @@ class Program:
         self.namespace = module.__dict__
         self.namespace[MONITOR] = self.monitor
         self.namespace[NEW] = data_class
+        self.namespace[ITEM] = item
         self.codes: frozenset[CodeType] = frozenset()           # nothing is checked while the module is imported
         exec(compile(ast.fix_missing_locations(tree), src.path, "exec"), self.namespace)
         for name_, value in [*self.namespace.items()]:

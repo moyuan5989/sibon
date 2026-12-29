@@ -10,7 +10,8 @@ from functools import cache, partial
 from inspect import findsource, isfunction
 from typing import Any, cast
 
-from sibon.tool.replay.instrument import Formula, decorated, functions
+from sibon.tool.replay.instrument import ITEM, Formula, decorated, functions, reading
+from sibon.tool.replay.values import item
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, is_spec_block, parse_program
 from sibon.tool.surface.plain import field_types, init_of
@@ -57,13 +58,13 @@ def origin(function: Callable[..., Any]) -> Origin | None:
     src = SourceFile(module.__file__ or module.__name__, "".join(findsource(function)[0]))
     if src.edition is None:
         return None
-    tree = parse_program(src, objects=False)[0]                  # ordinary Python calls the class
+    tree = reading(parse_program(src, objects=False)[0])                  # ordinary Python calls the class
     namespace = dict(module.__dict__)
     for name, value in module.__dict__.items():
         if isfunction(value) and value.__module__ != module.__name__ and (other := origin(value)) is not None \
                 and (node := other.nodes.get(value.__name__)) is not None and decorated(node, "ghost"):
             namespace[name] = other.namespace[value.__name__]
-    namespace[_METHOD] = _method
+    namespace[_METHOD], namespace[ITEM] = _method, item
     ghosts = [Runnable([], {}).visit(copy.deepcopy(n)) for n in tree.body if isinstance(n, ast.FunctionDef) and decorated(n, "ghost")]
     exec(compile(ast.fix_missing_locations(ast.Module(ghosts, [])), src.path, "exec"), namespace)
     return Origin(src, functions(tree), namespace, {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)})

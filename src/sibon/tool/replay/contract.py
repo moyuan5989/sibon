@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import re
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from types import BuiltinMethodType, CodeType, MethodType, ModuleType
@@ -36,7 +37,8 @@ def literal(value: Any) -> str:
     if isinstance(value, BuiltinMethodType | MethodType) and not isinstance(value.__self__, ModuleType):
         return f"{literal(value.__self__)}.{value.__name__}"
     try:
-        return repr(value)
+        text = repr(value)
+        return re.sub(r"defaultdict\(<class '(\w+)'>", r"defaultdict(\1", text) if "defaultdict(" in text else text
     except ValueError:
         return "a value with an integer that is too large to print"
 

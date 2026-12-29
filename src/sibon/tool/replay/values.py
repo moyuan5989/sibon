@@ -8,6 +8,7 @@ import itertools
 import random
 import types
 import typing
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -75,6 +76,20 @@ def _resolved(hint: Any) -> Any:
             return types.GenericAlias(dict, args)
         else:
             return type(None) if hint is None else hint
+
+
+def _factory(hint: Any) -> Any:
+    """What makes the default of a `defaultdict` with such values."""
+    kind: Any = _resolved(hint)
+    origin: Any = typing.get_origin(kind)
+    return origin or kind
+
+
+def item(container: Any, key: Any) -> Any:
+    """`container[key]` in a specification, where a missing key of a `defaultdict` is an error."""
+    if type(container) is defaultdict and key not in container:
+        raise KeyError(key)
+    return typing.cast(Any, container[key])
 
 
 def data_class(cls: Any) -> Any:
@@ -168,7 +183,7 @@ def broken(value: Any, whole: bool = True) -> tuple[str, str] | None:
                 return found
         return next((("class invariant", i.__qualname__) for i in invariants(record) if whole and not _satisfied(i, value)), None)
     parts: Any = value
-    items = [*parts.keys(), *parts.values()] if type(value) is dict else parts if type(value) in (list, tuple, set, frozenset) else ()
+    items = [*parts.keys(), *parts.values()] if type(value) in (dict, defaultdict) else parts if type(value) in (list, tuple, set, frozenset) else ()
     return next((found for found in map(broken, items) if found is not None), None)
 
 
@@ -198,6 +213,9 @@ def checker(hint: Any) -> Callable[[Any], bool]:
         return lambda v: any(test(v) for test in members)
     if origin is Callable:
         return callable
+    if origin is defaultdict:
+        entries, made = checker(types.GenericAlias(dict, args)), _factory(args[1])
+        return lambda v: _exactly(v, origin) and v.default_factory is made and entries(dict(v))
     if origin is dict:
         keys, items = map(checker, args)
         return lambda v: _exactly(v, origin) and all(map(keys, v)) and all(map(items, v.values()))
@@ -232,7 +250,7 @@ def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]
         for member in args:
             if conforms(value, member):
                 yield from type_arguments(member, value)
-    elif origin is dict:
+    elif origin in (dict, defaultdict):
         for key, item in value.items():
             yield from type_arguments(args[0], key)
             yield from type_arguments(args[1], item)
@@ -364,6 +382,8 @@ class Values:
         elif origin in (set, frozenset):
             costs = [(cost + 1, v) for cost in range(size) for v in self.of_size(args[0], cost)]
             yield from map(origin, _choices(costs, size))
+        elif origin is defaultdict:
+            yield from (defaultdict(_factory(args[1]), v) for v in self.of_size(types.GenericAlias(dict, args), size))
         elif origin in (list, dict) or origin is tuple and args[1:] == (...,):
             item = types.GenericAlias(tuple, args) if origin is dict else args[0]
             for items in self._sequences(item, size):
@@ -475,6 +495,8 @@ class Values:
             given = [tuple(self.random(p, rng, depth + 1) for p in params) for _ in range(size if params else 0)]
             entries = {a: self.random(result, rng, depth + 1) for a in given if _hashable(a)}
             return Table(len(params), entries, self.random(result, rng, depth + 1))
+        if origin is defaultdict:
+            return defaultdict(_factory(args[1]), self.random(types.GenericAlias(dict, args), rng, depth))
         if origin is dict:
             return {self.random(args[0], rng, depth + 1): self.random(args[1], rng, depth + 1) for _ in range(size)}
         if origin in (set, frozenset):

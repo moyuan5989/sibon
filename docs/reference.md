@@ -20,7 +20,7 @@ parts are immutable. Write `frozenset({...})` for a set.
 A Sibon module can import:
 
 - names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
-- `sibon`, `sibon.aio`, `annotated_types`, `collections.abc`, `dataclasses`, `enum`, `typing`.
+- `sibon`, `sibon.aio`, `annotated_types`, `collections` (only `defaultdict`), `collections.abc`, `dataclasses`, `enum`, `typing`.
 
 All other libraries are imported inside the body of a `@trusted` function.
 
@@ -58,6 +58,26 @@ These are for parameters only:
 
 Every parameter, result and field has an annotation. A local variable needs one only if its first value does not
 determine the type: `xs: list[int] = []`. A name keeps one type.
+
+`defaultdict` from `collections` needs an annotation, and its default is `0`, `""`, `False` or an empty container:
+
+```python
+# sibon: 2027
+from collections import defaultdict
+
+
+def by_length(words: list[str]) -> dict[int, list[str]]:
+    groups: defaultdict[int, list[str]] = defaultdict(list)
+    for w in words:
+        groups[len(w)].append(w)
+    return dict(groups)
+```
+
+- `d[k]` adds the key if it is missing, also if a program only reads it, and the checker knows that. Use `d.get(k, 0)` to look.
+- So `d[k]` stands where Python evaluates it first, as in `n += d[k]`, `if d[a] < d[b]:` and `d[k].append(x)`, but not after
+  `and` or in the test of a `while`. In a loop or a comprehension over `d` itself, `d[k]` is always possible.
+- A `defaultdict` is not a `dict` for the checker, because code that expects a `KeyError` would not get one. `dict(d)` converts it.
+- In contracts `d[k]` adds nothing, so the key has to be there.
 
 ### Records and objects
 
@@ -330,7 +350,8 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
 There is no other builtin function or method.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
-  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `sibon`.
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
+  `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.

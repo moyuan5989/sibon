@@ -22,8 +22,8 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
-    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, element, fits_argument, has_equality, instance_name, is_ordered,
-    is_subtype, is_value, members, parameters, plain, runtime_class, same, show, substitute, union, without,
+    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, element, factory, fits_argument, has_equality, instance_name, is_ordered,
+    is_subtype, is_value, members, parameters, plain, runtime_class, same, show, substitute, unfilled, union, without,
 )
 
 _ATOMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Constant)
@@ -87,6 +87,8 @@ class Expressions:
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
+        self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
+        self.known_keys: list[tuple[str, Path, int]] = []           # what loops over a dictionary bind, the dictionary, and the scope
         self.complete: set[ast.Call] = set()                        # calls that make the object at the end of an `__init__`
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
@@ -160,7 +162,7 @@ class Expressions:
                 self.report("S403", name, f"`{name.id}` is bound twice by one comprehension")
             else:
                 later[name.id] = None
-        with self.scope({**names, **later}):
+        with self.scope({**names, **later}), self.keys_known(first.target, first.iter):
             for test in first.ifs:
                 holds, _ = self.condition(test)
                 self.state = holds or self.state
@@ -533,6 +535,8 @@ class Expressions:
                 return elem
             case DictOf(key, value) | MapView(key, value):
                 self.check(expr.slice, key)
+                if isinstance(base, DictOf) and base.filling:
+                    self.reads_default(expr)
                 return value
             case TupleFix(items):
                 index = int_literal(expr.slice)
@@ -554,6 +558,39 @@ class Expressions:
                 advice = "; test `is not None` first" if NONE in members(base) else ""
                 self.report("S419", expr, f"`{show(base)}` cannot be indexed{advice}")
                 return UNKNOWN
+
+    def reads_default(self, expr: ast.Subscript) -> None:
+        """`d[k]` of a `defaultdict` adds a missing key. Specifications only read, so there the key has to be known."""
+        if not self.ghost and expr not in self.filled and not self._has_key(expr):
+            self.report("S416", expr, f"`{self.text(expr)}` adds the key if it is missing, but Python evaluates something else of this "
+                                      f"statement before it; use `.get(...)` with a default, or a statement of its own")
+
+    def _has_key(self, expr: ast.Subscript) -> bool:
+        """Whether a loop over the dictionary itself gives the key."""
+        key, place = expr.slice, self.path(expr.value)
+        return isinstance(key, ast.Name) and any(name == key.id and found == place and not any(name in s for s in self.scopes[depth:])
+                                                 for name, found, depth in self.known_keys)
+
+    @contextmanager
+    def keys_known(self, target: ast.expr, source: ast.expr, body: Sequence[ast.stmt] = ()) -> Generator[None]:
+        """`for k in d` and `for k in d.keys()`, where nothing can add or remove a key. `body`: what could give the names other values."""
+        match source:
+            case ast.Call(ast.Attribute(dictionary, "keys"), []):
+                source = dictionary
+            case ast.Call(ast.Name("sorted" | "list"), [dictionary]) if not body:
+                source = dictionary
+            case _:
+                pass
+        path = self.path(source)
+        stored = {n.id if isinstance(n, ast.Name) else n.attr for s in body for n in ast.walk(s)
+                  if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Store)}
+        before = len(self.known_keys)
+        if isinstance(target, ast.Name) and path is not None and not stored & {target.id, *path}:
+            self.known_keys.append((target.id, path, len(self.scopes)))
+        try:
+            yield
+        finally:
+            del self.known_keys[before:]
 
     def _shares(self, node: ast.AST, message: str) -> None:
         """Two references to something mutable. Specifications change nothing, so there it makes no difference."""
@@ -865,7 +902,7 @@ class Expressions:
             if _is_display(other) and not _is_display(one):
                 ty = self.infer(one)
                 if any(isinstance(m, (ListOf, DictOf, SetOf, TupleOf, TupleFix)) for m in members(ty)):
-                    self.check(other, ty)
+                    self.check(other, unfilled(ty))
                     self._identity(node, ty)
                     return
                 self._comparable(node, ty, self.infer(other))
@@ -894,6 +931,7 @@ class Expressions:
         return name is not None
 
     def _comparable(self, node: ast.expr, left: Ty, right: Ty) -> None:
+        left, right = unfilled(left), unfilled(right)
         if NONE not in (left, right) and (self._identity(node, left) or self._identity(node, right)):
             return
         if not has_equality(left) or not has_equality(right):
@@ -1034,11 +1072,19 @@ class Expressions:
                         return True
             case ast.Dict():
                 for m in members(want):
-                    if isinstance(m, DictOf):
+                    if isinstance(m, DictOf) and not m.filling:
                         for key, value in zip(expr.keys, expr.values, strict=True):
                             if key is not None:
                                 self.check(key, m.key)
                             self.check(value, m.value)
+                        return True
+                    if isinstance(m, DictOf) and not expr.keys:
+                        self.report("S410", expr, f"a `{show(m)}` starts as `defaultdict({factory(m.value)})`")
+                        return True
+            case ast.Call(ast.Name(name)) if self.is_builtin(name) and self.module.vocabulary.get(name) == "defaultdict":
+                for m in members(want):
+                    if isinstance(m, DictOf) and m.filling:
+                        self._empty_default(expr, m)
                         return True
             case ast.Set(elts=elts):
                 for m in members(want):
@@ -1060,7 +1106,7 @@ class Expressions:
                         return True
             case ast.DictComp(value=ast.expr() as value):
                 for m in members(want):
-                    if isinstance(m, DictOf):
+                    if isinstance(m, DictOf) and not m.filling:
                         with self.comprehension(expr.generators):
                             self.check(expr.key, m.key)
                             self.check(value, m.value)
@@ -1088,7 +1134,7 @@ class Expressions:
         return True
 
     def _check_conversion(self, expr: ast.Call, name: str, want: Ty) -> bool:
-        target = next((m for m in members(want) if isinstance(m, _CONTAINERS[name]) and runtime_class(m) == name), None)
+        target = next((m for m in members(want) if isinstance(m, _CONTAINERS[name]) and runtime_class(m) == name and unfilled(m) == m), None)
         if target is None or expr.keywords or len(expr.args) > 1:
             return False
         if expr.args:
@@ -1117,6 +1163,8 @@ class Expressions:
             advice = "; list its elements with `sorted(...)`"
         elif isinstance(got, TupleOf) and isinstance(want, ListOf) or isinstance(got, ListOf) and isinstance(want, TupleOf):
             advice = f"; convert it with `{runtime_class(want)}(...)`"
+        elif isinstance(got, DictOf) and got.filling and same(unfilled(got), want):
+            advice = "; convert it with `dict(...)`"
         elif isinstance(got, (SeqView, MapView)):
             advice = "; a read-only value must be copied before it is returned or stored"
         self.report("S410", expr, f"expected `{show(want)}`, got `{show(got)}`{advice}", fix)
@@ -1924,14 +1972,33 @@ class Expressions:
 
     _call_frozenset = _call_set
 
+    def _call_defaultdict(self, expr: ast.Call) -> Ty:
+        self.report("C408", expr, f"the types of the keys and values are not known here; annotate the variable, such as "
+                                  f"`counts: defaultdict[str, int] = {self.text(expr)}`")
+        return UNKNOWN
+
+    def _empty_default(self, expr: ast.Call, want: DictOf) -> None:
+        made = factory(want.value)
+        if not self.arguments(expr, 1, 1) or made is None:
+            return
+        given = expr.args[0].value if isinstance(expr.args[0], ast.Subscript) else expr.args[0]
+        if not isinstance(given, ast.Name) or given.id != made or self.is_variable(made):
+            self.report("S410", expr.args[0], f"the default of a `{show(want)}` is `{made}()`, so write `defaultdict({made})`")
+        self.meant[expr] = empty = ast.copy_location(ast.Dict([], []), expr)
+        self.expr_types[empty] = want
+
     def _call_dict(self, expr: ast.Call) -> Ty:
         if not expr.args and not expr.keywords:
             return self._empty(expr)
         if not self.arguments(expr, 1, 1):
             return UNKNOWN
         source = expr.args[0]
-        if isinstance(source, ast.Name):
+        if isinstance(source, (ast.Name, ast.Attribute)):
             ty = self.infer(source)
+            if isinstance(ty, DictOf) and ty.filling and not table.copy_is_safe(ty):
+                self.meant[expr] = given = copy.deepcopy(source)            # both have the same lists, so only one can be used afterwards
+                self.infer(given)
+                return DictOf(ty.key, ty.value)
             if isinstance(ty, (DictOf, MapView)):
                 self.require_copyable(expr, ty)
                 return DictOf(ty.key, ty.value)

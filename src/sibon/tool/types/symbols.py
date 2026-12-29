@@ -17,7 +17,7 @@ from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY, exceptions
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
-    TupleFix, TupleOf, Ty, Union, Var, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
+    TupleFix, TupleOf, Ty, Union, Var, factory, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
 )
 
 if TYPE_CHECKING:
@@ -426,7 +426,7 @@ class Collector:
         name = stmt.module or ""
         if name == "__future__":
             return ()
-        known = name in ("typing", "dataclasses", "enum", "collections.abc", "abc", "annotated_types", "sibon", "sibon.aio")
+        known = name in ("typing", "dataclasses", "enum", "collections", "collections.abc", "abc", "annotated_types", "sibon", "sibon.aio")
         if not known:
             self.reporter.later(stmt, f"names from the module `{name}`", "import a library in the body of a `@trusted` function")
         for alias in stmt.names:
@@ -1040,7 +1040,8 @@ class Collector:
         info = self.module.records.get(ann.value.id) if isinstance(ann.value, ast.Name) else None
         if info is not None and info.params:
             return self._class_arguments(ann, info, parts)
-        if head not in _EXAMPLES or len(parts) != (2 if head == "dict" else 1):
+        filling = head == "defaultdict"
+        if not (head in _EXAMPLES or filling) or len(parts) != (2 if head == "dict" or filling else 1):
             self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
             return UNKNOWN, False
         resolved = [self._resolve(p) for p in parts]
@@ -1050,7 +1051,12 @@ class Collector:
             return ListOf(resolved[0][0]), False
         if head in ("set", "frozenset"):
             return SetOf(self._key(resolved[0][0], parts[0], "an element of a set"), head == "frozenset"), False
-        return DictOf(self._key(resolved[0][0], parts[0]), resolved[1][0]), False
+        made = DictOf(self._key(resolved[0][0], parts[0]), resolved[1][0], filling)
+        if filling and made.value != UNKNOWN and factory(made.value) is None:
+            self.report("S404", parts[1], f"a `defaultdict` has values of type `int`, `bool`, `str`, `list`, `dict` or `set`, not `{show(made.value)}`; "
+                                          f"use a `dict` and `if k not in d: d[k] = ...`")
+            return UNKNOWN, False
+        return made, False
 
     def _tuple(self, ann: ast.Subscript, parts: list[ast.expr]) -> tuple[Ty, bool]:
         if len(parts) == 2 and isinstance(parts[1], ast.Constant) and parts[1].value is Ellipsis:

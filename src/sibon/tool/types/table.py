@@ -35,7 +35,7 @@ class Method:
 
 
 FUNCTIONS = frozenset({
-    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "set", "frozenset", "range",
+    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
     "replace",
 })

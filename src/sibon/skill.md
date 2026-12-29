@@ -183,6 +183,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 
 - Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, data
   classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field.
+- `counts: defaultdict[str, int] = defaultdict(int)`: always annotated. `d[k]` adds a missing key, so it stands only where Python
+  evaluates it first (`n += d[k]`, `d[k].append(x)`); elsewhere `d.get(k, 0)`. Return `dict(d)`.
 - `@dataclass(frozen=True)` is a value: change it with `replace(p, x=1)`. `@dataclass` can be
   changed, has one owner like a list, and can have mutable fields: `items: list[int] = field(default_factory=list)`.
 - A class can have an `__init__` instead of `@dataclass`. It assigns every field on every path, with an annotation unless the
@@ -220,7 +222,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 There is no other builtin function or method. A call that can fail needs a proof that it does not, a handler, or `raises`.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
-  sorted str sum tuple zip`; `replace` from `dataclasses`; `clone` and `trace` from `sibon`.
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
+  `clone` and `trace` from `sibon`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
@@ -247,7 +250,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | X002 | X | unknown edition | use `# sibon: 2027` as the first line |  |
 | X003 | X | the code is nested too deeply to check | split the expression or the function; a long `elif` chain can be a `match` or a dictionary |  |
 | S101 | S | module top level runs code | keep only imports, type aliases, classes, functions and constants at top level |  |
-| S102 | S | import of a module outside the whitelist | import only Sibon modules, sibon, typing, dataclasses, enum, collections.abc, annotated_types; import a library in the body of a `@trusted` function; reach the outside world through a capability parameter |  |
+| S102 | S | import of a module outside the whitelist | import only Sibon modules, sibon, typing, dataclasses, enum, collections, collections.abc, annotated_types; import a library in the body of a `@trusted` function; reach the outside world through a capability parameter |  |
 | S103 | S | `import *`, a lazy import, or an import that is not at module top level | import names explicitly, at the top of the module |  |
 | S104 | S | imported name is not available | use the exported vocabulary; there is no Any, cast, TypeIs, TYPE_CHECKING, NamedTuple, TypedDict, IntEnum, StrEnum or Flag |  |
 | S105 | S | dynamic feature | eval, exec, getattr, setattr, globals, locals, vars, type(), id(), hash() and friends do not exist; use isinstance, match or explicit fields |  |

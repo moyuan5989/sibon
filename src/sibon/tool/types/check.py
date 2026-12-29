@@ -23,7 +23,7 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
-    Union, Unknown, Var, element, erased, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
+    Union, Unknown, Var, element, erased, factory, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
 )
 
 
@@ -109,7 +109,7 @@ def check_types(src: SourceFile) -> TypedModule:
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))
-    return _erase(typed) if module.newtypes else typed
+    return _erase(typed) if module.newtypes or "defaultdict" in module.vocabulary.values() else typed
 
 
 class _Calls(ast.NodeTransformer):
@@ -150,6 +150,7 @@ class Checker(Expressions):
         super().__init__(src, collector, reporter)
         self.loops: list[_Loop] = []
         self.local_types: dict[str, dict[str, Ty]] = {}
+        self.with_defaults: set[ast.stmt] = set()               # statements that follow the steps which add their defaults
         self.result: Ty = NONE
         self.node: FunctionNode
 
@@ -419,7 +420,7 @@ class Checker(Expressions):
         return True
 
     def statement(self, stmt: ast.stmt) -> bool:
-        if (made := self._by_class(stmt) or self._by_default(stmt)) is not None:
+        if (made := self._by_class(stmt) or self._by_default(stmt) or self._with_defaults(stmt)) is not None:
             return self.statement(made)
         self.first.update(_evaluated_first(stmt))
         match stmt:
@@ -513,6 +514,95 @@ class Checker(Expressions):
         placed(both, stmt)
         self.meant[stmt] = both
         return both
+
+    def _with_defaults(self, stmt: ast.stmt) -> ast.stmt | None:
+        """`d[k] += 1` for a `defaultdict` is `if k not in d: d[k] = 0` and `d[k] += 1`.
+
+        The same holds for every `d[k]` in the statement before which Python evaluates nothing that can fail or change something.
+        """
+        if self.ghost or stmt in self.with_defaults or "defaultdict" not in self.module.vocabulary.values() or is_spec_block(stmt):
+            return None
+        same = copy.copy(stmt)
+        for name in ("value", "test", "iter", "subject", "target", "targets"):
+            if isinstance(getattr(stmt, name, None), (ast.expr, list)):
+                setattr(same, name, copy.deepcopy(getattr(stmt, name)))
+        steps: list[ast.stmt] = []
+        with self.reporter.captured():
+            self._add_defaults(same, steps)
+        if not steps:
+            return None
+        self.with_defaults.add(same)
+        both = ast.If(ast.Constant(True), [*steps, same], [])
+        placed(both, stmt)
+        self.meant[stmt] = both
+        return both
+
+    def _add_defaults(self, stmt: ast.stmt, steps: list[ast.stmt]) -> None:
+        def add(expr: ast.Subscript) -> bool:
+            """Whether what follows `expr` can still be moved behind another step."""
+            if not harmless(expr.value):
+                return False
+            harmless(expr.slice)
+            ty = plain(self.infer(expr.value))
+            if not isinstance(ty, DictOf) or not ty.filling or self.path(expr.value) is None or expr in self.filled or self._has_key(expr):
+                return expr in self.filled
+            made = factory(ty.value)
+            if made is None:
+                return False
+            first, again = (expr.slice, copy.deepcopy(expr.slice)) if isinstance(expr.slice, ast.Constant) else self._once(expr.slice)
+            expr.slice = again
+            place = copy.deepcopy(expr.value)
+            new: ast.expr = ast.parse({"int": "0", "bool": "False", "str": "''", "list": "[]", "dict": "{}", "set": "set()"}[made], mode="eval").body
+            for node in ast.walk(new):
+                ast.copy_location(node, expr)
+            entry = ast.Subscript(copy.deepcopy(place), copy.deepcopy(again), ast.Store())
+            step = ast.If(ast.Compare(first, [ast.NotIn()], [place]), [ast.Assign([entry], new)], [])
+            placed(step, expr)
+            steps.append(step)
+            self.filled.add(expr)
+            return True
+
+        def harmless(expr: ast.expr) -> bool:
+            """Add the defaults that `expr` needs. The result says whether evaluating the rest of it can neither fail nor change anything."""
+            match expr:
+                case ast.Constant() | ast.Name():
+                    return True
+                case ast.Attribute(value):
+                    return harmless(value) and self.path(expr) is not None
+                case ast.Subscript(_, ast.Slice()):
+                    return False
+                case ast.Subscript():
+                    return add(expr)
+                case ast.BinOp(left, op, right):
+                    return harmless(left) and harmless(right) and isinstance(op, (ast.Add, ast.Sub, ast.Mult)) \
+                        and {plain(self.infer(left)), plain(self.infer(right))} == {INT}
+                case ast.Compare(left, _, [right, *_]):
+                    return harmless(left) and harmless(right) and False
+                case ast.Tuple(parts) | ast.List(parts):
+                    return all(map(harmless, parts))
+                case ast.Call(func, args, keywords):
+                    receiver = func.value if isinstance(func, ast.Attribute) else func
+                    return harmless(receiver) and all(map(harmless, args)) and all(harmless(k.value) for k in keywords) and False
+                case ast.UnaryOp(_, value) | ast.IfExp(value) | ast.BoolOp(_, [value, *_]):
+                    return harmless(value) and False
+                case ast.JoinedStr(parts):
+                    first = next((p for p in parts if isinstance(p, ast.FormattedValue)), None)
+                    return first is not None and harmless(first.value) and False
+                case _:
+                    return False
+
+        match stmt:
+            case ast.Expr(value) | ast.Return(ast.expr() as value) | ast.AnnAssign(value=ast.expr() as value) | ast.If(value) | ast.Match(value) \
+                    | ast.For(iter=value):
+                harmless(value)
+            case ast.Assign([target], value):
+                if harmless(value) and isinstance(target, ast.Subscript) and harmless(target.value):
+                    harmless(target.slice)
+            case ast.AugAssign(target, _, value):
+                if harmless(target):
+                    harmless(value)
+            case _:
+                pass
 
     def _expression_statement(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
@@ -800,6 +890,8 @@ class Checker(Expressions):
         target, value = stmt.target, stmt.value
         accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
         current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
+        if isinstance(target, ast.Subscript) and isinstance(base := plain(self.infer(target.value)), DictOf) and base.filling:
+            self.reads_default(target)
         own = SPECIAL_OPERATORS.get(type(stmt.op), "")
         if (own in self.methods_of(plain(current)) or self.each_has(current, own)) and self.path(target) is not None:
             if isinstance(target, ast.Name) and self.modes.get(target.id) == "mut":
@@ -879,7 +971,7 @@ class Checker(Expressions):
         loop = _Loop()
         self.loops.append(loop)
         names = self.bind_target(stmt.target, elem)
-        with self.block_names(names):
+        with self.block_names(names), self.keys_known(stmt.target, stmt.iter, stmt.body):
             self._branch(self.state, body)
         self.loops.pop()
         self.iterated.pop()

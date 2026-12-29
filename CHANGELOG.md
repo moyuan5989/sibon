@@ -15,6 +15,7 @@
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.
 - A class can have an `__init__` with a contract instead of `@dataclass`. It has to give every field a value, and `==` is
   rejected for its objects.
+- `defaultdict` is part of the language. The checker knows that reading a missing key adds it.
 - A class can have a base class, abstract or not, in the same module, and override its methods. Calls through the base are
   proved for every subclass.
 - An exception class can have another one as its base, such as `class ConfigError(ValueError)`.
