@@ -21,6 +21,7 @@ class Raises:
     exception: str
     condition: ir.Formula | None                # None: nothing is known about when it is raised
     then: ir.Formula | None                     # None: nothing that the function can change has changed
+    exact: bool = False                         # not its subclasses: no clause declares it, but a `raise` statement lets it out
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +53,8 @@ def contract_of(fn: Function, lowerer: Lowerer) -> Contract:
         tuple(lowerer.formula(c.args[0], names) for n, c in found if n == "requires"),
         tuple(predicate(c.args[0]) for n, c in found if n == "ensures"),
         tuple(Raises(ast.unparse(c.args[0]), lowerer.formula(c.args[1], names) if len(c.args) > 1 else None,
-                     predicate(c.keywords[0].value) if c.keywords else None) for n, c in found if n == "raises"),
+                     predicate(c.keywords[0].value) if c.keywords else None) for n, c in found if n == "raises")
+        + tuple(Raises(e, None, None, exact=True) for e in fn.escapes),
         tuple(lowerer.formula(a, names) for n, c in found if n == "decreases" for a in c.args))
 
 

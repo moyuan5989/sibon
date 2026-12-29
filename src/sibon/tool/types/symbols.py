@@ -117,7 +117,7 @@ class Function:
     ghost: bool = False             # only specifications and proofs can use it; true of every lemma
     lemma: bool = False
     trusted: bool = False           # nobody checks its body
-    raises: bool = False            # its contract declares an exception
+    raises: bool = False            # its contract declares an exception, or a `raise` statement lets one out
     partial: bool = False           # it has a precondition or a refined parameter
     invariant: bool = False         # what holds for every object of its class
     is_async: bool = False
@@ -126,6 +126,7 @@ class Function:
     supported: bool = True
     types: tuple[Ty, ...] = ()      # what its type parameters stand for: themselves, or the types of one kind of call
     origin: str | None = None       # the generic function that this is an instance of
+    escapes: tuple[str, ...] = ()   # the exceptions that it raises and that no clause declares
 
     @property
     def generic(self) -> bool:

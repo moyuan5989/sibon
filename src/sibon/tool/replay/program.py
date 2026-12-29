@@ -13,7 +13,7 @@ import sys
 import types
 import typing
 import warnings
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
@@ -428,10 +428,11 @@ class Program:
     """
 
     def __init__(self, src: SourceFile, name: str, recursive: Collection[str] = (), values: Values | None = None,
-                 run_trusted: bool = False) -> None:
+                 run_trusted: bool = False, escapes: Mapping[str, Sequence[str]] | None = None) -> None:
         self.src = src
         self.name = name
         self.recursive = recursive
+        self.escapes = escapes or {}                            # what functions raise without a clause
         self.given: Arguments = []
         self.now: Arguments = []                                # the arguments after the last run, and how it ended
         self.result: Any = None
@@ -468,7 +469,7 @@ class Program:
 
     def contract(self, name: str) -> Contract:
         if name not in self._contracts:
-            self._contracts[name] = Contract(self.src, name, self.nodes[name], self.namespace)
+            self._contracts[name] = Contract(self.src, name, self.nodes[name], self.namespace, escapes=self.escapes.get(name, ()))
         return self._contracts[name]
 
     # --- positions --------------------------------------------------------------------------------------------
@@ -591,10 +592,10 @@ class Program:
             monitor.check_origin(error)
             for earlier in self.replaced(error):
                 monitor.check_origin(earlier)
-                if not any(isinstance(earlier, r.exception) for r in contract.raises):
+                if not self._may_leave(earlier, contract.raises):
                     monitor.escaped(earlier)
             self.error = error
-            declared = [r for r in expected if isinstance(error, r.exception)]
+            declared = self._may_leave(error, expected)
             matches = [c for c in self.exceptions if isinstance(error, c)]
             kinds = [c.__name__ for c in matches if not any(d is not c and issubclass(d, c) for d in matches)]
             if not declared:
@@ -624,6 +625,28 @@ class Program:
                 self._promise("postcondition", clause, before, now, result, what)
         if contract.trusted:
             self._again(before, outcome)
+
+    def _may_leave(self, error: Exception, clauses: Sequence[Raises]) -> list[Raises]:
+        """The clauses that allow an exception. Without a declaration, it has to come from a `raise` statement."""
+        return [r for r in clauses if r.covers(error) and not (r.exact and not self._is_raised(error))]
+
+    def _is_raised(self, error: Exception) -> bool:
+        """Whether a `raise` statement of the watched function made an exception, or a call that lets it out in the same way."""
+        trace, inner = error.__traceback__, None
+        while trace is not None:
+            if trace.tb_frame.f_code in self.codes:
+                inner = trace
+            trace = trace.tb_next
+        if inner is None:
+            return True
+        deeper = inner.tb_next
+        while deeper is not None:
+            name = deeper.tb_frame.f_code.co_qualname
+            if deeper.tb_frame.f_code.co_filename == self.src.path and name in self.nodes:
+                return type(error).__name__ in self.escapes.get(name, ())
+            deeper = deeper.tb_next
+        at = self.span_of(inner.tb_frame, inner.tb_lasti)
+        return any(isinstance(n, ast.Raise) and (n.exc is None or self.src.span(n) == at) for n in ast.walk(self.nodes[self.name]))
 
     def _arguments(self, now: Arguments) -> None:
         """Whether the arguments still have their types. The rest of the contract relies on that."""

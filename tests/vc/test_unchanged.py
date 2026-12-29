@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from sibon.tool.source import SourceFile
-from sibon.tool.stages import changes, check, prove
+from sibon.tool.stages import check, effects, prove
 
 START = """\
 # sibon: 2027
@@ -202,5 +202,5 @@ def f(d: Mut[dict[int, int]], k: int) -> None:
 def test_what_the_outline_says() -> None:
     text = method("self.items.append(k)\nself.row.n = k") + "    @mutating\n    def nothing(self) -> None:\n        pass\n" \
         + "    @mutating\n    def all(self) -> None:\n        self.items, self.rows, self.row, self.n = [], [], Row(), 0\n"
-    said = changes(SourceFile("program.py", START + text))
+    said = effects(SourceFile("program.py", START + text))
     assert [*said.values()] == ["changes only self.items, self.row", "changes nothing"]

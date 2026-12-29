@@ -16,6 +16,7 @@ from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
+from sibon.tool.types.escapes import Exits, Handlers
 from sibon.tool.types.symbols import (
     LONGEST_INSTANCE, UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, defaults_of,
     field_defaults, int_literal, record_of_calls, unfit,
@@ -87,6 +88,8 @@ class Expressions:
         self.kept = 0                                               # how many values of expressions have got a name
         self.capture_types: dict[ast.MatchAs, Ty] = {}
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
+        self.exits: dict[str, Exits] = {}
+        self.quiet: list[tuple[str, ast.expr, str, str]] = []       # functions that must not raise, and what to report if they do
         self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
         self.lent = frozenset[str]()                                # the parameters that the function can only read
         self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
@@ -113,6 +116,10 @@ class Expressions:
         self.in_old = False
         self.in_postcondition = False
         self.in_finally = False
+        self.tries: tuple[Handlers, ...] = ()
+
+    def exits_of(self, function: str) -> Exits:
+        return self.exits.setdefault(function, Exits(set(), set()))
 
     def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
         self.reporter.report(code, node, message, fix)
@@ -1379,9 +1386,10 @@ class Expressions:
                         f"the ghost function `{fn.name}` can only be used in specifications and proofs")
         if fn.invariant and not self.ghost:
             self.report("S424", expr, f"the class invariant `{fn.name}` can only be used in specifications and proofs")
-        if fn.raises and self.in_finally:
-            self.report("S423", expr, f"`{fn.name}` can raise, and an exception raised in `finally` would replace the "
-                                      f"one in flight")
+        if not self.ghost:
+            self.exits_of(self.function_name).called.add((fn.name, self.tries))
+        if self.in_finally:
+            self.quiet.append((fn.name, expr, "S423", f"`{fn.name}` can raise, and an exception raised in `finally` would replace the one in flight"))
         params = fn.params if receiver is None else fn.params[1:]
         self.bind_arguments(expr, fn.name, params, defaults_of(fn))
         return fn.result
@@ -1619,15 +1627,15 @@ class Expressions:
                               want: Ty | None) -> Ty:
         if not fn.supported:
             return UNKNOWN
-        if fn.effect or any(p.mode != "ro" for p in own) or fn.raises or fn.partial or fn.lemma or (fn.ghost or fn.invariant) and not self.ghost:
+        if fn.effect or any(p.mode != "ro" for p in own) or fn.partial or fn.lemma or (fn.ghost or fn.invariant) and not self.ghost:
             reason = "has an effect" if fn.effect else "is a lemma" if fn.lemma else "is part of a specification" if (fn.ghost or fn.invariant) and not self.ghost \
-                else "declares an exception" if fn.raises \
                 else "has a precondition" if fn.partial else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
             return fn.result
         if any(p.keyword_only for p in own):
             self.report("S417", expr, f"`{fn.name}` has keyword-only parameters, and a function value is called by position; use a lambda")
             return fn.result
+        self.quiet.append((fn.name, expr, "S417", f"`{fn.name}` raises an exception, so it cannot be passed as a function value"))
         return self._function_types(expr, [p.ty for p in own], fn.result, params, want)
 
     def _function_types(self, expr: ast.expr, own: Sequence[Ty], result: Ty, params: Sequence[Ty],

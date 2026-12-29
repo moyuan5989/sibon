@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import dataclasses
 import re
 import typing
@@ -55,6 +56,10 @@ class Raises:
     exception: type[Exception]
     condition: Clause | None
     then: Clause | None
+    exact: bool = False                         # no clause declares it, but a `raise` statement lets it out
+
+    def covers(self, error: BaseException) -> bool:
+        return type(error) is self.exception if self.exact else isinstance(error, self.exception)
 
 
 class Contract:
@@ -64,7 +69,8 @@ class Contract:
     `formula`: how a specification becomes an expression that Python can evaluate.
     """
 
-    def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any], formula: type[Formula] = Formula) -> None:
+    def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any], formula: type[Formula] = Formula,
+                 escapes: Sequence[str] = ()) -> None:
         self.src = src
         self.formula = formula
         self.name = name
@@ -95,6 +101,7 @@ class Contract:
         self.decreases = [self._clause(a) for c in clauses(body, "decreases") for a in c.args]
         self.raises = [Raises(eval(ast.unparse(c.args[0]), self.namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
                               self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
+        self.raises += [Raises(self.namespace.get(e) or getattr(builtins, e), None, None, exact=True) for e in escapes]
 
     def _clause(self, expr: ast.expr) -> Clause:
         result, params = "_sibon_result", self.params

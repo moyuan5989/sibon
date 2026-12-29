@@ -369,7 +369,11 @@ alignment and width. An `int` also takes `+`, zero padding, `,` or `_`, and one 
 
 ## Exceptions
 
-A function raises only what its contract declares. Everything else that could be raised needs a proof that it is not.
+A `raise` statement needs no declaration. The checker finds out which exceptions leave a function, also through calls, and `sibon check` and
+`sibon contracts` list them. An operation that can fail, such as `prices[name]`, needs a proof that it does not, a handler, or a `raises` clause.
+
+A `raises` clause is a promise about an exception, for example when it is raised. Callers have to deal with it: they handle the exception, prove
+that it is not raised, or declare it too. With or without a clause, nothing has changed when an exception is raised.
 
 ```python
 # sibon: 2027

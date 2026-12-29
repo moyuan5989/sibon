@@ -107,6 +107,7 @@ class Executor:
         self.entry: Mapping[str, Binding] = {}
         self.sinks: list[list[Exit]] = []
         self.catching: list[frozenset[str]] = []
+        self.passing: frozenset[str] = frozenset()      # what may leave the function if it comes from a `raise` statement
         self.handling: list[Exit] = []
         self.measure: tuple[Term, ...] | None = None
         self.pure = pure
@@ -183,12 +184,12 @@ class Executor:
     @contextmanager
     def aside(self, state: State, pure: bool) -> Generator[None]:
         """Execute from another state and come back. Goals are kept unless `pure`."""
-        saved = self.state, self.pure, self.catching
-        self.state, self.pure, self.catching = state, pure, []
+        saved = self.state, self.pure, self.catching, self.passing
+        self.state, self.pure, self.catching, self.passing = state, pure, [], frozenset()
         try:
             yield
         finally:
-            self.state, self.pure, self.catching = saved
+            self.state, self.pure, self.catching, self.passing = saved
 
     def fresh(self, name: str, ty: Ty) -> Val:
         return Val(self.context.fresh(name, self.theory.sort(ty)), ty)
@@ -1278,8 +1279,10 @@ class Executor:
 
     def handled(self, clause: Raises, asserts: bool) -> Sequence[str]:
         """What a call can raise because of a clause, if there is a handler for all of it."""
-        names = self.context.module.raised_as(clause.exception)
-        return names if not asserts and all(any(n in c for c in self.catching) for n in names) else ()
+        names = self.context.raised_as(clause)
+        if asserts or not all(any(n in c for c in self.catching) or clause.exact and n in self.passing for n in names):
+            return ()
+        return names
 
     def check_decrease(self, name: str, given: Mapping[str, Val], span: Span, text: str) -> None:
         if name not in self.context.typed.calls.get(self.function, ()):

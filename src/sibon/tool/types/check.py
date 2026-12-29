@@ -19,8 +19,9 @@ from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
+from sibon.tool.types.escapes import Exits, Handlers, escapes, raises_again
 from sibon.tool.types.symbols import (
-    Collector, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
+    Collector, EnumInfo, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
@@ -149,6 +150,17 @@ def _erase(typed: TypedModule) -> TypedModule:
                    local_types={f: {n: erased(t) for n, t in names.items()} for f, names in typed.local_types.items()})
 
 
+def _declared(fn: Function) -> Iterator[str]:
+    """The exceptions in the contract of a function."""
+    block = contract_block(fn.node)
+    for clause in block.body if block is not None else ():
+        match clause:
+            case ast.Expr(ast.Call(ast.Name("raises"), [ast.Name(exception), *_])):
+                yield exception
+            case _:
+                pass
+
+
 class Checker(Expressions):
     def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter) -> None:
         super().__init__(src, collector, reporter)
@@ -174,9 +186,27 @@ class Checker(Expressions):
             if fn.supported:
                 self.check_function(fn)
         self._check_instances()
+        self._find_escapes()
         self._check_function_value_cycles()
         self._check_trusted_contracts()
         self._check_invariants()
+
+    def _find_escapes(self) -> None:
+        """Add the exceptions that functions raise without a clause to their signatures (see `escapes`)."""
+        everything = self.module.everything
+        declared = {n: frozenset(e for name in _declared(fn) for e in self.module.raised_as(name)) for n, fn in everything.items()}
+        exits = {n: self.exits.get(n) or self.exits.get(fn.origin or "") or Exits(set(), set())
+                 for n, fn in everything.items() if not (fn.trusted or fn.ghost or fn.invariant)}
+        found = escapes(exits, lambda name, exception: exception in declared[name])
+        classes: list[RecordInfo | EnumInfo] = [*self.module.records.values(), *self.module.enums.values()]
+        for functions in (self.module.functions, *(c.methods for c in classes)):
+            for key, fn in functions.items():
+                if found.get(fn.name):
+                    functions[key] = replace(fn, raises=True, escapes=found[fn.name])
+        everything = self.module.everything
+        for name, node, code, message in self.quiet:
+            if everything[name].raises:
+                self.report(code, node, message)
 
     def _check_instances(self) -> None:
         """An instance is as correct as the generic function, unless the types that it is for do not fit there."""
@@ -1028,6 +1058,8 @@ class Checker(Expressions):
             self.report("S424", stmt, "a proof cannot raise")
         call = stmt.exc if isinstance(stmt.exc, ast.Call) else None
         info = self._exception_class(call.func if call is not None else stmt.exc)
+        if info is not None:
+            self.exits_of(self.function_name).raised.add((info.name, self.tries))
         if info is not None and info.fields is not None:
             shape = call if call is not None else ast.copy_location(ast.Call(stmt.exc, [], []), stmt.exc)
             self.bind_arguments(shape, info.name, info.fields, field_defaults(info.node) if info.node is not None else None)
@@ -1037,13 +1069,23 @@ class Checker(Expressions):
             if not isinstance(stmt.cause, ast.Name) or not isinstance(self.peek(stmt.cause), Exc):
                 self.report("S422", stmt.cause, "the cause must be the exception being handled, or None")
 
+    def _handlers(self, stmt: ast.Try) -> Handlers:
+        def named(handler: ast.ExceptHandler) -> frozenset[str]:
+            classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            return frozenset(e for c in classes if isinstance(c, ast.Name) for e in self.module.raised_as(c.id))
+
+        return Handlers(tuple((named(h), raises_again(h)) for h in stmt.handlers))
+
     def _try(self, stmt: ast.Try) -> bool:
         before = self.state
         breaks = self.loops[-1].breaks if self.loops else []
         earlier = len(breaks)
         # A handler can start after any prefix of the body.
         interrupted = before.forget(self._touched(stmt.body))
+        outer = self.tries
+        self.tries = (*outer, self._handlers(stmt))
         exits = [self._branch(before, stmt.body)]
+        self.tries = outer
         if stmt.orelse:
             exits = [self._branch(exits[0], stmt.orelse)]
         for handler in stmt.handlers:

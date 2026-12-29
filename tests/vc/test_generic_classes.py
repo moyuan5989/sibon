@@ -215,7 +215,7 @@ def made() -> Odd[str]:
     assert "proved" not in {found["fine"], found["made"]}
 
 
-def test_an_undeclared_exception_comes_before_the_invariant_it_leaves_broken() -> None:
+def test_an_exception_that_leaves_the_invariant_broken() -> None:
     src = source("""\
 @dataclass(slots=True)
 class Counted[T]:
@@ -234,7 +234,7 @@ class Counted[T]:
         self.n += 1
 """)
     report = next(r for r in prove(src) if r.function == "Counted.pop")
-    assert report.open[0].goal.text == "ValueError is not declared by `raises`"
+    assert [(o.goal.kind, o.goal.text.partition(" is ")[0]) for o in report.open] == [("class invariant", "Counted.right")]
 
 
 # One proof stands for all types. So a call for another type has to be smaller in the measure of that proof, in which a

@@ -24,7 +24,7 @@ from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.stages import advise, changes, check, deep_recursion, imported, prove, prove_lines, run_contracts
+from sibon.tool.stages import advise, check, deep_recursion, effects, imported, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
@@ -137,6 +137,9 @@ def _check(args: argparse.Namespace) -> int:
                 bare = [r.function for p, r in reports[:named] if str(p) == src.path and r.bare and r.verdict == "proved"]
                 if bare:
                     print(f"{src.path}: no `ensures` says what these return or change, so nothing is proved about that: {', '.join(bare)}", file=sys.stderr)
+                raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
+                if raised:
+                    print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)
             print(f"{summary}; functions: {counted(reports[:named])}"
                   + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
         else:
@@ -277,7 +280,7 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
            "trusts": report.trusts, "tried": report.tried, "raised": report.raised, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],
-           "bare": report.bare, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
+           "bare": report.bare, "escapes": report.escapes, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
     for item in report.open:
         yield {"schema": "sibon.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
                "span": asdict(item.goal.span), "clause": item.goal.text,
@@ -427,8 +430,8 @@ def cmd_contracts(args: argparse.Namespace) -> int:
             before = SourceFile(str(path), outline.at_revision(path, args.against) or "")
             if before.edition is not None and fixes.parses(before.text):
                 old[path] = before
-    known = {p: changes(src) for p, src in now.items()}
-    earlier = {p: changes(src) if not check(src) else None for p, src in old.items()}
+    known = {p: effects(src) for p, src in now.items()}
+    earlier = {p: effects(src) if not check(src) else None for p, src in old.items()}
     known |= {p: {} for p, found in earlier.items() if found is None}           # not comparable
     texts, old_texts = ({p: made.of(src, found.get(p)) for p, src in sources.items()} for sources, found in ((now, known), (old, earlier))
                         for made in (outline.Outlines(sources.values()),))

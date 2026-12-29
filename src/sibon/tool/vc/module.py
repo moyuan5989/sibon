@@ -199,6 +199,9 @@ class Context:
         known = self._invariants[fn.name]
         return self.apply(fn.name, [value.term]) if known is None else substitute(known[1], {known[0]: value.term})
 
+    def raised_as(self, clause: Raises) -> tuple[str, ...]:
+        return (clause.exception,) if clause.exact else self.module.raised_as(clause.exception)
+
     def raise_condition(self, executor: Executor, name: str, clause: Raises, given: Mapping[str, Val]) -> Term:
         if clause.condition is not None:
             return executor.formula(clause.condition, given, given)

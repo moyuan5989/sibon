@@ -84,7 +84,7 @@ class Loose:
     def _other(self) -> str | None:
         program, contract = self.program, self.contract
         before, now, result, error = program.given, program.now, program.result, program.error
-        said = [r.then for r in contract.raises if isinstance(error, r.exception) and (r.condition is None or r.condition.holds(before, *before, None))]
+        said = [r.then for r in contract.raises if error is not None and r.covers(error) and (r.condition is None or r.condition.holds(before, *before, None))]
         clauses = contract.ensures if error is None else [c for c in said if c is not None]
         end = f"returns {shown(result)}" if error is None else f"raises {shown(error)}"
         if error is None and contract.result is not type(None):

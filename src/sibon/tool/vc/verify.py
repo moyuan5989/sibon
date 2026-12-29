@@ -65,6 +65,7 @@ class Report:
     unfinished: str | None = None                   # a call that did not end in that search
     fails: Counterexample | None = None             # a call that fails at none of the open goals
     inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops
+    escapes: tuple[str, ...] = ()                   # the exceptions that it raises and that its contract does not declare
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
 
 
@@ -143,7 +144,8 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
     for clause in contract.decreases:
         executor.defined(clause, given)
     executor.measure = context.measure(executor, fn.name, given)
-    executor.catching = [frozenset(e for r in contract.raises for e in context.module.raised_as(r.exception))]
+    executor.catching = [frozenset(e for r in contract.raises if not r.exact for e in context.raised_as(r))]
+    executor.passing = frozenset(fn.escapes)
     return executor.now
 
 
@@ -178,7 +180,7 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     env: dict[str, Binding] = {**entry, **{n: executor.now.env[n] for n in context.histories(fn.name)}}
     given = {n: v for n, v in entry.items() if isinstance(v, Val)}
     conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
-    declared = [(c, holds) for c, holds in conditions if exit_.exception in context.module.raised_as(c.exception)]
+    declared = [(c, holds) for c, holds in conditions if exit_.exception in context.raised_as(c)]
     if exit_.kind == "raise" and (not declared or all(c.condition is not None for c, _ in declared)):
         text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
         executor.prove("raises", or_(holds for _, holds in declared), span, text)

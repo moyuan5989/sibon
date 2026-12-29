@@ -176,6 +176,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 ```
 
 - Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
+- A `raise` statement needs no clause: the checker finds the exceptions that leave a function and lists them. Declare one if the request says when it is raised.
 - `raises(E, P)`: the function raises `E` if `P` holds at the call, and not otherwise (if several conditions hold, one of the exceptions).
   Then nothing that is `Mut` has changed. If something has, say what:
   `raises(E, P, then=self.failures == old(self.failures) + 1)`; `then=True` promises nothing.

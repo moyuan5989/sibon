@@ -99,17 +99,24 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
-    return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare) for r in reports]
+    known = typed.module.written
+    return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
+                    escapes=known[r.function].escapes if r.function in known else ()) for r in reports]
 
 
-def changes(src: SourceFile) -> dict[int, str]:
-    """What the functions of a file change of the objects that they get, by the line of the function, if it is not every field."""
+def effects(src: SourceFile) -> dict[int, str]:
+    """What is known about the functions of a file without a clause, by the line of the function: the exceptions that they raise,
+    and what they change of the objects that they get, if it is not every field.
+    """
     with deep_recursion():
         linked = load_imports(src)[0]
         typed = check_types(linked)
         context = Context(linked, typed)
         found: dict[int, tuple[set[str], set[str]]] = {}
+        raised: dict[int, set[str]] = {}
         for name, fn in typed.module.written.items():
+            if linked.owns(fn.node) and fn.escapes:
+                raised.setdefault(linked.span(fn.node).line, set()).update(fn.escapes)
             if not linked.owns(fn.node) or not any(p.mode == "mut" for p in fn.params):
                 continue
             changed, same = found.setdefault(linked.span(fn.node).line, (set(), set()))     # a subclass can have the same method
@@ -120,7 +127,11 @@ def changes(src: SourceFile) -> dict[int, str]:
                     same |= {f"{param.name}.{f}" for f in kept[param.name]}
                 elif param.mode == "mut":
                     changed.add(param.name)
-    return {line: f"changes only {', '.join(sorted(changed))}" if changed else "changes nothing" for line, (changed, same) in found.items() if same - changed}
+    notes = {line: [f"can raise {', '.join(sorted(some))}"] for line, some in sorted(raised.items())}
+    for line, (changed, same) in found.items():
+        if same - changed:
+            notes.setdefault(line, []).append(f"changes only {', '.join(sorted(changed))}" if changed else "changes nothing")
+    return {line: "; ".join(some) for line, some in notes.items()}
 
 
 def _is_bare(fn: Function) -> bool:
@@ -201,7 +212,7 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
         used = _definitions(typed)
         context = Context(src, typed)
-        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used, kept=context.unchanged(n))
+        found = search_all(src, typed, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used, kept=context.unchanged(n))
                                  for n in names])
         outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")

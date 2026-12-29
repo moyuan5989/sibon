@@ -66,7 +66,7 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
     waiting = [r for r in reports if r.open and r.function in functions and r.verdict != "contradictory"]
     tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open))
              for r in waiting]
-    outcomes = {r.function: o for r, o in zip(waiting, search_all(src, tasks), strict=True)}
+    outcomes = {r.function: o for r, o in zip(waiting, search_all(src, typed, tasks), strict=True)}
     return [_with_outcome(r, outcomes[r.function]) if r.function in outcomes else r for r in reports]
 
 
@@ -77,12 +77,13 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
                    unfinished=outcome.unfinished, fails=outcome.failures[0][1] if outcome.failures else None)
 
 
-def search_all(src: SourceFile, tasks: Sequence[Task]) -> list[Outcome]:
+def search_all(src: SourceFile, typed: TypedModule, tasks: Sequence[Task]) -> list[Outcome]:
     tree = ast.parse(src.text)
     said = {id(n) for s in ast.walk(tree) if isinstance(s, ast.Raise) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for n in ast.walk(s)}
     constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in said]
     shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
-              "texts": sorted({c for c in constants if isinstance(c, str)})}
+              "texts": sorted({c for c in constants if isinstance(c, str)}),
+              "escapes": {n: fn.escapes for n, fn in typed.module.written.items() if fn.escapes}}
     requests = [json.dumps(shared | asdict(task)) for task in tasks]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         return list(pool.map(_search, requests))

@@ -72,7 +72,7 @@ def test_reject(code: str, text: str) -> None:
     ("A.__init__", "refuted", "class A:\n    def __init__(self, n: int) -> None:\n        if SPEC:\n            ensures(self.n == n)\n        self.n: int = n + 1"),
     ("A.__init__", "refuted", "class A:\n    def __init__(self, n: int) -> None:\n        self.n = n\n\n    @invariant\n"
                               "    def positive(self) -> bool:\n        return self.n > 0"),
-    ("A.__init__", "refuted", "class A:\n    def __init__(self, n: int) -> None:\n        if n < 0:\n            raise ValueError('n')\n        self.n = n"),
+    ("A.__init__", "refuted", "class A:\n    def __init__(self, n: int) -> None:\n        if n < 0:\n            raise ValueError('n')\n        self.n: int = 1 // n"),
     ("f", "unproved", "class A:\n    def __init__(self) -> None:\n        if SPEC:\n            raises(ValueError, True)\n        raise ValueError('no')\n\n\n"
                      "@dataclass\nclass B:\n    a: A = field(default_factory=A)\n\n\ndef f() -> B:\n    return B()"),
     ("f", "refuted", "def f() -> int:\n    if SPEC:\n        ensures(lambda r: r == 1)\n    a = Box(1, [])\n    b = clone(a)\n    b.n = 2\n    return b.n"),
