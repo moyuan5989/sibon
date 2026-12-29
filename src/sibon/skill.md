@@ -20,7 +20,7 @@ does not have; the message says what to write instead.
 3. Run `sibon fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
 4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
 5. Repeat until `sibon check --fast` exits 0.
-6. Run `sibon test FILE`: it calls every function with small and random arguments, and checks contracts,
+6. Run `sibon test FILE`: it calls every function with small and random arguments and on objects that calls of methods have made, and checks contracts,
    invariants and measures. Fix what fails before you try to prove anything. `the contract of f allows another outcome`
    is not an error in the code. It asks whether the request rules the other outcome out. If it does, add the clause that says so.
 7. Run `sibon check --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
@@ -28,7 +28,7 @@ does not have; the message says what to write instead.
 | verdict | meaning | what to do |
 |---|---|---|
 | `proved` | holds for all arguments, if the functions it names are proved too | nothing |
-| `refuted` | the call that is shown fails when it is run | change the code, the invariant or the contract that is wrong |
+| `refuted` | the call that is shown fails when it is run | change the code or the contract that is wrong; if no calls lead to the object that is shown, add an `@invariant` that excludes it |
 | `unproved` | not proved, and no call was found that fails | run again with `--suggest`; then strengthen an invariant or a callee's contract, or add a lemma |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |

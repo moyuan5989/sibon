@@ -67,7 +67,7 @@ def _writable(src: SourceFile, fix: Fix) -> bool:
 
 
 def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
-    failures = tuple((replace(c, text=src.shown(c.text)), Counterexample(src.shown(e.call), src.shown(e.what))) for c, e in outcome.failures)
+    failures = tuple((replace(c, text=src.shown(c.text)), replace(e, call=src.shown(e.call), what=src.shown(e.what))) for c, e in outcome.failures)
     loose = None if outcome.loose is None else Counterexample(src.shown(outcome.loose.call), src.shown(outcome.loose.what))
     return replace(outcome, failures=failures, loose=loose, unfinished=None if outcome.unfinished is None else src.shown(outcome.unfinished))
 
@@ -75,7 +75,7 @@ def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
 def _shown(src: SourceFile, report: Report) -> Report:
     """With the names that the user knows."""
     def call(example: Counterexample | None) -> Counterexample | None:
-        return None if example is None else Counterexample(src.shown(example.call), src.shown(example.what))
+        return None if example is None else replace(example, call=src.shown(example.call), what=src.shown(example.what))
 
     left = tuple(replace(o, goal=replace(o.goal, text=src.shown(o.goal.text)), example=call(o.example)) for o in report.open)
     return replace(report, open=left, relies_on=tuple(map(src.shown, report.relies_on)), trusts=tuple(map(src.shown, report.trusts)),

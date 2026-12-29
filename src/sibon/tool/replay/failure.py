@@ -45,9 +45,10 @@ class Failure:
 
 @dataclass(frozen=True, slots=True)
 class Counterexample:
-    """A call, and what CPython does."""
+    """A call, and what CPython does. `reached`: whether calls of public methods lead to its objects, if that was tried."""
     call: str
     what: str
+    reached: bool | None = None
 
 
 def contains(outer: Span, inner: Span) -> bool:

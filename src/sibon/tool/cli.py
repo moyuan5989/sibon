@@ -20,6 +20,7 @@ from pathlib import Path
 from sibon.tool import outline
 from sibon.tool.diag import Diagnostic, to_json_lines
 from sibon.tool.rules import RULES, rules_markdown
+from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile, Span
@@ -228,14 +229,17 @@ def proof_text(report: Report) -> str:
         said.add((goal.span, goal.text))
         lines.append(f"{goal.span.file}:{goal.span.line}:{goal.span.col}: {item.status} {report.function}/{item.name}: {goal.text}")
         if example is not None:
-            lines.append(f"    {example.call}: {example.what}")
+            lines += example_lines(example)
     if report.unfinished is not None and any(o.goal.kind == "termination" for o in report.open):
         lines.append(f"{at}: {report.unfinished} did not end within {RUN_STEPS} steps")
     if report.fails is not None:
         lines.append(f"{at}: {report.function} relies on something that is not true, perhaps the contract of a function that it calls")
         lines.append(f"    {report.fails.call}: {report.fails.what}")
+    elif report.tried and report.raised == report.tried and report.verdict in ("unproved", "unknown"):
+        lines.append(f"{at}: all {report.tried} runs of {report.function} ended with an exception, so nothing is known about what it does otherwise")
     elif report.tried and report.verdict in ("unproved", "unknown"):
-        lines.append(f"{at}: {report.tried} runs of {report.function} broke nothing; an invariant or a contract may be too weak"
+        ended = f", of which {report.raised} ended with an exception," if report.raised else ""
+        lines.append(f"{at}: {report.tried} runs of {report.function}{ended} broke nothing; an invariant or a contract may be too weak"
                      "; `--suggest` looks for what is missing")
         if any(re.search(r"\b(forall|exists)\(", o.goal.text) for o in report.open):
             lines.append(f"{at}: a run tries only some values for `forall` and `exists`, so it can leave open whether they hold")
@@ -243,6 +247,13 @@ def proof_text(report: Report) -> str:
         lines.append(f"{at}: {report.function} is proved if these functions are: {', '.join(report.relies_on)}")
     lines += [f"{s.file}:{s.line}:{s.col}: {report.function} relies on this assumption" for s in report.assumed]
     return "".join(f"{line}\n" for line in lines)
+
+
+def example_lines(example: Counterexample) -> list[str]:
+    lines = [f"    {example.call}: {example.what}"]
+    if example.reached is False:
+        lines.append("    no calls were found that lead to such an object; if it cannot exist, say so in an `@invariant`")
+    return lines
 
 
 def advice_text(path: Path, report: Report, advice: Advice) -> str:
@@ -263,7 +274,7 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
     name = f"{path.stem}.{report.function}"
     yield {"schema": "sibon.verdict/1", "function": name, "verdict": report.verdict, "goals": report.goals,
            "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on,
-           "trusts": report.trusts, "tried": report.tried, "unfinished": report.unfinished,
+           "trusts": report.trusts, "tried": report.tried, "raised": report.raised, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],
            "bare": report.bare, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
@@ -293,7 +304,7 @@ def cmd_test(args: argparse.Namespace) -> int:
             continue
         for claim, example in outcome.failures:
             print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
-            print(f"    {example.call}: {example.what}")
+            print("\n".join(example_lines(example)))
         print(f"{name}: {summary(outcome)}", file=sys.stderr)
     if not args.json and not any(o.failures for _, _, o in outcomes):
         print(loose_text([(n, o) for _, n, o in outcomes if args.fn or not internal(n)]), end="")

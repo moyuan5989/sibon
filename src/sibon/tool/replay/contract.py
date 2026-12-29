@@ -5,7 +5,7 @@ import ast
 import dataclasses
 import re
 import typing
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import BuiltinMethodType, CodeType, MethodType, ModuleType
 from typing import Any
 
@@ -73,6 +73,8 @@ class Contract:
         self.trusted = self.declared or decorated(node, "trusted")
         found: Any = getattr(namespace[owner], method) if owner else namespace[name]
         self.function: Callable[..., Any] = getattr(found, "fget", found)         # of a property
+        self.is_property = self.function is not found
+        self.own = bool(owner) and not decorated(node, "staticmethod") and not decorated(node, "classmethod")       # the first argument is the object
         variables = [p for made in (namespace.get(owner), self.function) for p in getattr(made, "__type_params__", ())]
         self.namespace = namespace | {p.__name__: p for p in variables} if variables else namespace
         self.params = parameters(node)
@@ -109,9 +111,15 @@ class Contract:
         count = len(args) - len(self.keywords)
         return self.function(*args[:count], **dict(zip(self.keywords, args[count:], strict=True)))
 
-    def shown(self, args: Sequence[Any]) -> str:
+    def shown(self, args: Sequence[Any], names: Mapping[int, str] | None = None) -> str:
+        """A call. Arguments with a name are written as that name, and a method is then called on its object."""
+        names = names or {}
         count = len(args) - len(self.keywords)
-        parts = [*map(literal, args[:count]), *(f"{k}={literal(v)}" for k, v in zip(self.keywords, args[count:], strict=True))]
+        texts = [names.get(i) or literal(v) for i, v in enumerate(args)]
+        parts = texts[:count] + [f"{k}={text}" for k, text in zip(self.keywords, texts[count:], strict=True)]
+        if self.own and 0 in names:
+            method = f"{names[0]}.{self.name.rpartition('.')[2]}"
+            return method if self.is_property else f"{method}({', '.join(parts[1:])})"
         return f"{self.name.removesuffix('.__init__')}({', '.join(parts)})"
 
     def brief(self, args: Sequence[Any]) -> str:

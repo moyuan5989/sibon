@@ -61,6 +61,7 @@ class Report:
     trusts: tuple[str, ...] = ()                    # the ones among them that are trusted or contain `assume(...)`
     reason: str = ""
     tried: int = 0                                  # runs of the function in the search for counterexamples
+    raised: int = 0                                 # the ones that ended with an exception
     unfinished: str | None = None                   # a call that did not end in that search
     fails: Counterexample | None = None             # a call that fails at none of the open goals
     inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops

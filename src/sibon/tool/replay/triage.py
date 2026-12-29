@@ -51,6 +51,7 @@ class Outcome:
     compared: int = 0
     uncompared: str | None = None
     span: Span | None = None                    # of the function
+    traced: bool = False
 
 
 def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
@@ -72,7 +73,7 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
 def _with_outcome(report: Report, outcome: Outcome) -> Report:
     left = tuple(replace(o, status="refuted", example=outcome.refuted[i]) if i in outcome.refuted else o
                  for i, o in enumerate(report.open))
-    return replace(report, open=left, verdict="refuted" if outcome.refuted else report.verdict, tried=outcome.runs or 0,
+    return replace(report, open=left, verdict="refuted" if outcome.refuted else report.verdict, tried=outcome.runs or 0, raised=outcome.raised,
                    unfinished=outcome.unfinished, fails=outcome.failures[0][1] if outcome.failures else None)
 
 
@@ -105,11 +106,15 @@ def _search(request: str) -> Outcome:
         if "call" not in item:
             item["unreached"] = tuple(item["unreached"])
             item["loose"] = Counterexample(*item["loose"]) if item["loose"] is not None else None
+            if item["traced"]:
+                refuted = {n: replace(e, reached=bool(e.reached)) for n, e in refuted.items()}
+                failures = [(c, replace(e, reached=bool(e.reached))) for c, e in failures]
             return Outcome(refuted, tuple(failures), **item)
-        example = Counterexample(item["call"], item["failure"]["what"])
+        example = Counterexample(item["call"], item["failure"]["what"], item["reached"] or None)
         if item["claim"] is not None:
             refuted[item["claim"]] = example
         else:
             first = item["failure"]["claims"][0]
-            failures.append((Claim(first["kind"], Span(**first["span"]), first["text"]), example))
+            claim = Claim(first["kind"], Span(**first["span"]), first["text"])
+            failures = [(c, e) for c, e in failures if c != claim or not item["reached"]] + [(claim, example)]
     return Outcome(refuted, tuple(failures), None, reason=reason)

@@ -76,7 +76,7 @@ def _applied(value: Any, given: dict[Any, Any]) -> Any:
     return value[tuple(given[p] for p in params)] if params else value
 
 
-def _resolved(hint: Any) -> Any:
+def resolved(hint: Any) -> Any:
     """Without aliases, `Mut`, `Own` and the read-only names of the containers."""
     while True:
         origin, args = typing.get_origin(hint), typing.get_args(hint)
@@ -98,7 +98,7 @@ def _resolved(hint: Any) -> Any:
 
 def _factory(hint: Any) -> Any:
     """What makes the default of a `defaultdict` with such values."""
-    kind: Any = _resolved(hint)
+    kind: Any = resolved(hint)
     origin: Any = typing.get_origin(kind)
     return origin or kind
 
@@ -216,6 +216,7 @@ def _heirs(record: type) -> list[type]:
     return [c for c in heirs if c.__module__ == record.__module__]
 
 
+NAMES = "a", "b", "c", "d", "e", ""                # few, so that they often mean the same thing
 BARE = object()                                 # in `Annotated[C, BARE]`: an object whose own invariants need not hold
 
 
@@ -257,7 +258,7 @@ def conforms(value: Any, hint: Any) -> bool:
 @cache
 def checker(hint: Any) -> Callable[[Any], bool]:
     """The test whether a value conforms to an annotation. Types are exact: `True` is not an `int`."""
-    hint = _resolved(hint)
+    hint = resolved(hint)
     origin: Any = typing.get_origin(hint)
     args: tuple[Any, ...] = typing.get_args(hint)
     if origin is typing.Annotated:
@@ -299,7 +300,7 @@ def checker(hint: Any) -> Callable[[Any], bool]:
 
 def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]]:
     """The parts of a value that stand for type parameters, with their parameters."""
-    hint = _resolved(hint)
+    hint = resolved(hint)
     origin: Any = typing.get_origin(hint)
     args: tuple[Any, ...] = typing.get_args(hint)
     if isinstance(hint, typing.TypeVar):
@@ -380,7 +381,7 @@ def is_capability(hint: Any) -> TypeIs[type]:
 
 def capability_of(hint: Any) -> type | None:
     """The `Capability` class of a parameter, also under `Mut`."""
-    found = _resolved(hint)
+    found = resolved(hint)
     return found if is_capability(found) else None
 
 
@@ -458,13 +459,14 @@ class Values:
         self.texts = [t for t in dict.fromkeys(texts) if 0 < len(t) < 50]
         self.letters = sorted({*MORE_LETTERS, *"".join(self.texts)})
         self.parts = 0
+        self.present: Mapping[type, Sequence[Any]] | None = None        # what other arguments contain, for values that have to fit them
         self._known: dict[Any, tuple[Any, ...]] = {}
 
     # --- by size ------------------------------------------------------------------------------------------
 
     def of_size(self, hint: Any, size: int) -> Iterator[Any]:
         """Every value of a size. Values can share mutable parts with earlier ones, so copy them before use."""
-        hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
+        hint = resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             record, hints = _record(args[0])
@@ -577,7 +579,7 @@ class Values:
 
     def near(self, hint: Any, value: Any, rng: random.Random) -> Any:
         """A value that differs from another one in one place. It can share parts with it."""
-        hint = _resolved(hint)
+        hint = resolved(hint)
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE not in args[1:]:
             return next((v for v in (self.near(args[0], value, rng) for _ in range(20)) if conforms(v, hint)), value)
@@ -638,7 +640,7 @@ class Values:
         """
         self.parts = 0 if depth == 0 else self.parts + 1
         enough = self.parts > PARTS
-        hint = _resolved(hint) if not isinstance(hint, typing.TypeVar) else int
+        hint = resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
         if origin is typing.Annotated and BARE in args[1:]:
             record, hints = _record(args[0])
@@ -690,6 +692,12 @@ class Values:
             return None
         if hint is bool:
             return rng.random() < 0.5
+        if self.present is not None and hint in (int, str):
+            some = self.present.get(hint)
+            if some and rng.random() < (0.6 if hint is str else 0.2):
+                return rng.choice(some)
+            if hint is str:
+                return rng.choice(self.texts) if self.texts and rng.random() < 0.2 else rng.choice(NAMES)
         if hint is int:
             return rng.choice(self.numbers) if self.numbers and rng.random() < 0.15 else rng.randrange(-4, 8)
         if hint is str:

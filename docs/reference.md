@@ -777,6 +777,18 @@ only syntax, types and ownership.
 | `trusted` | the contract is an assumption |
 | `unsupported` | the verifier does not cover a construct |
 
+For everything that is not proved, the checker runs the function and looks for a call that fails. If a class has an `__init__`, it also
+makes objects as a program would, with its constructor and public methods. Such a counterexample can be pasted into a test:
+
+```
+rota.py:42:13: refuted Rota.assign/raises#2: SkillError is not declared by `raises`
+    rota = Rota(); rota.employee('a', set()); rota.shift('a', 'b', 0, 4); rota.assign('a', 'a'): raises SkillError('a')
+```
+
+If only an object with other values in its fields fails, the output shows this object and says that no calls were found that lead to
+it. Methods have to work for every object that satisfies the invariants of its class, so an `@invariant` that excludes the object is missing.
+With `--json`, `reached` in a counterexample is `true`, `false`, or `null` if there was no such search.
+
 For `unproved` and `unknown`, `sibon check --suggest` looks for clauses that are missing: invariants and measures of
 the loops, and postconditions of the functions that are called.
 

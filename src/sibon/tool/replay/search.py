@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import partial
 from itertools import chain, islice, zip_longest
@@ -23,6 +23,7 @@ from types import CodeType
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Failure
+from sibon.tool.replay.history import Histories
 from sibon.tool.replay.loose import Loose
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from sibon.tool.replay.values import NoValues, Values
@@ -30,7 +31,7 @@ from sibon.tool.source import Span
 from sibon.tool.surface.link import unpacked
 
 STEPS = 2_000_000                               # of all runs together
-SMALL, RANDOM, GROWN = 3_000, 1_000, 2_000      # runs with allowed arguments
+SMALL, RANDOM, FITTING, GROWN = 3_000, 1_000, 2_000, 2_000       # runs with allowed arguments
 MOST_GROWN = 5
 RETURNED = 200                                  # runs that returned, to start others from
 LARGEST = 40                                    # the total size of small arguments
@@ -45,10 +46,13 @@ RECURSION = 2_000
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """A failure, and the call that shows it. `claim` is the position of the broken claim in the request, if there is one."""
+    """A failure, and the call that shows it. `claim` is the position of the broken claim in the request, if there is one.
+    `reached`: the call starts with the ones that make its objects. It takes the place of an earlier call for the same failure.
+    """
     claim: int | None
     call: str
     failure: Failure
+    reached: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +66,7 @@ class Summary:
     promises: int = 0                           # the number of `ensures` clauses
     compared: int = 0                           # runs for which other outcomes were tried
     uncompared: str | None = None               # why there are none
+    traced: bool = False                        # whether there was a search for calls that lead to each failure
 
 
 class News:
@@ -116,6 +121,8 @@ class Search:
         self.uncompared: str | None = None
         self.loose: tuple[str, str] | None = None
         self.vocabulary = vocabulary
+        self.histories = Histories(program, values, SEED, share)
+        self.traced = False
 
     def look_for_others(self) -> None:
         """After the search, so that it cannot change what the search finds."""
@@ -140,7 +147,7 @@ class Search:
         reason = None if self.ended else reason
         lines = self.program.lines
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
-                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared)
+                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared, self.traced)
 
     def kinds_of_result(self) -> object:
         """What a run returned and what it changed, without the details."""
@@ -174,16 +181,23 @@ class Search:
                 args[at] = self.values.near(self.hints[at], args[at], rng)
             yield args
 
-    def failing_runs(self) -> Iterator[tuple[str, list[Failure]]]:
-        """Every run in which something is wrong, until a limit is reached."""
-        for source, runs in ((self._small(), SMALL), (self._random(), RANDOM), *((self._grown(n), GROWN) for n in range(MOST_GROWN))):
-            end = self.runs + runs // self.share
-            for args in islice(source, CANDIDATES // self.share):
-                if self.runs >= end or self.steps <= 0:
-                    break
-                yield from self._try(args)
+    def phases(self) -> Iterator[tuple[bool, Iterator[tuple[Sequence[Any], list[Failure]]]]]:
+        """Every run in which something is wrong, by how the arguments are chosen, and whether that is by calls of methods."""
+        yield False, self._failing(self._small(), SMALL)
+        yield True, self._failing(self.histories.arguments(), FITTING)
+        self.traced = self.histories.traced
+        yield False, self._failing(self._random(), RANDOM)
+        for turn in range(MOST_GROWN):
+            yield False, self._failing(self._grown(turn), GROWN)
 
-    def _try(self, args: Sequence[Any]) -> Iterator[tuple[str, list[Failure]]]:
+    def _failing(self, source: Iterator[Sequence[Any]], runs: int) -> Iterator[tuple[Sequence[Any], list[Failure]]]:
+        end = self.runs + runs // self.share
+        for args in islice(source, CANDIDATES // self.share):
+            if self.runs >= end or self.steps <= 0:
+                break
+            yield from self._try(args)
+
+    def _try(self, args: Sequence[Any]) -> Iterator[tuple[Sequence[Any], list[Failure]]]:
         limit = RUN_STEPS if len(self.unfinished) < SLOW_RUNS else RUN_STEPS // 50
         failures: list[Failure] = []
         try:
@@ -198,8 +212,8 @@ class Search:
             kept = self.kept.setdefault(self.program.ending, [])
             if not failures and len(kept) < LOOSE:
                 kept.append(args)
+            self.raised += not self.program.returned
         self.runs += 1
-        self.raised += not self.program.returned
         if self.program.returned:
             self.returned.append(list(args))
             new = self.kinds_of_result()
@@ -209,36 +223,51 @@ class Search:
         self.steps -= limit - max(self.program.monitor.steps, 0)
         if failures:
             self.failed = True
-            yield self.program.watching.shown(args), failures
+            yield args, failures
+
+
+def _shows(hits: Callable[[Failure], Sequence[int | Claim]], key: int | Claim, failure: Failure) -> bool:
+    return key in hits(failure)
 
 
 def search(trying: Search, claims: Sequence[Claim] | None) -> Iterator[Found | Summary]:
     """A failure for every claim that a run breaks, and the first one that breaks none of them.
 
     What goes wrong in a run after it breaks a claim can be a consequence, so it only counts if it breaks a claim too.
-    Without claims: the first of every distinct failure.
+    Without claims: the first of every distinct failure. If the function works on objects that only their methods change, the
+    failures are looked for again with objects that come from such calls.
     """
-    broken: set[int | None] = set()
-    seen: set[Claim] = set()
+    shown = trying.program.watching.shown
+    broken: set[int | Claim | None] = set()
+    reached: set[int | Claim] = set()
+
+    def hits(failure: Failure) -> Sequence[int | Claim]:
+        return failure.broken(claims) if claims is not None else failure.claims[:1]
+
     try:
-        for call, failures in trying.failing_runs():
-            explained = False
-            for failure in failures:
-                if claims is None:
-                    if failure.claims[0] not in seen:
-                        seen.add(failure.claims[0])
-                        yield Found(None, call, failure)
-                    continue
-                hits: list[int | None] = [*failure.broken(claims)]
-                if not hits and explained:
-                    continue
-                explained = True
-                for number in hits or (None,):
-                    if number not in broken:
-                        broken.add(number)
-                        yield Found(number, call, failure)
-            if claims is not None and len(broken - {None}) == len(claims):
-                break
+        for by_calls, failing in trying.phases():
+            tracing = by_calls and trying.histories.traced
+            if claims is not None and len(broken - {None}) == len(claims) and not tracing:
+                continue
+            for args, failures in failing:
+                explained = False
+                for failure in failures:
+                    found = hits(failure)
+                    if not found and explained:
+                        continue
+                    explained = True
+                    for key in found or (None,):
+                        number = key if isinstance(key, int) else None
+                        if key not in broken:
+                            broken.add(key)
+                            trying.histories.failed.append(args)
+                            yield Found(number, shown(args), failure)
+                        if tracing and trying.histories.traced and trying.histories.whole and key is not None and key not in reached:
+                            reached.add(key)
+                            call, closest = trying.histories.simplest(args, failure, partial(_shows, hits, key))
+                            yield Found(number, call, closest, reached=True)
+                if claims is not None and len(reached if tracing else broken - {None}) == len(claims):
+                    break
     except NoValues as error:
         yield Summary(trying.runs, reason=f"no values of the type `{error}`")
         return
