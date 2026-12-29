@@ -275,3 +275,19 @@ def forget(d: Mut[dict[str, int]], name: str) -> None:
         ensures(all(k in d and d[k] == old(d)[k] for k in old(d) if k != name))
         raises(KeyError, name not in d)
     del d[name]
+
+
+def record(counts: Mut[dict[str, int]], name: str) -> int:
+    if SPEC:
+        ensures(lambda r: counts[name] == r)
+    counts[name] = counts.get(name, 0) + 1
+    return counts[name]
+
+
+def record_twice(counts: Mut[dict[str, int]], name: str) -> int:
+    """`counts[name]` exists, because `record` promises something about it."""
+    if SPEC:
+        ensures(lambda r: counts[name] == r)
+    record(counts, name)
+    record(counts, name)
+    return counts[name]

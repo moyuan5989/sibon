@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -877,6 +877,19 @@ class Executor:
             with self.aside(State(env, self.now.facts), pure=False):
                 self.block(formula.before)
 
+    def rely(self, formula: ir.Formula, env: Mapping[str, Binding], entry: Mapping[str, Binding]) -> None:
+        """Assume a promise. It was proved together with the subscripts in it, so their keys and indices exist."""
+        if not self.pure:
+            count, known, saved = len(self.goals), len(self.now.facts), self.entry
+            self.entry = entry
+            with self.aside(State(env, self.now.facts), pure=False), suppress(Unsupported):
+                self.block(formula.before)
+            self.entry = saved
+            found = self.goals[count:]
+            del self.goals[count:]
+            self.assume(*(implies(and_(g.facts[known:]), g.claim) for g in found if g.kind in ("no KeyError", "no IndexError")))
+        self.assume(self.formula(formula, env, entry))
+
     def establish(self, kind: str, formula: ir.Formula, env: Mapping[str, Binding]) -> None:
         self.defined(formula, env)
         self.prove(kind, self.formula(formula, env), formula.span, formula.text)
@@ -999,7 +1012,7 @@ class Executor:
             self.assume(self.context.result_condition(fn, result))
             env = {**after, RESULT: result}
             for clause in self.context.contract(name).ensures:
-                self.assume(self.formula(clause, env, given))
+                self.rely(clause, env, given)
         for place, changed_name in changed:
             self.update(place, after[changed_name])
         if passed:
