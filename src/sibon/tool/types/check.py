@@ -39,7 +39,7 @@ def _evaluated_first(stmt: ast.stmt) -> Iterator[ast.Call]:
         case ast.Expr(value) | ast.Assign(_, value) | ast.Return(value) | ast.If(value) | ast.Match(value):
             part = value
         case ast.AnnAssign(value=value) | ast.AugAssign(target=ast.Name() | ast.Attribute(value=ast.Name()), value=value):
-            part = value                                           # the old value of `x.n` is a number or a text, and `x` stays
+            part = value                                           # Python has read `x.n`, see `_augmented_assign`
         case _:
             pass
     while part is not None:
@@ -910,6 +910,8 @@ class Checker(Expressions):
         if isinstance(target, ast.Subscript) and isinstance(base := plain(self.infer(target.value)), DictOf) and base.filling:
             self.reads_default(target)
         own = SPECIAL_OPERATORS.get(type(stmt.op), "")
+        if not is_value(plain(current)) and (isinstance(target, ast.Attribute) or not isinstance(plain(current), (ListOf, DictOf, SetOf))):
+            self.first.difference_update(_evaluated_first(stmt))    # a call can put another object into `x.items`; Python changes the old one
         if (own in self.methods_of(plain(current)) or self.each_has(current, own)) and self.path(target) is not None:
             if isinstance(target, ast.Name) and self.modes.get(target.id) == "mut":
                 self._rebinds(target)
