@@ -237,10 +237,13 @@ def _assumes(context: Context, fn: Function) -> bool:
                for n in ast.walk(fn.node))
 
 
-def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None, ran: Collection[str] = ()) -> list[Report]:
-    """Verify a module that the earlier stages accept. `ran`: the functions that a run has proved."""
+def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None, ran: Collection[str] = (),
+           wanted: Callable[[Goal], bool] | None = None) -> list[Report]:
+    """Verify a module that the earlier stages accept. `ran`: the functions that a run has proved. `wanted`: the goals that matter."""
     context = Context(src, typed)
     found = obligations(context, {MODULE, *context.functions}.difference(ran) if only is None else only)
+    if wanted is not None:
+        found = [replace(item, goals=tuple(g for g in item.goals if wanted(g))) for item in found]
     goals = [(g, item.axioms) for item in found
              for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
     answers = iter(_answers(context, goals))

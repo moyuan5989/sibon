@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
-from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import cache, partial
@@ -311,9 +311,9 @@ def _verified_once(path: str, key: _Key) -> tuple[Report, ...]:
     return tuple(verify(linked, typed, None, proved_by_running(linked, typed)))
 
 
-def _verified(src: SourceFile, only: Collection[str] | None) -> list[Report]:
+def _verified(src: SourceFile, only: Collection[str], wanted: Callable[[Goal], bool]) -> list[Report]:
     src = load_imports(src)[0]
-    return verify(src, check_types(src), only)
+    return verify(src, check_types(src), only, wanted=wanted)
 
 
 def _waiting(report: Report) -> bool:

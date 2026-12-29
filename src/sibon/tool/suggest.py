@@ -39,9 +39,9 @@ class Suggestion:
 
 @dataclass(frozen=True, slots=True)
 class Stages:
-    """The stages of the checker that the search uses."""
+    """The stages of the checker that the search uses. `verify` can leave out goals."""
     check: Callable[[SourceFile], list[Diagnostic]]
-    verify: Callable[[SourceFile, Sequence[str]], list[Report]]
+    verify: Callable[[SourceFile, Sequence[str], Callable[[Goal], bool]], list[Report]]
     run: Callable[[SourceFile, Sequence[str]], dict[str, Outcome]]
 
 
@@ -158,7 +158,7 @@ def infer(src: SourceFile, typed: TypedModule, report: Report, stages: Stages, s
         return replace(report, open=advice.left, inferred=clauses)
     text = advice.applied
     assert text is not None
-    proved = next(r for r in stages.verify(text, [report.function]) if r.function == report.function)
+    proved = next(r for r in stages.verify(text, [report.function], lambda _: True) if r.function == report.function)
     if proved.verdict != "proved":
         return report
     return replace(report, verdict="proved", open=(), goals=proved.goals, tried=0, inferred=clauses)
@@ -190,7 +190,12 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         nonlocal rounds
         rounds += 1
         text, lines = _with(base, kept)
-        found = stages.verify(text, functions)
+
+        def matters(goal: Goal) -> bool:
+            """Whether it is about a guess or was open without them. In the end `infer` proves all goals again."""
+            return lines.of(goal) is not None or _key(goal, moved(lines.before(goal.span.line))) in written
+
+        found = stages.verify(text, functions, matters)
         silent = {r.function for r in found if r.verdict == "unsupported"}
         if silent & {report.function, *(g.suggestion.function for g in kept)}:      # no goals, so nothing is proved
             if len(kept) < 2 or late():
