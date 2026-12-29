@@ -1,8 +1,13 @@
 """Outcomes that a contract allows besides the real one."""
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
 import pytest
 
+from sibon.tool.cli import main
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check, run_contracts
 
@@ -75,7 +80,8 @@ def f(sent: Mut[list[str]], post: Mut[Post], text: str) -> bool:
 
 def test_other_outcomes_for_the_same_answers() -> None:
     found = loose(SEND.format("not r or text in sent"))
-    assert found is not None and "Post(), ''): returns True; the contract also allows False, if Post.send(Post(), '') returns True" in found
+    assert found is not None
+    assert re.fullmatch(r"f\(.*, Post\(\), ('.*')\): returns True; the contract also allows False, if Post\.send\(Post\(\), \1\) returns True", found)
     assert loose(SEND.format("r == calls(post.send)[0].result and sent == (old(sent) + [text] if r else old(sent))")) is None
 
 
@@ -123,3 +129,33 @@ def test_a_run_that_does_not_end_has_no_outcome() -> None:
     text = "def f() -> int:\n    if SPEC:\n        ensures(lambda r: r >= 0)\n    n = 0\n    while n < 10 ** 9:\n        n += 1\n    return n\n"
     outcome = run_contracts(SourceFile("program.py", HEADER + text), ["f"])["f"]
     assert outcome.unfinished == "f()" and outcome.loose is None
+
+
+WEAK = "def {0}(n: int) -> int:\n    if SPEC:\n        requires(n >= 0)\n        ensures(lambda r: r >= 0)\n    return n\n\n"
+
+
+def test_what_the_command_shows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def shown(*arguments: str, **files: str) -> list[str]:
+        paths = [tmp_path / f"{name}.py" for name in files]
+        for path, text in zip(paths, files.values(), strict=True):
+            path.write_text(HEADER + text)
+        main(["test", *arguments, *map(str, paths)])
+        return [line.replace(f"{tmp_path}/", "") for line in capsys.readouterr().out.splitlines() if not line.startswith("    ")]
+
+    def weak(*names: str) -> str:
+        return "".join(WEAK.format(name) for name in names)
+
+    def says(name: str, file: str = "m", line: int = 5) -> str:
+        return f"{file}.py:{line}:1: the contract of {name} allows another outcome"
+
+    wrong = "def f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == n)\n    return n + 1\n"
+    sized = "class Row:\n    def __init__(self) -> None:\n        self.n: int = 1\n    def __len__(self) -> int:\n" \
+        "        if SPEC:\n            ensures(lambda r: r >= 0)\n        return max(self.n, 0)\n"
+    assert shown(m=weak("a", "_b", "_c__")) == [says("a")]
+    assert shown("--fn", "_b", m=weak("a", "_b")) == [says("_b", line=11)]
+    assert shown(m=weak("a"), k=weak("a")) == [says("a"), says("a", "k")]
+    assert any("the contract of Row.__len__ allows" in line for line in shown(m=sized))
+    assert shown(m=weak("a", "b", "c", "d", "e")) == [says("a"), says("b", line=11), says("c", line=17), "other contracts that allow another outcome: d, e; `--fn NAME` shows it"]
+    assert [line.partition(": ")[2] for line in shown(m=weak("a") + wrong)] == ["postcondition: r == n"]
+    records = {r["function"]: r for r in map(json.loads, shown("--json", m=weak("a") + wrong))}
+    assert records["m.a"]["loose"] is not None and records["m.f"]["failures"]

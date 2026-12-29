@@ -733,7 +733,9 @@ limiter.py:17:5: the contract of Limiter.left allows another outcome
 
 Sometimes that is right, for example if any of several positions will do. Otherwise a clause is missing. Results, changed
 arguments and what is left behind by an exception are compared. If the function uses capabilities, the other outcome is one for the
-same calls and answers. The exit code stays 0. A function that a contract calls is not reported, because its body is a definition.
+same calls and answers. The exit code stays 0. Outcomes are shown only when no run fails, for three functions at a time. Functions whose
+names start with `_` are left out, except special methods such as `__len__`: their contracts only have to be enough for the callers in the module. `--fn NAME` shows the
+outcome for one function, and `--json` has all of them. A function that a contract calls is not reported, because its body is a definition.
 There is no search if the result depends on a `@trusted` function, and the output says so.
 
 If a function has no `ensures`, only the absence of errors is proved. `sibon check` names these functions and does not count them as proved,

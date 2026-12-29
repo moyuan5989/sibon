@@ -21,8 +21,8 @@ does not have; the message says what to write instead.
 4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
 5. Repeat until `sibon check --fast` exits 0.
 6. Run `sibon test FILE`: it calls every function with small and random arguments, and checks contracts,
-   invariants and measures. Fix what it finds before you try to prove anything. `the contract of f allows another outcome`
-   shows a wrong result that your contract would accept: add the clause that excludes it, unless both results are right.
+   invariants and measures. Fix what fails before you try to prove anything. `the contract of f allows another outcome`
+   is not an error in the code. It asks whether the request rules the other outcome out. If it does, add the clause that says so.
 7. Run `sibon check --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
 
 | verdict | meaning | what to do |
@@ -59,20 +59,25 @@ When a goal stays open, look for these first:
 
 - Say what a function returns or changes, in the words of the request. Without `ensures`, only the absence of errors is proved;
   `sibon check` lists these functions. Give each one a clause, or cover it with tests.
-- Say how the parts of an object belong together in an `@invariant`. If every copy of a book is on the shelf or lent,
-  write `self.copies == len(self.shelf) + len(self.lent)`: a method that changes one part and forgets the other cannot be proved.
+- Say how the parts of an object belong together in an `@invariant`. If every seat is free or sold,
+  write `self.seats == len(self.free) + len(self.sold)`: a method that changes one part and forgets the other cannot be proved.
 - Do not write what stays the same if the checker knows it. When an exception leaves a function, `self` and `Mut` arguments are as they
   were before, unless `then=` says something else. After a call, callers know that the fields that a function never assigns are the same.
 - For the rest, say it for the parts: `ensures(self.stock == old(self.stock) | {sku: n})` changes one key and no other.
 - Before you change a module, find every function that reads or changes the state that the new rule is about, and decide for each what
   the rule means there. Change contracts and tests first, then bodies. Keep the old tests.
+- A request for a new rule is also a request to change the contracts that state the old one. If orders now have discounts, a `total` with
+  `ensures(lambda r: r == sum(self.prices))` is proved and wrong. Test every function that reports on orders after a discount.
+- The contract of an internal function is good enough when it proves what its callers promise. Spend the effort on the functions that others call.
+- Start a function that reports something with a docstring in the words of the request: "Seats that can still be sold", not "Seats minus tickets". Whoever
+  changes the module next has only the file, and has to know what the number means when a new rule changes how it is computed.
 
 ## Integrity
 
 - When you are done, show the person `sibon contracts FILE`, or with `--against REVISION` what you changed in contracts. That is what
   they have to approve. If you were asked to change only code, `--against` must print nothing.
 - Do not weaken a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
-  you were asked to. If you cannot meet a contract, say which one and why.
+  you were asked to. If the request changes a rule, change the clauses that state that rule and keep all others. If you cannot meet a contract, say which one and why.
 - `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.
 
 ## Ordinary Python on either side

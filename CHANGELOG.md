@@ -19,6 +19,8 @@
 - `raises(E)` without `then=` also says that nothing has changed when `E` is raised. A function that leaves something behind says so:
   `raises(E, then=...)`.
 - Callers know that the fields that a function never changes are the same, without a clause. `sibon contracts` prints them.
+- `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions whose names
+  start with `_`, except special methods. `--fn NAME` and `--json` still show them.
 - `sibon check` names the functions without `ensures` and no longer counts them as proved.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`

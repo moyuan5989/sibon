@@ -31,6 +31,7 @@ from sibon.tool.vc.solver import SolverMissing, remembering
 from sibon.tool.vc.verify import ACCEPTED, Report
 
 MAX_FIX_ROUNDS = 200
+MOST_LOOSE = 3                                  # contracts that allow another outcome, in one answer
 
 
 def iter_files(paths: Sequence[str]) -> Iterator[tuple[Path, bool]]:
@@ -293,11 +294,25 @@ def cmd_test(args: argparse.Namespace) -> int:
         for claim, example in outcome.failures:
             print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
             print(f"    {example.call}: {example.what}")
-        if outcome.loose is not None and outcome.span is not None:
-            at = f"{outcome.span.file}:{outcome.span.line}:{outcome.span.col}"
-            print(f"{at}: the contract of {name} allows another outcome\n    {outcome.loose.call}: {outcome.loose.what}")
         print(f"{name}: {summary(outcome)}", file=sys.stderr)
+    if not args.json and not any(o.failures for _, _, o in outcomes):
+        print(loose_text([(n, o) for _, n, o in outcomes if args.fn or not internal(n)]), end="")
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
+
+
+def internal(function: str) -> bool:
+    name = function.rpartition(".")[2]
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def loose_text(outcomes: Sequence[tuple[str, Outcome]]) -> str:
+    """Other outcomes that contracts allow. They say nothing about the code, so failures come first."""
+    found = [(name, o.span, o.loose) for name, o in outcomes if o.loose is not None and o.span is not None]
+    lines = [f"{at.file}:{at.line}:{at.col}: the contract of {name} allows another outcome\n    {loose.call}: {loose.what}"
+             for name, at, loose in found[:MOST_LOOSE]]
+    if len(found) > MOST_LOOSE:
+        lines.append(f"other contracts that allow another outcome: {', '.join(name for name, _, _ in found[MOST_LOOSE:])}; `--fn NAME` shows it")
+    return "".join(f"{line}\n" for line in lines)
 
 
 def summary(outcome: Outcome) -> str:
