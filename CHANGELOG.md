@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0a2 (2026-12-29)
+
+The first version on PyPI.
 
 - Sibon runs on Python 3.12, 3.13 and 3.14 as well as 3.15. Before 3.14 an annotation that uses a later name needs
   `from __future__ import annotations`; `sibon check` reports it (`S408`) and `sibon fix` adds the import.
@@ -70,9 +72,9 @@
 - `sibon test` says how many calls it made if a search ends early, and why.
 - Messages use the names in the source if two modules define the same name.
 
-## 0.2.0a1 (unreleased)
+## 0.2.0a1 (2026-12-28)
 
-First public release. The project was called Adder until 28 December 2026, and older commits use that name.
+First public version, as source only. The project was called Adder until 28 December 2026, and older commits use that name.
 
 - The language is described in the [reference](docs/reference.md). [Known limits](docs/limits.md) lists what is missing.
 - `sibon check` reports errors in syntax, types and ownership. With `--level L3` it also tries to prove contracts, and

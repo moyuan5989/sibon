@@ -1,6 +1,6 @@
 [project]
 name = "sibon"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "Python you can prove"
 readme = "README.md"
 license = "Apache-2.0"

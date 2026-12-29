@@ -50,14 +50,10 @@ $ sibon check seats.py
 
 ## 安装
 
-需要 Python 3.12 或更高版本。Sibon 还没有发布到 PyPI，请从源码安装：
+需要 Python 3.12 或更高版本：
 
 ```sh
-git clone https://github.com/moyuan5989/sibon
-cd sibon
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install .
+pip install --pre sibon
 ```
 
 如果是 ARM 处理器上的 Linux，Z3 求解器的安装包需要 glibc 2.38 以上（Debian 13、Ubuntu 24.04）。

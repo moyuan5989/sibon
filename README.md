@@ -8,8 +8,8 @@ usually show you a call that fails.
 
 The files are ordinary Python. There is no build step, and the rest of your code can import them.
 
-[Installation](#installation) | [Reference](docs/reference.md) | [Examples](examples/README.md) |
-[Limits](docs/limits.md) | [Soundness](docs/soundness.md) | [中文](README.zh.md)
+[Installation](#installation) | [Reference](https://github.com/moyuan5989/sibon/blob/main/docs/reference.md) | [Examples](https://github.com/moyuan5989/sibon/blob/main/examples/README.md) |
+[Limits](https://github.com/moyuan5989/sibon/blob/main/docs/limits.md) | [Soundness](https://github.com/moyuan5989/sibon/blob/main/docs/soundness.md) | [中文](https://github.com/moyuan5989/sibon/blob/main/README.zh.md)
 
 ## Example
 
@@ -54,20 +54,16 @@ invariant, an assertion or a lemma.
 
 ## Installation
 
-You need Python 3.12 or newer. Sibon isn't on PyPI yet, so install it from the source:
+You need Python 3.12 or newer:
 
 ```sh
-git clone https://github.com/moyuan5989/sibon
-cd sibon
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install .
+pip install --pre sibon
 ```
 
 On Linux with an ARM processor, the package of the Z3 solver needs glibc 2.38 or newer (Debian 13, Ubuntu 24.04).
 
 Sibon is experimental. The language will change between versions, and the verifier has accepted false contracts in the
-past. [Soundness](docs/soundness.md) lists what a proof depends on. Don't rely on Sibon for critical code yet.
+past. [Soundness](https://github.com/moyuan5989/sibon/blob/main/docs/soundness.md) lists what a proof depends on. Don't rely on Sibon for critical code yet.
 
 ## Calling it from Python
 
@@ -82,8 +78,8 @@ guarded(rows_needed)(10, 0)     # BrokenContract: requires people >= 0 and per_r
 ```
 
 Sibon code can't open files or sockets itself. Pass services as arguments and write their contracts on the interface, as
-in [`examples/reservations`](examples/reservations). To call a library, wrap it in a function marked `@trusted`, as in
-[`examples/interop`](examples/interop).
+in [`examples/reservations`](https://github.com/moyuan5989/sibon/tree/main/examples/reservations). To call a library, wrap it in a function marked `@trusted`, as in
+[`examples/interop`](https://github.com/moyuan5989/sibon/tree/main/examples/interop).
 
 ## The language
 
@@ -127,4 +123,4 @@ contracts in CPython. Please include the module and the call.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/moyuan5989/sibon/blob/main/LICENSE)
