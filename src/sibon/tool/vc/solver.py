@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
+    BOOL, FALSE, INT, TRUE, Term, app, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 
@@ -56,7 +56,7 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
     the definitions of recursive functions; without them it depends on lemmas.
     """
-    assertions = [*facts, not_(claim)]
+    assertions = [*facts, *_opposite(claim)]
     if before == "unproved":
         assertions = [_unfolded_too(theory, t) for t in assertions]
     if unfold:
@@ -92,6 +92,21 @@ def _unfolded_too(theory: Theory, fact: Term) -> Term:
 def _less(theory: Theory, depth: int, call: Term) -> Term | None:
     name = f"{call.op}.{depth}"
     return Term(name, call.args, call.sort) if call.op.startswith("fn.") and name in theory.functions else None
+
+
+def _opposite(claim: Term) -> list[Term]:
+    """The claim is false, with constants for the values for which it is.
+
+    Z3 would find the constants too, but only afterwards: the terms with them would stay hidden below other quantifiers.
+    """
+    found: list[Term] = []
+    while claim.kind == "forall" or claim.op == "=>" and claim.kind == "app":
+        if claim.kind == "forall":
+            claim = substitute(claim.args[0], {v: app(f"{v.op}@any!{len(found)}", (), v.sort) for v in claim.bound})
+        else:
+            found += conjuncts(claim.args[0])
+            claim = claim.args[1]
+    return [*found, *(not_(p) for p in (claim.args if claim.op == "or" and claim.kind == "app" else (claim,)))]
 
 
 def _mention(theory: Theory, term: Term) -> Term:
