@@ -120,7 +120,7 @@ def invariants(src: SourceFile) -> tuple[Found, ...]:
     """The invariants that are not in the source and that the proofs of a module, or of one that it imports, need."""
     with deep_recursion():
         linked = load_imports(replace(src, found=()))[0]
-        return _needed(src.path, _hashable(packed(linked)))
+        return _needed(src.path, _hashable(packed(linked)))[0]
 
 
 def _hashable(program: Packed) -> _Key:
@@ -129,29 +129,41 @@ def _hashable(program: Packed) -> _Key:
 
 
 @cache
-def _needed(path: str, key: _Key) -> tuple[Found, ...]:
+def _needed(path: str, key: _Key) -> tuple[tuple[Found, ...], frozenset[Found]]:
+    """The invariants, and guesses that some function breaks even if all others hold. Another module cannot change that."""
     linked = unpacked(key)
     src, *imports = [SourceFile(p.path, p.text) for p in parts(linked)]
-    found = tuple(dict.fromkeys(f for part in imports for f in invariants(part)))
+    known = [_needed(part.path, _hashable(packed(load_imports(part)[0]))) for part in imports]
+    found = tuple(dict.fromkeys(f for some, _ in known for f in some))
+    broken = {f for _, some in known for f in some}
 
     reports = [r for r in _all_verified(replace(src, found=found)) if r.verdict not in ACCEPTED and r.verdict != "unsupported"]
     waiting = {r.function for r in reports}
     if not waiting:
-        return found
+        return found, frozenset(broken)
     files = (*imports, src)
     likely = [f for part in files for f in _likely(replace(part, found=())) if f not in found]
     left = {(r.function, o.name) for r in reports for o in r.open if _is_visible(o.goal)}
     renamed = found and any(o.goal.kind == "class invariant" for r in reports for o in r.open)      # the known ones count too
-    for deep in (False, True) if likely else ():
+    for deep in (False, True):
+        likely = [*_unbroken(likely, broken)]
+        if not likely:
+            break
         if deep or renamed:
             left = unproved(_context(replace(src, found=found), deep), waiting, _is_visible, None if renamed else left)
         try:
-            more = _enough(files, found, likely, waiting, left, deep)
+            more = _enough(files, found, likely, broken, waiting, left, deep)
         except Unsupported:                                     # nobody knows what that function does with the objects
-            return found
+            break
         if more:
-            return *found, *more
-    return found
+            return (*found, *more), frozenset(broken)
+    return found, frozenset(broken)
+
+
+def _unbroken(guessed: Sequence[Found], broken: set[Found]) -> tuple[Found, ...]:
+    while not broken.isdisjoint(guessed):
+        guessed = weakened(guessed, broken)
+    return tuple(guessed)
 
 
 def _context(src: SourceFile, deep: bool = False) -> Context:
@@ -164,13 +176,15 @@ def _is_visible(goal: Goal) -> bool:
     return goal.kind != "class invariant" or FOUND not in goal.text
 
 
-def _enough(files: Sequence[SourceFile], known: tuple[Found, ...], likely: Sequence[Found], functions: Collection[str], left: Collection[tuple[str, str]],
-            deep: bool) -> tuple[Found, ...]:
+def _enough(files: Sequence[SourceFile], known: tuple[Found, ...], likely: Sequence[Found], broken: set[Found], functions: Collection[str],
+            left: Collection[tuple[str, str]], deep: bool) -> tuple[Found, ...]:
     """The invariants, among the ones that may hold, that prove some of the goals that are left. Every function in `files` keeps them.
 
     It starts with the facts that a proof uses when everything likely is true, and adds the ones that are needed to keep those.
+    What is not one goes to `broken`.
     """
-    guessed = [*likely]
+    guessed = tuple(likely)
+    kept: dict[Found, set[Found]] = {}                          # with the facts that the proofs use
     while guessed:
         every = (*known, *guessed)
         numbers = {f"{FOUND}{i}": f for i, f in enumerate(every)}
@@ -178,25 +192,32 @@ def _enough(files: Sequence[SourceFile], known: tuple[Found, ...], likely: Seque
         def facts(names: Iterable[str], numbers: Mapping[str, Found] = numbers) -> set[Found]:
             return {numbers[n.rpartition(".")[2]] for n in names if FOUND in n} - {*known}
 
-        helped = evidence(_context(replace(files[-1], found=every), deep), functions, _is_visible, left)
-        chosen = facts(name for _, used in helped.values() if used is not None for name in used)
-        contexts = [_context(replace(part, found=every)) for part in files] if chosen else []
-        kept: set[Found] = set()
-        broken: set[Found] = set()
-        while new := chosen - kept - broken:
-            names = {n for n, f in numbers.items() if f in new}
-            for context in contexts:
+        helped = {key: used for key, (_, used) in evidence(_context(replace(files[-1], found=every), deep), functions, _is_visible, left).items()
+                  if used is not None}
+        left = helped.keys()                                    # with fewer facts there are no more proofs
+        chosen = facts(name for used in helped.values() for name in used)
+        contexts: list[Context] = []
+        kept = {f: used for f, used in kept.items() if used.issubset(guessed)}
+        tried: set[Found] = set()
+        while new := chosen - tried:
+            tried |= new
+            names = {n for n, f in numbers.items() if f in new and f not in kept}
+            if names:
+                kept |= {f: set() for f in new - kept.keys()}
+                contexts = contexts or [_context(replace(part, found=every)) for part in files]
+            for context in contexts if names else ():
                 for goal, used in evidence(context, None, lambda goal: goal.kind == "class invariant" and goal.text.rpartition(".")[2] in names).values():
-                    if used is None:
-                        broken |= facts([goal.text])
-                    else:
-                        chosen |= facts(used)
-            kept |= new
-        if not broken:
+                    for f in facts([goal.text]):
+                        if used is None:
+                            broken.add(f)
+                        else:
+                            kept[f] |= facts(used)
+            chosen |= {used for f in new for used in kept[f]}
+        if broken.isdisjoint(chosen):
             some = tuple(f for f in guessed if f in chosen)
             sound = not any(unproved(_context(replace(part, found=(*known, *some))), None, _is_kept) for part in files)
             return some if sound else ()
-        guessed = [*weakened(guessed, broken)]
+        guessed = _unbroken(guessed, broken)
     return ()
 
 
