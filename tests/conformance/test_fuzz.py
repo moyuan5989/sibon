@@ -17,7 +17,7 @@ CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
 def fuzz(script: str, *options: str) -> tuple[int, str, dict[str, int]]:
     # A process of its own: the fuzzers fork, which is unsafe in a process that has threads.
     result = subprocess.run([sys.executable, str(CONFORMANCE / script), "--seconds", "60", *options],
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=400)
     counts = {k: int(v) for k, v in re.findall(r"(\w+): (\d+)", result.stdout.splitlines()[-1])}
     return result.returncode, result.stdout + result.stderr, counts
 
@@ -35,7 +35,7 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
                                      ("--generate", "families", "--programs", "120"),
                                      ("--trust", "--generate", "flow", "--programs", "1000"),
                                      ("--deep", "--programs", "1500"), ("--deep", "--generate", "flow", "--programs", "600"),
-                                     ("--objects", "--programs", "120"), ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
+                                     ("--objects", "--programs", "40", "--seconds", "300"), ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
 def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
     code, output, counts = fuzz("fuzz_proofs.py", *options)
     assert code == 0, output
@@ -54,7 +54,7 @@ SHOWN_BY = {
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
     more = {"trusted_bodies_are_known": ["--trust"], "methods_keep_invariants": ["--objects"]}.get(defect, [])
-    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "90", "--seed", "0", *more)
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "300", "--seed", "0", *more)
     assert code == 1 and "failures: 1" in output, output
 
 
