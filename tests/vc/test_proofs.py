@@ -165,6 +165,33 @@ def outside_the_precondition(n: int) -> None:
     assert [n for n, r in found.items() if n in ("depth", "<module>") or r.verdict == "proved"] == ["<module>", "depth"]
 
 
+@pytest.mark.parametrize("claim", [
+    "power(3, 12) == 531440", "total((1, 2, 3, 4)) == 11", "is_even(9)", "largest(Fork(Leaf(3), Leaf(8))) == 3", "total((1, 2)) != 3",
+])
+def test_a_wrong_example_is_refuted(claim: str) -> None:
+    text = (ROOT / "conformance/proofs/examples.py").read_text()
+    text += f"\n\n@lemma\ndef wrong() -> None:\n    if SPEC:\n        ensures({claim})\n"
+    assert reports(text)["wrong"].verdict == "refuted"
+
+
+def test_a_definition_without_an_end_is_not_unfolded_forever() -> None:
+    found = reports("""\
+# sibon: 2027
+from sibon import SPEC, ensures, lemma
+
+
+def down(n: int) -> int:
+    return down(n - 1) + 1
+
+
+@lemma
+def wrong() -> None:
+    if SPEC:
+        ensures(down(3) == 4)
+""")
+    assert found["down"].verdict != "proved" and found["wrong"].verdict != "proved"
+
+
 MEASURES = '''\
 # sibon: 2027
 from __future__ import annotations

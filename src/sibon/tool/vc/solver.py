@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.vc.cache import Cache, opened
+from sibon.tool.vc.examples import instances
 from sibon.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
 )
@@ -58,6 +59,8 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     assertions = [*facts, not_(claim)]
     if before == "unproved":
         assertions = [_unfolded_too(theory, t) for t in assertions]
+    if unfold:
+        assertions += instances(theory, assertions, extra)
     assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
