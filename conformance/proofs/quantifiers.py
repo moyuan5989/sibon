@@ -1,6 +1,6 @@
 # sibon: 2027
 """Quantified facts that the solver finds only with suitable patterns: every function is proved."""
-from sibon import SPEC, Mut, decreases, ensures, ghost, invariant, lemma, old, requires
+from sibon import SPEC, Mut, decreases, ensures, ghost, implies, invariant, lemma, old, requires
 
 
 @ghost
@@ -118,3 +118,20 @@ def one_more_name(names: tuple[str, ...], counts: tuple[int, ...], name: str, m:
     if SPEC:
         requires(len(names) == len(counts))
         ensures(chosen(names + (m,), counts + (n,), name) == chosen(names, counts, name) + (n if m == name else 0))
+
+
+def steady_from(xs: list[int], limit: int) -> bool:
+    if SPEC:
+        ensures(lambda r: r == (any(x == limit for x in xs) and all(xs[i + 1] == xs[i] for i in range(len(xs) - 1))))
+    reached = any(xs[i] == limit for i in range(len(xs)))
+    return reached and all(reached and xs[i + 1] == xs[i] for i in range(len(xs) - 1))
+
+
+def rows_match(rows: list[list[int]], wanted: int) -> bool:
+    if SPEC:
+        ensures(lambda r: implies(r, all(row[i + 1] == wanted for row in rows for i in range(len(row) - 1))))
+    known = any(wanted == n for n in range(100))
+    for row in rows:
+        if not all(known and row[i + 1] == wanted for i in range(len(row) - 1)):
+            return False
+    return True

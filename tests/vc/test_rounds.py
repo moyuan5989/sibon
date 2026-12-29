@@ -162,3 +162,48 @@ def test_a_fact_of_one_round_is_not_one_of_all_rounds() -> None:
     src = SourceFile("rounds.py", WRONG)
     assert not check(src)
     assert {r.function for r in prove(src) if r.function != "<module>" and r.verdict != "refuted"} == set()
+
+
+SAME_NAMES = """\
+# sibon: 2027
+from __future__ import annotations
+from sibon import SPEC, ensures, requires
+
+
+def old_way(xs: list[int]) -> bool:
+    if SPEC:
+        requires(len(xs) == 2)
+        ensures(lambda r: not r)
+    b = any(j == 1 for j in range(2))
+    return all(b and xs[i + 1] == 0 for i in range(1))
+
+
+def in_a_round(xs: list[int]) -> bool:
+    if SPEC:
+        requires(len(xs) == 2 and xs[1] == 0)
+        ensures(lambda r: r)
+    b = any(j == 1 for j in range(2))
+    for k in range(1):
+        if not all(b and i in {0} and xs[i + 1] == xs[k + 1] for i in range(1)):
+            return True
+    return False
+
+
+def earlier(xs: list[int]) -> bool:
+    if SPEC:
+        requires(len(xs) == 2 and xs[1] == 0)
+        ensures(lambda r: r)
+    b = any(j == 1 for j in range(2))
+    for k in range(2):
+        if k == 1:
+            return False
+        if not all(b and i in {0} and xs[i + 1] == xs[k + 1] for i in range(1)):
+            return True
+    return True
+"""
+
+
+def test_quantifiers_with_the_same_variable_are_kept_apart() -> None:
+    src = SourceFile("names.py", SAME_NAMES)
+    assert not check(src)
+    assert {r.function: r.verdict for r in prove(src) if r.function != "<module>"} == dict.fromkeys(("old_way", "in_a_round", "earlier"), "refuted")

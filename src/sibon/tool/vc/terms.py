@@ -302,6 +302,15 @@ def _renamed(t: Term, names: dict[Term, Term]) -> Term:
     return Term(t.op, (substitute(t.args[0], names),), t.sort, t.kind, tuple(names.get(v, v) for v in t.bound), patterns)
 
 
+def apart(term: Term, names: Iterable[Term]) -> Term:
+    """The term, where no quantifier binds one of these variables again."""
+    outer = frozenset(names)
+    if not any(outer.intersection(t.bound) for t in subterms([term])):
+        return term
+    taken = outer.union(subterms([term]))
+    return rewrite(term, lambda t: _renamed(t, {v: _unused(v, taken) for v in t.bound if v in outer}) if outer.intersection(t.bound) else None)
+
+
 def _unused(v: Term, taken: frozenset[Term]) -> Term:
     return next(new for i in count(1) if (new := var(f"{v.op}.{i}", v.sort)) not in taken)
 
