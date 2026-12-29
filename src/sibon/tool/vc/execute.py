@@ -1936,6 +1936,13 @@ class Executor:
     def while_loop(self, stmt: ir.While) -> None:
         invariants, measure, proof = self.loop_formulas(stmt.ghost)
         started: list[Term] = []
+        first: list[Term] = []
+
+        def sizes() -> list[Term]:
+            """The measure here, if it says the same at every point of the loop where the variables are the same."""
+            known = self.context.counter
+            found = [self.context.weight(self.meaning(f, self.now.env)) for f in measure]
+            return found if known == self.context.counter and all(n.startswith("%") for n in assigned(stmt.test)) else []
 
         def round_() -> State | None:
             self.block(stmt.test)
@@ -1952,6 +1959,8 @@ class Executor:
             return head.branch(not_(test))
 
         def at(state: State, point: str) -> State:
+            if point == "head" and first and (now := sizes()):         # every round makes it smaller, or there was none
+                return state.knowing(or_((and_(eq(a, b) for a, b in zip(now, first, strict=True)), lexicographic(now, first))))
             if point == "end":
                 if not measure:
                     self.missing("termination", stmt.span, "the loop needs `decreases(...)`")
@@ -1963,6 +1972,7 @@ class Executor:
                     self.prove("termination", lexicographic(ended, started), stmt.span, "the loop ends: `decreases(...)` gets smaller")
             return state
 
+        first.extend(sizes())
         self.loop(stmt, invariants, round_, at)
 
     def for_loop(self, stmt: ir.For) -> None:

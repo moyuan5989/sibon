@@ -224,3 +224,25 @@ def merge(a: tuple[int, ...], b: tuple[int, ...]) -> list[int]:
             out.append(b[j])
             j += 1
     return out
+
+
+def common_divisor(a: int, b: int) -> int:
+    """The inner loops make `a` and `b` smaller, which is what the outer one needs."""
+    if SPEC:
+        requires(a >= 1 and b >= 1)
+        ensures(lambda r: r >= 1)
+    while a != b:
+        if SPEC:
+            invariant(a >= 1 and b >= 1)
+            decreases(a + b)
+        while a > b:
+            if SPEC:
+                invariant(a >= 1)
+                decreases(a)
+            a -= b
+        while b > a:
+            if SPEC:
+                invariant(b >= 1)
+                decreases(b)
+            b -= a
+    return a
