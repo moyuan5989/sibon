@@ -266,6 +266,12 @@ def body_after_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
     return body[1:] if has_docstring(body) else body
 
 
+def is_rule(name: str, node: FunctionNode) -> bool:
+    """Whether a function outside classes only asserts something. It changes nothing that a caller waits for."""
+    return "." not in name and isinstance(node.returns, ast.Constant) and node.returns.value is None \
+        and any(isinstance(n, ast.Assert) for n in ast.walk(node))
+
+
 def contract_block(node: FunctionNode) -> ast.If | None:
     return _with_clauses(body_after_docstring(node.body), CONTRACT_CLAUSES)
 

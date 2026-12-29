@@ -374,6 +374,9 @@ A `raise` statement needs no declaration. The checker finds out which exceptions
 
 A function without parameters, such as an example or a test, does not pass on what its calls raise: an exception there is an error.
 
+A rule is a function outside classes that returns nothing and has an `assert`. An exception that leaves it without a `raises` clause says
+nothing about its `Mut` arguments: earlier calls in the rule may have changed them.
+
 A `raises` clause is a promise about an exception, for example when it is raised. Callers have to deal with it: they handle the exception, prove
 that it is not raised, or declare it too. With or without a clause, nothing has changed when an exception is raised.
 

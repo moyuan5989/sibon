@@ -22,6 +22,7 @@
 - `sibon check` and `sibon test` also run methods on objects that the constructor and other methods made, and show the calls that lead to an error:
   `rota = Rota(); rota.employee('a', set()); ...`. If there are none, they ask for an `@invariant`.
 - A `raise` statement needs no `raises` clause any more. `sibon check` and `sibon contracts` list the exceptions that leave a function without one.
+  They may leave a rule, a function that returns nothing and has an `assert`, between two changes.
   Operations such as `d[k]` still need a proof, a handler or a clause.
 - Callers know what a function without `ensures` and without loops does to its arguments. Rules about several operations, such as
   "cancelling undoes a reservation", need no contracts: write them as functions with `assert`.

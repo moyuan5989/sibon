@@ -241,3 +241,43 @@ def test_names_of_imported_exceptions(tmp_path: Path) -> None:
     file = tmp_path / "two.py"
     (note,) = effects(SourceFile(str(file), file.read_text())).values()
     assert note.startswith("can raise ") and "Bad" in note and "_" not in note, note
+
+
+def test_an_exception_can_leave_a_rule_between_two_changes() -> None:
+    text = """
+def put(d: Mut[dict[str, int]], k: str) -> None:
+    if k in d:
+        raise AppError()
+    d[k] = 0
+
+
+def rule(d: Mut[dict[str, int]], k: str, l: str) -> None:
+    put(d, k)
+    put(d, l)
+    assert k != l and l in d
+
+
+def procedure(d: Mut[dict[str, int]], k: str, l: str) -> None:
+    put(d, k)
+    put(d, l)
+
+
+def caller(d: Mut[dict[str, int]], k: str) -> None:
+    n = len(d)
+    try:
+        rule(d, k, k)
+    except AppError:
+        assert len(d) == n
+
+
+def careful(d: Mut[dict[str, int]], k: str) -> None:
+    n = len(d)
+    try:
+        put(d, k)
+    except AppError:
+        assert len(d) == n
+"""
+    found = {name: verdict for name, (verdict, *_) in proofs(text).items() if name not in ("<module>", "find")}
+    assert found == {"put": "proved", "rule": "proved", "procedure": "refuted", "caller": "refuted", "careful": "proved"}
+    failing = {name for name, outcome in run_contracts(SourceFile("program.py", START + text)).items() if outcome.failures}
+    assert failing == {"procedure", "caller"}

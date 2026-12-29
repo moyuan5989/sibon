@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from sibon.tool.bir import ir
 from sibon.tool.bir.lower import Lowerer
-from sibon.tool.surface.blocks import contract_block
+from sibon.tool.surface.blocks import contract_block, is_rule
 from sibon.tool.types.symbols import REFINING, Function, Module, int_literal, literal_value
 from sibon.tool.types.ty import DictOf, MapView, Record, SetOf, TupleFix, Ty, Union, element, runtime_class
 from sibon.tool.vc.terms import INT, Term, Unsupported, and_, eq, implies, num, or_, quantify, var
@@ -47,6 +47,7 @@ def contract_of(fn: Function, lowerer: Lowerer) -> Contract:
             return lowerer.formula(expr.body, names | {args[0].arg: RESULT})
         return lowerer.formula(expr, names)
 
+    anything = lowerer.formula(ast.copy_location(ast.Constant(True), fn.node), names) if is_rule(fn.name, fn.node) else None
     block = contract_block(fn.node)
     found = clauses(block.body) if block is not None else []
     return Contract(
@@ -54,7 +55,7 @@ def contract_of(fn: Function, lowerer: Lowerer) -> Contract:
         tuple(predicate(c.args[0]) for n, c in found if n == "ensures"),
         tuple(Raises(ast.unparse(c.args[0]), lowerer.formula(c.args[1], names) if len(c.args) > 1 else None,
                      predicate(c.keywords[0].value) if c.keywords else None) for n, c in found if n == "raises")
-        + tuple(Raises(e, None, None, exact=True) for e in fn.escapes),
+        + tuple(Raises(e, None, anything, exact=True) for e in fn.escapes),
         tuple(lowerer.formula(a, names) for n, c in found if n == "decreases" for a in c.args))
 
 
