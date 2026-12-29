@@ -273,13 +273,18 @@ def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
 
 
 def substitute(term: Term, mapping: dict[Term, Term]) -> Term:
-    """Replace subterms. A quantifier whose variable is free in one of the new terms gets another variable."""
+    """Replace subterms. A quantifier whose variable is free in one of the new terms gets another variable.
+
+    A variable that a quantifier binds again is another one inside it, and stays.
+    """
     done: dict[Term, Term] = {}
     free = frozenset(v for new in mapping.values() for v in variables(new))
 
     def visit(t: Term) -> Term:
         if t in mapping or not t.args:
             return mapping.get(t, t)
+        if not mapping.keys().isdisjoint(t.bound):
+            return substitute(t, {old: new for old, new in mapping.items() if old not in t.bound})
         if not free.isdisjoint(t.bound):
             taken = free | frozenset(subterms([t]))
             return visit(_renamed(t, {v: _unused(v, taken) for v in t.bound if v in free}))

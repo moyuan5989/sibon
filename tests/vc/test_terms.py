@@ -20,3 +20,9 @@ def test_nested_quantifiers_with_the_same_name() -> None:
 def test_other_quantifiers_stay_as_they_are() -> None:
     term = quantify("exists", [k], eq(x, k))
     assert substitute(term, {x: y}) == quantify("exists", [k], eq(y, k))
+
+
+def test_a_variable_that_is_bound_again_stays() -> None:
+    inner = quantify("forall", [x], eq(x, k))
+    assert substitute(inner, {x: y}) == inner
+    assert substitute(inner, {x: y, k: y}) == quantify("forall", [x], eq(x, y))
