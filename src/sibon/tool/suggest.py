@@ -168,6 +168,7 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
     """Clauses that hold and with which more is proved about a function that no run breaks."""
     end = time.monotonic() + SECONDS
     rounds = 0
+    hopeless = False                            # no goal is proved although all guesses are assumed, so fewer of them do not help either
 
     def late(most: int = ROUNDS) -> bool:
         return rounds >= most if effort.counted else time.monotonic() > end
@@ -187,7 +188,7 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
 
     def proofs(kept: Sequence[_Guess]) -> tuple[set[_Key], list[_Guess]]:
         """The goals of the function that are open, and the guesses that are proved."""
-        nonlocal rounds
+        nonlocal rounds, hopeless
         rounds += 1
         text, lines = _with(base, kept)
 
@@ -208,6 +209,8 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
             failed.add(id(max(hard, key=lambda g: len(g.suggestion.clause))))
         left = {_key(o.goal, moved(lines.before(o.goal.span.line)))
                 for r in found for o in r.open if r.function == report.function and lines.of(o.goal) is None}
+        certain = {_key(o.goal, moved(lines.before(o.goal.span.line))) for r in found for o in r.open if r.function == report.function and o.status == "unproved"}
+        hopeless = written.keys() <= certain
         return left, [g for g in kept if id(g) not in failed]
 
     while guesses:                              # the ones that mean nothing here
@@ -227,6 +230,8 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         if not guesses or late(effort.rounds if left else ROUNDS):      # with no goal open, only the guesses are in question
             return nothing
         left, held = proofs(guesses)
+        if hopeless:
+            return nothing
         if len(held) == len(guesses):
             break
         if effort.counted and left and rounds > 2 * FIRST:         # no proof, so this is not worth more time
