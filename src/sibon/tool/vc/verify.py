@@ -254,9 +254,10 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
-def unproved(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool]) -> set[tuple[str, str]]:
+def unproved(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool],
+             among: Collection[tuple[str, str]] | None = None) -> set[tuple[str, str]]:
     """The functions and the names of their goals that the solver does not prove."""
-    found = _chosen(context, only, wanted)
+    found = {key: goal for key, goal in _chosen(context, only, wanted).items() if among is None or key in among}
     return {key for key, answer in zip(found, _answers(context, [*found.values()]), strict=True) if answer != "proved"}
 
 

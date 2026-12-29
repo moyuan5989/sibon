@@ -5,7 +5,7 @@ gives the instances of the definitions that it used. An error there could make t
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from sibon.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, add, and_, compare, eq, implies, ite, mul, not_, num, or_, rewrite, sub, substitute, subterms, truth,

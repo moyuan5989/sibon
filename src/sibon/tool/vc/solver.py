@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, FALSE, INT, TRUE, Printer, Term, app, conjuncts, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, value_of, variables,
+    BOOL, INT, Printer, Term, app, conjuncts, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 

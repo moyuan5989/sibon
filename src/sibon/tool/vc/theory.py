@@ -16,7 +16,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, uses, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, uses, value_of, var,
 )
 
 TEXT = "Str"
@@ -83,7 +83,7 @@ _BASIC = frozenset({
 
 
 def symbols_of(terms: Iterable[Term]) -> frozenset[str]:
-    return frozenset(t.op for t in subterms(terms) if t.kind == "app")
+    return frozenset(name for t in terms for name in uses(t).symbols)
 
 
 class Theory:
@@ -809,13 +809,12 @@ class Theory:
                                 # The sets are complete with their last symbol, so the order of `known` is final for them.
                                 order = sorted((known[n] for n in needs), reverse=True)
                                 added[s, i] = min(added.get((s, i), order), order)
-            batch = [(s, i) for s, i in sorted(added, key=lambda at: (added[at], at))
-                     if (unfold or not (axiom := sources[s].axioms[i]).unfolds) and (late or not sources[s].axioms[i].late)]
-            if not batch:
+            batch = [sources[s].axioms[i] for s, i in sorted(added, key=lambda at: (added[at], at))]
+            found = [a for a in batch if (unfold or not a.unfolds) and (late or not a.late)]
+            if not found:
                 return chosen, frozenset(known)
             done.update(added)
             added = {}
-            found = [sources[s].axioms[i] for s, i in batch]
             chosen += found
             waiting = [a.formula for a in found]
 

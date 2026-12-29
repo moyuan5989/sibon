@@ -105,7 +105,8 @@ def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = Fa
 
 
 def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False) -> list[Report]:
-    reports = look_inside(linked, typed, refute(linked, typed, verify(linked, typed, only)), _waiting)
+    first = _all_verified(src) if only is None else verify(linked, typed, only)
+    reports = look_inside(linked, typed, refute(linked, typed, first), _waiting)
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred and not r.open}
@@ -133,16 +134,17 @@ def _needed(path: str, key: _Key) -> tuple[Found, ...]:
     src, *imports = [SourceFile(p.path, p.text) for p in parts(linked)]
     found = tuple(dict.fromkeys(f for part in imports for f in invariants(part)))
 
-    def verified(more: Sequence[Found], only: Collection[str] | None) -> list[Report]:
-        return _verified(replace(src, found=(*found, *more)), only)
-
-    waiting = {r.function for r in verified((), None) if r.verdict not in ACCEPTED and r.verdict != "unsupported"}
+    reports = [r for r in _all_verified(replace(src, found=found)) if r.verdict not in ACCEPTED and r.verdict != "unsupported"]
+    waiting = {r.function for r in reports}
     if not waiting:
         return found
     files = (*imports, src)
     likely = [f for part in files for f in _likely(replace(part, found=())) if f not in found]
+    left = {(r.function, o.name) for r in reports for o in r.open if _is_visible(o.goal)}
+    renamed = found and any(o.goal.kind == "class invariant" for r in reports for o in r.open)      # the known ones count too
     for deep in (False, True) if likely else ():
-        left = unproved(_context(replace(src, found=found), deep), waiting, _is_visible)
+        if deep or renamed:
+            left = unproved(_context(replace(src, found=found), deep), waiting, _is_visible, None if renamed else left)
         try:
             more = _enough(files, found, likely, waiting, left, deep)
         except Unsupported:                                     # nobody knows what that function does with the objects
@@ -273,6 +275,18 @@ def _definitions(typed: TypedModule) -> set[str]:
 def _without(report: Report, proved: Collection[str]) -> Report:
     left = [(n, at) for n, at in zip(report.relies_on, report.defined_at, strict=True) if n not in proved and FOUND not in n]
     return replace(report, relies_on=tuple(n for n, _ in left), defined_at=tuple(at for _, at in left))
+
+
+def _all_verified(src: SourceFile) -> list[Report]:
+    """The first attempt at all functions of a module. The search for invariants and `prove` both need it."""
+    linked = load_imports(src)[0]
+    return [*_verified_once(src.path, _hashable(packed(linked)))]
+
+
+@cache
+def _verified_once(path: str, key: _Key) -> tuple[Report, ...]:
+    linked = unpacked(key)
+    return tuple(verify(linked, check_types(linked), None))
 
 
 def _verified(src: SourceFile, only: Collection[str] | None) -> list[Report]:
