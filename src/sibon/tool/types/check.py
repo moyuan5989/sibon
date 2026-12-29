@@ -176,6 +176,7 @@ class Checker(Expressions):
         self._check_instances()
         self._check_function_value_cycles()
         self._check_trusted_contracts()
+        self._check_invariants()
 
     def _check_instances(self) -> None:
         """An instance is as correct as the generic function, unless the types that it is for do not fit there."""
@@ -301,6 +302,12 @@ class Checker(Expressions):
         for fn in self.module.functions.values():
             if fn.trusted and fn.name in self._reachable(fn.name):
                 self.report("S428", fn.node, f"the contract of `{fn.name}` can call `{fn.name}`")
+
+    def _check_invariants(self) -> None:
+        """Python has to know whether an object that it makes is one of its class, and it cannot decide every `forall`."""
+        for method in (m for record in self.module.records.values() for m in record.invariants):
+            for name in sorted({method.name, *self._reachable(method.name)} & self.unbounded.keys()):
+                self.reporter.later(self.unbounded[name], "`forall` and `exists` in a class invariant")
 
     def _reachable(self, function: str) -> set[str]:
         found: set[str] = set()

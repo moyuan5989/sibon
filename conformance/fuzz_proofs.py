@@ -74,7 +74,7 @@ class Mutator:
 
     def change(self) -> None:
         actions = (self.operator, self.operator, self.number, self.name, self.expression, self.delete, self.delete,
-                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.arguments, self.pattern, self.leave, self.wrap, self.bounds, self.simplify)
+                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.arguments, self.pattern, self.leave, self.wrap, self.bounds, self.simplify, self.unbound)
         for _ in range(20):
             if self.rng.choice(actions)():
                 return
@@ -241,6 +241,23 @@ class Mutator:
         node.op, node.right = ast.Add(), ast.Constant(0)
         return True
 
+    def unbound(self) -> bool:
+        """`all(P for x in xs)` as `forall(int, lambda x: implies(x in xs, P))`, and `any` as `exists`."""
+        found = [(n, n.args[0].generators[0], n.args[0].elt) for n in self.nodes(ast.Call)
+                 if isinstance(n.func, ast.Name) and n.func.id in ("all", "any") and len(n.args) == 1 and isinstance(n.args[0], ast.GeneratorExp)]
+        plain = [(n, g.target.id, g.iter, elt) for n, g, elt in found
+                 if len(cast(ast.GeneratorExp, n.args[0]).generators) == 1 and not g.ifs and isinstance(g.target, ast.Name)]
+        chosen = self.pick(plain)
+        if chosen is None:
+            return False
+        call, name, source, claim = chosen
+        inside = ast.Compare(ast.Name(name, ast.Load()), [ast.In()], [source])
+        every = isinstance(call.func, ast.Name) and call.func.id == "all"
+        body = ast.Call(ast.Name("implies", ast.Load()), [inside, claim], []) if every else ast.BoolOp(ast.And(), [inside, claim])
+        call.func = ast.Name("forall" if every else "exists", ast.Load())
+        call.args = [ast.Name("int", ast.Load()), ast.Lambda(ast.arguments([], [ast.arg(name)], None, [], [], None, []), body)]
+        return True
+
     def bounds(self) -> bool:
         node = self.pick([n for n in self.nodes(ast.Subscript) if not isinstance(n.slice, ast.Slice)])
         sliced = self.pick(self.nodes(ast.Slice))
@@ -284,6 +301,11 @@ def mutant(rng: random.Random) -> tuple[str, str]:
     name, function = rng.choice(functions_of(tree))
     for _ in range(rng.choice((1, 1, 2, 3))):
         Mutator(function, rng).change()
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} & {"forall", "exists", "implies"}
+    imported = {a.name for n in tree.body if isinstance(n, ast.ImportFrom) for a in n.names}
+    if names - imported:
+        place = max(i for i, n in enumerate(tree.body) if isinstance(n, ast.ImportFrom)) + 1
+        tree.body.insert(place, ast.ImportFrom("sibon", [ast.alias(n) for n in sorted(names - imported)], 0))
     # Every class that inherits the method has a copy, and one that overrides it has its contract.
     heirs = [f"{c.node.name}.{function.name}" for b in classes_of(tree)[0].values() if b.methods.get(function.name) is function for c in b.family]
     return rng.choice(heirs or [name]), "# sibon: 2027\n" + ast.unparse(ast.fix_missing_locations(tree)) + "\n"
@@ -365,7 +387,7 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
     """Run the function on random arguments. The first thing that is wrong, and the number of runs.
 
     If some goals are open, a run may fail, but the first thing that goes wrong must break one of those. In a recursive
-    function that can happen in an inner call, which only a run of its own shows.
+    function that can happen in an inner call, which only a run of its own shows. It can also be a `forall` that Python cannot decide.
     """
     src = SourceFile("program.py", text)
     typed = check_types(src)
@@ -382,7 +404,7 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
     induction = typed.module.everything[name].lemma           # its proof uses the lemma, so an open goal can break any other
 
     def expected(failure: Failure | None) -> bool:
-        return failure is None or bool(open_ and (induction or open_ & set(failure.broken(claims))))
+        return failure is None or bool(open_ and (induction or program.monitor.undecided or open_ & set(failure.broken(claims))))
 
     for _ in range(RUNS * 3):
         args = [values.random(h, rng) for h in program.watching.hints]

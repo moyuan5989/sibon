@@ -137,12 +137,14 @@ def implies(antecedent: bool, consequent: bool, /) -> bool:
 
 
 def forall[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:
-    """Unbounded universal quantifier. Not executable; prefer ``all(... for ...)`` when bounded."""
+    """Whether the predicate holds for all values of a type: ``forall(int, lambda n: ...)``. Prefer ``all(... for ...)`` for a range or a
+    collection: Python can evaluate it, and for this one it can only find counterexamples."""
     _spec_only("forall")
 
 
 def exists[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:
-    """Unbounded existential quantifier. Not executable; prefer ``any(... for ...)`` when bounded."""
+    """Whether the predicate holds for some value of a type: ``exists(int, lambda k: n == 2 * k)``. Prefer ``any(... for ...)`` for a range or
+    a collection."""
     _spec_only("exists")
 
 

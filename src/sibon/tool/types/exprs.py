@@ -80,6 +80,7 @@ class Expressions:
         self.module = collector.module
         self.reporter = reporter
         self.expr_types: dict[ast.expr, Ty] = {}
+        self.unbounded: dict[str, ast.Call] = {}                # a `forall` or `exists` of a function
         self.meant: dict[ast.AST, ast.AST] = {}                     # what properties and operators on objects of a class stand for
         self.tests: dict[ast.AST, ast.AST] = {}                     # what a value stands for as a condition
         self.settled: dict[ast.expr, Ty] = {}                       # types of expressions that have just been checked
@@ -1332,7 +1333,7 @@ class Expressions:
         elif self.module.vocabulary.get(name) in ("old", "done", "calls", "implies"):
             return self._specification_call(expr, name)
         elif self.module.vocabulary.get(name) in ("forall", "exists"):
-            self.reporter.later(expr, f"`{self.module.vocabulary[name]}`")
+            return self._everything(expr)
         elif name not in self.module.unsupported:
             self.infer(func)
         self._infer_arguments(expr)
@@ -2133,6 +2134,20 @@ class Expressions:
                                       + (f", so here it is {known}" if known else "; there is no such loop here"))
         elem = self.iterable(arg)
         return STR if self.expr_types.get(arg) == STR else TupleOf(elem)
+
+    def _everything(self, expr: ast.Call) -> Ty:
+        """`forall(T, lambda x: P)` and `exists(T, lambda x: P)`"""
+        if not self.arguments(expr, 2, 2):
+            return BOOL
+        kind, claim = expr.args
+        ty = self.annotations.quantified_type(kind)
+        if not isinstance(claim, ast.Lambda):
+            self.report("S424", claim, "write the claim as a lambda: `forall(int, lambda n: ...)`")
+            return BOOL
+        self.expr_types[kind] = ty
+        self.unbounded.setdefault(self.function_name, expr)
+        self.function_value(claim, [ty], BOOL)
+        return BOOL
 
     def _history(self, arg: ast.expr) -> Ty:
         """`calls(warehouse.dispatch)`"""

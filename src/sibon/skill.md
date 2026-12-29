@@ -165,6 +165,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - What a round of a `for` loop finds out about values that the loop does not change holds for all finished rounds, without
   an invariant. To prove `all(P(k) for k in range(n))`, write `for k in range(n):` in `if SPEC:`, with a lemma call or
   `assert P(k)` as its body.
+- `forall(int, lambda n: P)` and `exists(int, lambda n: P)` go over all values of a type, only in specifications. Runs can refute a
+  `forall` but not confirm it, so prefer `all` and `any` where a range or a collection will do.
 - A recursive function needs `decreases` only if its arguments do not get smaller: subtrees, `xs[1:]` and `n - 1` are recognized. `decreases(x)` also takes a tree, a list or a text, and then counts its parts.
 - In `for i in range(n)`, and in `for i, x in enumerate(xs)`, invariants can use `i`: it is the number of the coming
   round, so it is `n` when the loop ends. Write `invariant(0 <= i <= n)`, not `i < n`. Every other loop variable has no

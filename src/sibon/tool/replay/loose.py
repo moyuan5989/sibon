@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from sibon.tool.replay.contract import Clause, literal, shown
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped, Stop
-from sibon.tool.replay.values import NoValues, Values, capability_of, conforms, maker
+from sibon.tool.replay.values import NoValues, Undecided, Values, capability_of, conforms, maker
 
 OTHERS = 60                                     # outcomes to try after a run
 STEPS = 20_000                                  # to evaluate the contract for one of them
@@ -112,7 +112,7 @@ class Loose:
         try:
             return all(map(conforms, now, contract.hints)) and (isinstance(value, Exception) or conforms(value, contract.result)) \
                 and all(c.holds(before, *now, value) for c in clauses) and not monitor.failures and len(self.program.stand_ins.given) == answers
-        except (Exception, Stop):                               # a clause that is not defined allows nothing
+        except (Exception, Stop, Undecided):                    # a clause that is not defined allows nothing
             return False
         finally:
             monitor.running = False

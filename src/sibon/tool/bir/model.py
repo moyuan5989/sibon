@@ -281,6 +281,8 @@ class Interpreter:
                 return list(zip(*columns, strict=True))
             case ir.Reversed(inner):
                 return self.iterate(inner, env)[::-1]
+            case ir.Everything():
+                raise OutOfFuel
 
     def bind(self, target: ir.Target, value: Any, env: Env) -> None:
         match target:

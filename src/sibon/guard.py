@@ -21,7 +21,7 @@ from sibon import Mut, Own, clone
 from sibon.errors import BrokenContract
 from sibon.tool.replay.contract import Contract, shown
 from sibon.tool.replay.origin import Runnable, origin
-from sibon.tool.replay.values import broken, capability_of, confusable, conforms, field_hints, is_record, methods_of, type_arguments
+from sibon.tool.replay.values import Undecided, broken, capability_of, confusable, conforms, field_hints, is_record, methods_of, type_arguments
 
 
 __all__ = ["BrokenContract", "guarded"]
@@ -75,18 +75,27 @@ def _checked(capability: type) -> Callable[[Any], Any]:
         def wrong(values: Sequence[Any], what: str) -> BrokenContract:
             return BrokenContract(f"{contract.brief(values)} {what}, which its contract does not allow")
 
+        def unclear(values: Sequence[Any], what: str) -> BrokenContract:
+            return BrokenContract(f"{contract.brief(values)} {what}, and no run can decide whether its contract allows that")
+
         def returned(values: Sequence[Any], result: Any) -> Any:
-            missed = any(r.condition is not None and r.condition.holds(values, *values, None) for r in contract.raises)
-            if missed or not conforms(result, contract.result) or not all(c.holds(values, *values, result) for c in contract.ensures):
-                raise wrong(values, f"returned {shown(result)}")
+            try:
+                missed = any(r.condition is not None and r.condition.holds(values, *values, None) for r in contract.raises)
+                if missed or not conforms(result, contract.result) or not all(c.holds(values, *values, result) for c in contract.ensures):
+                    raise wrong(values, f"returned {shown(result)}")
+            except Undecided:
+                raise unclear(values, f"returned {shown(result)}") from None
             return result
 
         def raised(values: Sequence[Any], error: Exception) -> None:
-            declared = [r for r in contract.raises if isinstance(error, r.exception)
-                        and _alike(type(error), r.exception)
-                        and (r.condition is None or r.condition.holds(values, *values, None))]
-            if broken(error) is not None or not declared or any(r.then and not r.then.holds(values, *values, error) for r in declared):
-                raise wrong(values, f"raised {shown(error)}") from error
+            try:
+                declared = [r for r in contract.raises if isinstance(error, r.exception)
+                            and _alike(type(error), r.exception)
+                            and (r.condition is None or r.condition.holds(values, *values, None))]
+                if broken(error) is not None or not declared or any(r.then and not r.then.holds(values, *values, error) for r in declared):
+                    raise wrong(values, f"raised {shown(error)}") from error
+            except Undecided:
+                raise unclear(values, f"raised {shown(error)}") from error
 
         def call(this: Any, *args: Any, **keywords: Any) -> Any:
             values, bound = bind(this, args, keywords)
@@ -153,6 +162,8 @@ def _problem(contract: Contract, values: Sequence[Any]) -> tuple[str | None, Exc
     for clause in contract.requires:
         try:
             holds = clause.holds(values, *values, None)
+        except Undecided:
+            return f"requires {clause.text}, which no run can decide", None
         except Exception as error:
             return f"requires {clause.text}, which cannot be evaluated", error
         if not holds:

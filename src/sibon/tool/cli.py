@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
@@ -232,6 +233,8 @@ def proof_text(report: Report) -> str:
     elif report.tried and report.verdict in ("unproved", "unknown"):
         lines.append(f"{at}: {report.tried} runs of {report.function} broke nothing; an invariant or a contract may be too weak"
                      "; `--suggest` looks for what is missing")
+        if any(re.search(r"\b(forall|exists)\(", o.goal.text) for o in report.open):
+            lines.append(f"{at}: a run tries only some values for `forall` and `exists`, so it can leave open whether they hold")
     if report.verdict == "proved" and report.relies_on:
         lines.append(f"{at}: {report.function} is proved if these functions are: {', '.join(report.relies_on)}")
     lines += [f"{s.file}:{s.line}:{s.col}: {report.function} relies on this assumption" for s in report.assumed]

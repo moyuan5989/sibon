@@ -142,7 +142,13 @@ class Reversed:
     source: Iterator
 
 
-type Iterator = Elements | Range | Enumerate | Zip | Reversed
+@dataclass(frozen=True, slots=True)
+class Everything:
+    """All values of a type, for `forall` and `exists`. Nothing can go through them one by one."""
+    ty: Ty
+
+
+type Iterator = Elements | Range | Enumerate | Zip | Reversed | Everything
 
 
 def operands(source: Iterator) -> Generator[Arg]:
@@ -159,6 +165,8 @@ def operands(source: Iterator) -> Generator[Arg]:
                 yield from operands(inner)
         case Reversed(inner):
             yield from operands(inner)
+        case Everything():
+            pass
 
 
 def borrowed(args: Iterable[Arg]) -> Generator[Use]:

@@ -21,9 +21,9 @@ from typing import Any, NoReturn
 from sibon import Call, aio, calls
 from sibon.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
 from sibon.tool.replay.failure import Claim, Failure, contains
-from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, Instrument, functions, reading
+from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, reading
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Values, broken, capability_of, conforms, data_class, field_hints, item, weight
+from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, field_hints, item, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import parse
 from sibon.tool.surface.names import ERRORS
@@ -193,6 +193,7 @@ class Monitor:
 
     def begin(self, steps: int) -> None:
         self.failures: list[Failure] = []
+        self.undecided = False                                  # whether Python could not tell if a clause holds
         self.steps = steps
         self.made: list[tuple[Any, str, Call[*tuple[Any, ...], Any]]] = []     # the calls of capabilities, in their order
         self.program.stand_ins.begin()
@@ -221,6 +222,9 @@ class Monitor:
             value = holds()
         except LIMITS:
             raise
+        except Undecided:
+            self.undecided = True
+            return
         except Exception as error:
             self.undefined(error)
             return
@@ -447,6 +451,7 @@ class Program:
         self.namespace[MONITOR] = self.monitor
         self.namespace[NEW] = data_class
         self.namespace[ITEM] = item
+        self.namespace[QUANTIFIER] = Quantifiers(values or Values())
         self.codes: frozenset[CodeType] = frozenset()           # nothing is checked while the module is imported
         exec(compile(ast.fix_missing_locations(tree), src.path, "exec"), self.namespace)
         for name_, value in [*self.namespace.items()]:
@@ -553,6 +558,9 @@ class Program:
         except NoAnswer as error:
             if not self.monitor.failures:
                 raise Skipped from error
+        except Undecided as error:                              # what comes after it is not judged
+            if not self.monitor.failures:
+                raise Skipped from error
         except Stop:
             pass
         finally:
@@ -570,6 +578,8 @@ class Program:
             expected = [r for r in contract.raises if r.condition is None or r.condition.holds(before, *before, None)]
         except (Skipped, *LIMITS):
             raise
+        except Undecided as error:
+            raise Skipped from error
         except Exception as error:
             monitor.undefined(error)
             return
@@ -639,6 +649,9 @@ class Program:
             holds = clause.holds(before, *now, value)
         except LIMITS:
             raise
+        except Undecided:
+            self.monitor.undecided = True
+            return
         except Exception as error:
             self.monitor.undefined(error)
             return

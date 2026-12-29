@@ -43,8 +43,8 @@ INSTEAD = {
     "`Iterator`": "return a list",
     "`Final`": "a constant of the module needs no annotation",
     "`Set`": "take a `frozenset`, or a `set` that the function only reads",
-    "`forall`": "use `all(... for x in ...)` over a range or a collection",
-    "`exists`": "use `any(... for x in ...)` over a range or a collection",
+    "`forall` over a type parameter, functions or capabilities": "use `all(... for x in ...)` over a collection",
+    "`forall` and `exists` in a class invariant": "use `all(...)` or `any(...)` over a range or a collection",
     "`prove`": "use `assert` in a proof block, or a lemma",
     "`reveal`": "definitions are always visible",
     "`@opaque`": "leave it out",
@@ -334,6 +334,21 @@ def _evaluated(stmt: ast.stmt) -> Iterator[ast.expr]:
                 yield from _evaluated(part)
         case _:
             pass
+
+
+def _has_all_values(ty: Ty) -> bool:
+    """Whether a value of the type can be anything, and not only what a host or a caller makes."""
+    match ty:
+        case Cap() | Fn():
+            return False
+        case TupleFix(items) | Union(items):
+            return all(map(_has_all_values, items))
+        case ListOf(elem) | TupleOf(elem) | SetOf(elem):
+            return _has_all_values(elem)
+        case DictOf(key, value):
+            return _has_all_values(key) and _has_all_values(value)
+        case _:
+            return True
 
 
 class Collector:
@@ -898,6 +913,18 @@ class Collector:
 
     def value_type(self, ann: ast.expr) -> Ty:
         return self._resolve(ann)[0]
+
+    def quantified_type(self, ann: ast.expr) -> Ty:
+        """The type over whose values `forall` and `exists` go."""
+        ty, refined = self._resolve(ann)
+        if any(isinstance(n, ast.Name) and n.id in self.type_names for n in ast.walk(ann)) or not _has_all_values(ty):
+            self.reporter.later(ann, "`forall` over a type parameter, functions or capabilities")
+            return UNKNOWN
+        if refined:
+            self.report("S424", ann, f"`{ast.unparse(ann)}` restricts the values; name the type alone and put the condition into the claim, as in "
+                                     "`forall(int, lambda n: implies(n >= 0, ...))`")
+            return UNKNOWN
+        return ty
 
     def _resolve(self, ann: ast.expr) -> tuple[Ty, bool]:
         """The type an annotation denotes, and whether it carries a refinement."""

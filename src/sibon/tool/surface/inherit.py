@@ -249,6 +249,8 @@ class _Bases(ast.NodeTransformer):
             node.func.slice = self._type(node.func.slice)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance" and len(node.args) == 2:
             node.args[1] = self._chosen(node.args[1])
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("forall", "exists") and node.args:
+            node.args[0] = self._type(node.args[0])
         return super().generic_visit(node)
 
     def _type(self, expr: ast.expr) -> ast.expr:

@@ -25,7 +25,14 @@ MORE_LETTERS = "ab0 éß²İ"                       # `ß` and `İ` become longe
 DEPTH = 6                                       # of random values
 TRIES = 50                                      # to make a random object that satisfies its invariants
 SMALL, KNOWN = 8, 100                           # the sizes that are searched for such objects, and how many are enough
+ATTEMPTS, ATTEMPTS_INSIDE = 60, 12              # values for a quantifier over a type, and for one inside another
+ALL_ATTEMPTS = 1500                             # for one with all that are inside it
 PARTS = 400                                     # of a random value, with the ones that were given up
+
+
+class Undecided(BaseException):
+    """Python cannot tell whether a specification holds: no counterexample to a `forall`, or no example for an `exists`, was found.
+    No handler of the program can catch it."""
 
 
 class NoValues(Exception):
@@ -113,7 +120,17 @@ def data_class(cls: Any) -> Any:
 
 def maker(record: Any) -> Callable[..., Any]:
     """What makes an object of a class from the values of its fields."""
-    return typing.cast(Callable[..., Any], getattr(record, NEW, record))
+    from sibon.tool.replay.origin import fields_of
+    names = [*(fields_of(record) or ())]
+    if hasattr(record, NEW) or not names:
+        return typing.cast(Callable[..., Any], getattr(record, NEW, record))
+
+    def make(*values: Any) -> Any:                              # ordinary Python has an `__init__` with parameters of its own
+        made = object.__new__(record)
+        for name, value in zip(names, values, strict=True):
+            setattr(made, name, value)
+        return made
+    return make
 
 
 @cache
@@ -356,6 +373,45 @@ def _record(hint: Any) -> tuple[type, dict[str, Any]]:
     found = record_of(hint)
     assert found is not None
     return found
+
+
+class Quantifiers:
+    """`forall` and `exists` for Python, which tries some values. The answer is certain, or there is none."""
+
+    def __init__(self, values: Values) -> None:
+        self.values = values
+        self.depth = self.tried = 0
+
+    def __call__(self, universal: bool, hint: Any, claim: Callable[[Any], bool]) -> bool:
+        few = ATTEMPTS if self.depth == 0 else ATTEMPTS_INSIDE
+        if self.depth == 0:
+            self.tried = 0
+        self.depth += 1
+        try:
+            for value in itertools.islice(self._some(hint), few):
+                self.tried += 1
+                if self.tried > ALL_ATTEMPTS:
+                    break
+                if not conforms(value, hint):                   # chance does not always find an object that satisfies its conditions
+                    continue
+                try:
+                    if bool(claim(value)) != universal:
+                        return not universal
+                except Undecided:
+                    pass
+        except NoValues:
+            pass
+        finally:
+            self.depth -= 1
+        raise Undecided
+
+    def _some(self, hint: Any) -> Iterator[Any]:
+        """Small values and random ones in turn."""
+        rng = random.Random(str(hint))
+        small = (v for size in range(SMALL) for v in self.values.of_size(hint, size))
+        for value in small:
+            yield value
+            yield self.values.random(hint, rng)
 
 
 class Values:

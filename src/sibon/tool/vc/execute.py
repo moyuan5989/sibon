@@ -571,6 +571,8 @@ class Executor:
                 assert table is not None
                 keys, values = (self.view_of(column) for column in self.values.columns(table))
                 return keys if what == "keys" else values if what == "values" else self.paired([keys, values])
+            case ir.Everything():
+                raise Unsupported("the values of a type as a sequence")
 
     def set_source(self, source: ir.Iterator) -> Val | None:
         """The set that an iterator goes through, if it is one. Its order cannot matter, so no index is needed."""
@@ -763,8 +765,13 @@ class Executor:
             members_of = self.set_source(first.source)
             if members_of is not None:
                 k = var(f"k@{self.scope}{self.depth}", self.theory.sets[members_of.term.sort])
+            if isinstance(first.source, ir.Everything):
+                k = var(f"k@{self.scope}{self.depth}", self.theory.sort(first.source.ty))
             bound.append(k)
-            if members_of is not None:
+            if isinstance(first.source, ir.Everything):
+                item = Val(k, first.source.ty)
+                limit(self.context.refinements.of_type(item))
+            elif members_of is not None:
                 item = self.member(members_of, k)
                 limit(self.theory.on("in", members_of.term, k))
             elif isinstance(first.source, ir.Range) and len(first.source.args) < 3:
@@ -853,6 +860,8 @@ class Executor:
                 x = self.context.fresh("x", self.theory.sets[members_of.term.sort])
                 self.assume(self.theory.on("in", members_of.term, x))
                 item = self.member(members_of, x)
+            elif isinstance(first.source, ir.Everything):
+                item = self.fresh("x", first.source.ty)
             else:
                 view = self.view(first.source)
                 k = self.context.fresh("k", "Int")

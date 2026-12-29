@@ -813,3 +813,53 @@ def test_a_subclass_is_allowed_and_has_the_invariants_of_its_base(tmp_path: Path
             guarded(module.size)(other(1))
     finally:
         del sys.modules[path.stem]
+
+
+UNBOUNDED = """\
+# sibon: 2027
+from sibon import SPEC, ensures, exists, forall, implies, requires
+
+
+def first(xs: list[int]) -> int:
+    if SPEC:
+        requires(exists(int, lambda n: n in xs))
+        ensures(lambda r: forall(int, lambda n: implies(n == r, n in xs)))
+    return xs[0]
+
+
+def least(n: int) -> int:
+    if SPEC:
+        requires(forall(int, lambda k: implies(k > n, k > 0)))
+    return n
+
+
+class Span:
+    def __init__(self, n: int) -> None:
+        self.start: int = n
+        self.end: int = n
+
+
+def beside(n: int) -> int:
+    if SPEC:
+        requires(exists(Span, lambda s: s.start == n and s.end != n))
+    return n
+"""
+
+
+def test_a_call_needs_conditions_that_a_run_can_decide(tmp_path: Path) -> None:
+    path = tmp_path / "unbounded_example.py"
+    path.write_text(UNBOUNDED)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module: Any = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    try:
+        spec.loader.exec_module(module)
+        assert guarded(module.first)([3]) == 3 and guarded(module.beside)(1) == 1
+        for function, value in ((module.first, []), (module.first, [123456]), (module.least, 0)):
+            with pytest.raises(BrokenContract, match="which no run can decide"):
+                guarded(function)(value)
+        with pytest.raises(BrokenContract, match="requires forall.*k > 0\\)\\)$"):
+            guarded(module.least)(-5)
+    finally:
+        del sys.modules[path.stem]

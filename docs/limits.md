@@ -18,7 +18,8 @@ The checker reports these with `U001` and says what to write instead.
 | `Protocol` without `Capability`, generic methods, exception classes and capabilities, bounds other than `Hashable` | a `Callable` parameter, a union of data classes, a class for one type |
 | `bytes`, `frozendict` | `tuple[int, ...]`, a tuple of pairs |
 | `NewType` of other types than `int` and `str` | a frozen data class with one field |
-| `forall`, `exists`, `prove`, `reveal`, `@opaque`, `diverges` | `all(...)` and `any(...)` over a collection or a range, `assert`, lemmas |
+| `prove`, `reveal`, `@opaque`, `diverges` | `assert`, lemmas |
+| `forall` and `exists` over a type parameter, in a class invariant, or for a type with a refinement | `all(...)` and `any(...)`, a condition in the claim |
 | `Color(value)` | a function with a `match` |
 | `@staticmethod` and `@classmethod` in generic classes | a function |
 | `__init__` in a generic class or one with a base | `@dataclass` with `field(default_factory=...)`, and a function that checks the arguments |

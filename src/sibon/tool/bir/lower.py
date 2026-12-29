@@ -615,9 +615,23 @@ class Lowerer:
         self.out.append(ir.If(condition, tuple(out), (), self.span(premise)))
         return ir.Load(ir.Use(ir.Place(name)))
 
+    def everything(self, expr: ast.Call, name: str) -> ir.Value:
+        """`forall(T, lambda x: P)` as `all(P for x in ...)` over the values of `T`."""
+        claim = expr.args[1]
+        assert isinstance(claim, ast.Lambda)
+        x = (claim.args.posonlyargs + claim.args.args)[0].arg
+        with self.obligations(), self.bound([x]):
+            with self.collecting() as out:
+                holds = self.value(claim.body)
+            clause = ir.Clause((), ir.Bind(self.names[x], False, self.span(claim)), ir.Everything(self.type_of(expr.args[0])), ())
+        values = self.bind(ir.Comprehension("list", (clause,), tuple(out), (holds,)), expr)
+        return self.operation(name, ir.Use(ir.Place(values), "move", self.span(expr)))
+
     def builtin_call(self, expr: ast.Call, name: str) -> ir.Value:
         if name == "implies":
             return self.implication(*expr.args)
+        if name in ("forall", "exists"):
+            return self.everything(expr, "all" if name == "forall" else "any")
         if name == "done":
             return ir.Load(ir.Use(ir.Place(_done(expr.args[0])), "ro"))
         if name == "calls":

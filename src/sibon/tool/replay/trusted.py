@@ -9,7 +9,7 @@ from types import CodeType
 from typing import Any
 
 from sibon.tool.replay.contract import Contract, Raises, shown
-from sibon.tool.replay.values import Values, conforms, field_hints
+from sibon.tool.replay.values import Undecided, Values, conforms, field_hints
 from sibon.tool.surface.blocks import FunctionNode, contract_block
 
 SEED = 2027
@@ -52,6 +52,8 @@ class StandIns:
         return self.given[key][1]
 
     def _find(self, contract: Contract, args: tuple[Any, ...], step: Callable[[], None]) -> Answer | None:
+        if any(r.condition is not None and _open(r.condition.holds, args) for r in contract.raises):
+            return None                                         # nobody can tell whether it has to raise
         must = [r for r in contract.raises if r.condition is not None and _holds(r.condition.holds, args, None)]
         can = [r for r in contract.raises if r.condition is None]
         for _ in range(TRIES):
@@ -84,10 +86,21 @@ class StandIns:
                             f"{shown(answer.value)}" for (_, args, _), (contract, answer) in self.given.items())
 
 
+def _open(clause: Callable[..., Any], args: tuple[Any, ...]) -> bool:
+    """Whether Python cannot decide the condition."""
+    try:
+        clause(args, *args, None)
+    except Undecided:
+        return True
+    except Exception:
+        pass
+    return False
+
+
 def _holds(clause: Callable[..., Any], args: tuple[Any, ...], value: Any) -> bool:
     try:
         return bool(clause(args, *args, value))
-    except Exception:                           # not defined for this value
+    except (Exception, Undecided):              # not defined for this value, or nobody can tell
         return False
 
 

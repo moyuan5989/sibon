@@ -576,6 +576,22 @@ In them, `old(e)` is the value of `e` at the call, `done(xs)` the elements that 
 the calls of a method of a capability so far,
 `implies(P, Q)` an implication, and `all(...)` and `any(...)` quantify over a collection or a range.
 
+`forall(T, lambda x: P)` and `exists(T, lambda x: P)` quantify over all values of a type. Runs of the function try some of them: they
+can find a counterexample to a `forall`, but not show that it holds, and `guarded` stops a call whose `requires` no run can
+decide. If a collection or a range will do, prefer `all` and `any`.
+
+```python
+# sibon: 2027
+from sibon import SPEC, Mut, ensures, forall, implies, old
+
+
+def set_key(d: Mut[dict[str, int]], key: str, value: int) -> None:
+    if SPEC:
+        ensures(d[key] == value)
+        ensures(forall(str, lambda k: implies(k != key, (k in d) == (k in old(d)) and d.get(k, 0) == old(d).get(k, 0))))
+    d[key] = value
+```
+
 A `while` loop needs `decreases`, unless its test shows what gets smaller, as in `while i < len(xs)`. A recursive function needs it only if its arguments do not get smaller by themselves:
 parts of a record, `xs[1:]` and `n - 1` are recognized. The measure of a tree, a list or a text is the number of its parts.
 A value of type `T` has no measure, because a generic function is proved once for all types.

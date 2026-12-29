@@ -13,6 +13,7 @@ from sibon.tool.types.symbols import loop_counter
 
 FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 BEFORE, MEASURE, MARK, MONITOR, ITEM = "_sibon_before", "_sibon_measure", "_sibon_mark", "_sibon", "_sibon_item"
+QUANTIFIER = "_sibon_quantifier"
 
 
 def functions(tree: ast.Module) -> dict[str, FunctionNode]:
@@ -63,7 +64,7 @@ def _tuple(items: Sequence[ast.expr]) -> ast.Tuple:
 
 
 class Formula(ast.NodeTransformer):
-    """`implies`, `old`, `done` and `calls` as expressions of Python. `loops` maps what a loop iterates over to its record.
+    """`implies`, `forall`, `exists`, `old`, `done` and `calls` as expressions of Python. `loops` maps what a loop iterates over to its record.
 
     `mark`: where the calls of this activation of the function start.
     """
@@ -83,6 +84,8 @@ class Formula(ast.NodeTransformer):
         self.generic_visit(node)
         if name == "implies":
             return _implication(node)
+        if name in ("forall", "exists"):
+            return _quantifier(node, name)
         if name == "calls":
             return ast.copy_location(_method(MONITOR, "calls", node.func, node.args[0], self.mark), node)
         if name == "old":
@@ -94,6 +97,10 @@ class Formula(ast.NodeTransformer):
 def _implication(node: ast.Call) -> ast.expr:
     """The consequent of `implies` is evaluated only if the antecedent holds, so it cannot be a call."""
     return ast.copy_location(ast.BoolOp(ast.Or(), [ast.UnaryOp(ast.Not(), node.args[0]), node.args[1]]), node)
+
+
+def _quantifier(node: ast.Call, name: str) -> ast.expr:
+    return ast.copy_location(ast.Call(ast.Name(QUANTIFIER, ast.Load()), [ast.Constant(name == "forall"), *node.args], []), node)
 
 
 _PLAIN = frozenset({"int", "str", "bool", "list", "dict", "set", "frozenset", "tuple"})
@@ -190,9 +197,10 @@ class Instrument(ast.NodeTransformer):
         return node
 
     def visit_Call(self, node: ast.Call) -> ast.expr:
-        """`implies` in the body of a `@ghost` function. Everywhere else it is part of a clause."""
+        """`implies` and quantifiers in the body of a `@ghost` function. Everywhere else they are part of a clause."""
         self.generic_visit(node)
-        return _implication(node) if isinstance(node.func, ast.Name) and node.func.id == "implies" else node
+        name = node.func.id if isinstance(node.func, ast.Name) else ""
+        return _implication(node) if name == "implies" else _quantifier(node, name) if name in ("forall", "exists") else node
 
     def visit_BinOp(self, node: ast.BinOp) -> ast.expr:
         self.generic_visit(node)
