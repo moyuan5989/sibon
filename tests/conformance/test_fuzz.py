@@ -53,7 +53,7 @@ SHOWN_BY = {
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
     more = ["--trust"] if defect == "trusted_bodies_are_known" else []
-    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "90", *more)
+    code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "90", "--seed", "0", *more)
     assert code == 1 and "failures: 1" in output, output
 
 

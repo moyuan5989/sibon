@@ -135,3 +135,9 @@ def rows_match(rows: list[list[int]], wanted: int) -> bool:
         if not all(known and row[i + 1] == wanted for i in range(len(row) - 1)):
             return False
     return True
+
+
+def grow(row: Mut[list[int]], rows: list[list[int]]) -> None:
+    if SPEC:
+        ensures(all(implies(len(other) > len(old(row)), len(row) == len(old(row)) + 1 and len(row) <= len(other)) for other in rows))
+    row.append(0)

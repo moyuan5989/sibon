@@ -74,7 +74,7 @@ class Mutator:
 
     def change(self) -> None:
         actions = (self.operator, self.operator, self.number, self.name, self.expression, self.delete, self.delete,
-                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.arguments, self.pattern, self.leave, self.wrap, self.bounds, self.simplify, self.unbound)
+                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.arguments, self.pattern, self.leave, self.wrap, self.bounds, self.simplify, self.unbound, self.hide, self.hide)
         for _ in range(20):
             if self.rng.choice(actions)():
                 return
@@ -239,6 +239,24 @@ class Mutator:
         if node is None:
             return False
         node.op, node.right = ast.Add(), ast.Constant(0)
+        return True
+
+    def hide(self) -> bool:
+        """Give the variable of a comprehension or a lambda a name that already means something."""
+        scope = self.pick(self.nodes(ast.GeneratorExp, ast.ListComp, ast.Lambda))
+        if scope is None:
+            return False
+        bound = [n.arg if isinstance(n, ast.arg) else n.id for n in ast.walk(scope)
+                 if isinstance(n, ast.arg) or isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+        other = self.pick(sorted({n.id for n in self.nodes(ast.Name)} | {a.arg for a in self.function.args.args}))
+        old = self.pick(bound)
+        if old is None or other is None or other in ("SPEC", old):
+            return False
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Name) and node.id == old:
+                node.id = other
+            elif isinstance(node, ast.arg) and node.arg == old:
+                node.arg = other
         return True
 
     def unbound(self) -> bool:
