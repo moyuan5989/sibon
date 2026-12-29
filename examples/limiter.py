@@ -25,7 +25,6 @@ class Limiter:
             requires(n >= 0)
             ensures(lambda ok: ok == (old(self.left()) >= n))
             ensures(self.used == old(self.used) + (n if old(self.left()) >= n else 0))
-            ensures(self.limit == old(self.limit))
         if n > self.left():
             return False
         self.used += n

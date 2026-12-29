@@ -18,8 +18,8 @@ def transfer(balances: Mut[dict[str, int]], src: str, dst: str, amount: int) -> 
     name can reach it during the call. Callers reason as if a new dict had been returned."""
     if SPEC:
         requires(amount > 0 and src != dst)
-        raises(KeyError, src not in balances or dst not in balances, then=balances == old(balances))
-        raises(ValueError, src in balances and balances[src] < amount, then=balances == old(balances))
+        raises(KeyError, src not in balances or dst not in balances)
+        raises(ValueError, src in balances and balances[src] < amount)
         ensures(balances == old(balances) | {src: old(balances)[src] - amount, dst: old(balances)[dst] + amount})
         ensures(total(balances) == total(old(balances)))
     if balances[src] < amount:                  # both `raises` conditions can hold at once; either exit is allowed
@@ -43,7 +43,7 @@ class Bucket:
     def take(self, now: int, refill_per_tick: Annotated[int, Ge(0)]) -> bool:
         if SPEC:
             requires(now >= self.stamp)
-            ensures(self.stamp == now and self.capacity == old(self.capacity))
+            ensures(self.stamp == now)
             ensures(lambda ok: ok == (min(old(self).capacity,
                                           old(self).tokens + (now - old(self).stamp) * refill_per_tick) >= 1))
             ensures(lambda ok: self.tokens + (1 if ok else 0) == min(old(self).capacity, old(self).tokens + (now - old(self).stamp) * refill_per_tick))

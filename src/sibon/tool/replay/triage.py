@@ -8,7 +8,7 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ class Task:
     run_trusted: bool = False
     share: int = 1
     vocabulary: bool = False                    # a contract uses the function, so its body is a definition
+    kept: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])     # the fields of its parameters that it cannot change
 
 
 @dataclass(frozen=True, slots=True)

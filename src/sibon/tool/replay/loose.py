@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from itertools import chain, islice
 from typing import Any, cast
 
@@ -56,13 +56,15 @@ def near(value: Any) -> Iterator[Any]:
 
 
 class Loose:
-    def __init__(self, program: Program, values: Values) -> None:
+    def __init__(self, program: Program, values: Values, kept: Mapping[str, Sequence[str]]) -> None:
+        """`kept`: the fields of the parameters that the function cannot change."""
         self.program = program
         self.contract = program.watching
         self.values = values
         said = len(self.contract.ensures) - program.name.endswith(".__len__")       # that one always has a clause
         self.changed = [i for i in self.contract.changed if capability_of(self.contract.hints[i]) is None]
         self.applies = not self.contract.trusted and (said > 0 or bool(self.changed))
+        self.kept = {i: kept.get(self.contract.params[i], ()) for i in self.changed}
         self.compared = 0                                       # runs
 
     def other(self, args: Sequence[Any]) -> str | None:
@@ -82,16 +84,17 @@ class Loose:
     def _other(self) -> str | None:
         program, contract = self.program, self.contract
         before, now, result, error = program.given, program.now, program.result, program.error
-        clauses = contract.ensures if error is None else \
-            [r.then for r in contract.raises if isinstance(error, r.exception) and r.then is not None]
+        said = [r.then for r in contract.raises if isinstance(error, r.exception) and (r.condition is None or r.condition.holds(before, *before, None))]
+        clauses = contract.ensures if error is None else [c for c in said if c is not None]
         end = f"returns {shown(result)}" if error is None else f"raises {shown(error)}"
         if error is None and contract.result is not type(None):
             for value in islice(chain(near(result), self._simple()), OTHERS):
                 if value != result and self._allows(clauses, before, now, value):
                     one, two = _apart(result, value)
                     return f"returns {one}; the contract also allows {two}"
-        for i in self.changed:
-            for value in islice(chain((before[i],), near(now[i])), OTHERS):         # first: nothing has changed
+        for i in self.changed if None not in said else ():      # without `then=`, nothing has changed
+            others = (v for v in chain((before[i],), near(now[i])) if all(getattr(v, n) == getattr(now[i], n) for n in self.kept[i]))
+            for value in islice(others, OTHERS):                # first: nothing has changed
                 if value != now[i] and self._allows(clauses, before, [*now[:i], value, *now[i + 1:]], result if error is None else error):
                     name, (one, two) = contract.params[i], _apart(now[i], value)
                     return f"{f'{end} and ' if result is not None or error is not None else ''}leaves {name} = {one}" \

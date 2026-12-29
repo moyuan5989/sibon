@@ -19,11 +19,11 @@ from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
 from sibon import Call, aio, calls
-from sibon.tool.replay.contract import Arguments, Clause, Contract, shorten, shown
+from sibon.tool.replay.contract import Arguments, Clause, Contract, Raises, shorten, shown
 from sibon.tool.replay.failure import Claim, Failure, contains
 from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, reading
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, field_hints, item, weight
+from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import parse
 from sibon.tool.surface.names import ERRORS
@@ -602,8 +602,11 @@ class Program:
             self._arguments(now)
             if declared and len(kinds) > 1:                     # a handler for the other one would catch it
                 monitor.fail("raises", self.header, f"only one of {', '.join(kinds)}", f"raises {shown(error)}")
-            for then in [r.then for r in declared if r.then is not None]:
-                self._promise("raises", then, before, now, error, f"raises {shown(error)}")
+            for chosen in declared:
+                if chosen.then is not None:
+                    self._promise("raises", chosen.then, before, now, error, f"raises {shown(error)}")
+                else:
+                    self._unchanged(chosen, before, now, f"raises {shown(error)}")
             outcome: tuple[str, Any] = "raises", type(error).__name__
         else:
             outcome = "returns", result
@@ -630,6 +633,17 @@ class Program:
                 kind, text = broken(value) or ("refinement", name)
                 self.monitor.fail(kind, self.header, text if kind == "class invariant" else name, f"leaves {name} = {shown(value)}")
                 raise Stop
+
+    def _unchanged(self, clause: Raises, before: Arguments, now: Arguments, what: str) -> None:
+        """Without `then=`, an exception leaves everything as it was."""
+        contract = self.watching
+        for i in contract.changed:
+            if capability_of(contract.hints[i]) is None and (part := difference(before[i], now[i])) is not None:
+                path, old, new = part
+                name = f"{contract.params[i]}{path}"
+                self.monitor.fail("raises", self.header, f"{name} is unchanged when {clause.exception.__name__} is raised",
+                                  f"{what} and leaves {name} = {shown(new)}, which was {shown(old)}")
+                return
 
     def _again(self, args: Arguments, first: tuple[str, Any]) -> None:
         """Proofs treat a trusted function as a function of its arguments."""

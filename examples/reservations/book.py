@@ -94,7 +94,6 @@ class Book:
         if SPEC:
             requires(n > 0)
             ensures(self.shelf == old(self.shelf) | {sku: old(self.shelf).get(sku, 0) + n})
-            ensures(self.held == old(self.held) and self.orders == old(self.orders))
         self.shelf[sku] = self.shelf.get(sku, 0) + n
 
     def order(self, name: str) -> Order:
@@ -109,9 +108,8 @@ class Book:
     def reserve(self, name: str, lines: tuple[Line, ...]) -> Order:
         """Give each line what is still there. A repeated order gets the first answer again."""
         if SPEC:
-            raises(Conflict, name in self.orders and self.orders[name].lines != lines, then=self == old(self))
+            raises(Conflict, name in self.orders and self.orders[name].lines != lines)
             ensures(lambda o: o.lines == lines and self.orders.get(name) == o)
-            ensures(self.shelf == old(self.shelf))
             ensures(implies(name in old(self.orders), self.orders == old(self.orders) and self.held == old(self.held)))
             ensures(lambda o: name in old(self.orders) or o.state == State.HELD and self.orders == old(self.orders) | {name: o})
             ensures(lambda o: name in old(self.orders) or fair(old(self), lines, o.granted))
@@ -146,9 +144,8 @@ class Book:
     @mutating
     def cancel(self, name: str) -> None:
         if SPEC:
-            raises(UnknownOrder, name not in self.orders, then=self == old(self))
-            raises(Closed, name in self.orders and self.orders[name].state == State.SHIPPED, then=self == old(self))
-            ensures(self.shelf == old(self.shelf))
+            raises(UnknownOrder, name not in self.orders)
+            raises(Closed, name in self.orders and self.orders[name].state == State.SHIPPED)
             ensures(self.orders == old(self.orders) | {name: replace(old(self.orders)[name], state=State.CANCELLED)})
             ensures(all(sku in self.held for sku in old(self.held)) and all(sku in old(self.held) for sku in self.held))
         order = self.order(name)
@@ -177,5 +174,4 @@ class Book:
         if SPEC:
             requires(self.held.get(sku, 0) <= n)
             ensures(self.shelf == old(self.shelf) | {sku: n})
-            ensures(self.held == old(self.held) and self.orders == old(self.orders))
         self.shelf[sku] = n

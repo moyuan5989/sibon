@@ -115,7 +115,6 @@ class Stack:
         if SPEC:
             requires(len(self.items) < self.limit)
             ensures(self.items == old(self.items) + [x])
-            ensures(self.limit == old(self.limit))
         self.items.append(x)
 ```
 
@@ -399,8 +398,9 @@ def price_or_zero(prices: dict[str, int], name: str) -> int:
         return 0
 ```
 
-`raises(E, condition)` says that `E` is raised exactly when the condition holds at the call. `raises(E)` says that it can
-be raised. Programs can raise their own exception classes, `ValueError`, `TypeError`, `KeyError`, `IndexError`,
+`raises(E, condition)` says that `E` is raised if the condition holds at the call, and only then. If the conditions of several clauses hold, one of the
+exceptions is raised. `raises(E)` says that it can
+be raised. Either way nothing has changed then, see [What stays the same](#what-stays-the-same). Programs can raise their own exception classes, `ValueError`, `TypeError`, `KeyError`, `IndexError`,
 `LookupError`, `ZeroDivisionError`, `NotImplementedError` and `RuntimeError`. `LookupError` in a handler or in `raises` also
 means `KeyError` and `IndexError`.
 
@@ -636,7 +636,14 @@ the function or the module can have the same name.
 
 ### What stays the same
 
-A contract has to say what a method leaves alone, too. Compare with the old object in which only some parts are replaced:
+If an exception leaves a function, `self` and the `Mut` arguments are as they were before the call. (An `Own` argument is gone in any case.) That has to be proved, and
+callers know it. A function that does leave something behind says what, in `then=`. `then=True` promises nothing.
+
+After a call, the fields of an object that the function and the functions it calls never assign or change are the same. Callers know
+that without a clause, and `sibon contracts` prints it: `...  # changes only self.log, self.stock`. If a new version of the function changes
+another field, `sibon contracts --against` shows it. For a `@trusted` function, only its contract is known.
+
+The contract has to say the rest: what happens to the parts that change.
 
 ```python
 # sibon: 2027
@@ -654,8 +661,7 @@ class Store:
     @mutating
     def add(self, sku: str, n: int) -> None:
         if SPEC:
-            raises(ValueError, n <= 0, then=self == old(self))
-            ensures(self == replace(old(self), stock=self.stock, log=self.log))
+            raises(ValueError, n <= 0)
             ensures(self.stock == old(self.stock) | {sku: old(self.stock).get(sku, 0) + n})
         if n <= 0:
             raise ValueError
@@ -663,8 +669,11 @@ class Store:
         self.log.append(sku)
 ```
 
-The first `ensures` covers every field that it does not name, also one that is added later. Outside of specifications,
-`replace` of an object with mutable fields is rejected (`S425`), because the two objects would share them.
+Callers know that `name` is the same, that only one key of `stock` has another value, and that nothing has changed after `ValueError`.
+Nothing says what happens to `log`.
+
+A contract can also compare with the old object in which some parts are replaced: `self == replace(old(self), stock=self.stock)`. Outside of
+specifications, `replace` of an object with mutable fields is rejected (`S425`), because the two objects would share them.
 
 ### Proof steps
 

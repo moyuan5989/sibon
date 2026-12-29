@@ -23,7 +23,7 @@ from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.stages import advise, check, deep_recursion, imported, prove, prove_lines, run_contracts
+from sibon.tool.stages import advise, changes, check, deep_recursion, imported, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
@@ -398,7 +398,11 @@ def cmd_contracts(args: argparse.Namespace) -> int:
             before = SourceFile(str(path), outline.at_revision(path, args.against) or "")
             if before.edition is not None and fixes.parses(before.text):
                 old[path] = before
-    texts, old_texts = ({p: made.of(src) for p, src in sources.items()} for sources in (now, old) for made in (outline.Outlines(sources.values()),))
+    known = {p: changes(src) for p, src in now.items()}
+    earlier = {p: changes(src) if not check(src) else None for p, src in old.items()}
+    known |= {p: {} for p, found in earlier.items() if found is None}           # not comparable
+    texts, old_texts = ({p: made.of(src, found.get(p)) for p, src in sources.items()} for sources, found in ((now, known), (old, earlier))
+                        for made in (outline.Outlines(sources.values()),))
     if args.against is not None:
         texts = {p: outline.difference(old_texts.get(p, ""), texts.get(p, ""), p, args.against) for p in dict.fromkeys([*now, *old])}
     for path, text in texts.items():

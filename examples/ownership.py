@@ -37,7 +37,7 @@ class Matrix:
     def set(self, i: int, j: int, value: int) -> None:
         if SPEC:
             requires(self.well_formed() and 0 <= i < len(self.rows) and 0 <= j < self.width)
-            ensures(self.well_formed() and self.width == old(self.width))
+            ensures(self.well_formed())
             ensures(len(self.rows) == len(old(self.rows)))
             ensures(all(self.rows[a][b] == (value if a == i and b == j else old(self.rows)[a][b])
                         for a in range(len(self.rows)) for b in range(self.width)))

@@ -14,8 +14,9 @@ does not have; the message says what to write instead.
 
 ## The loop
 
-1. Write the signature and the contract first, in an `if SPEC:` block at the top of the function.
-2. Run `sibon check --fast FILE`. Fix one diagnostic at a time, the first one first.
+1. Write tests of what was asked for, as in any Python project, with examples from the request and not from your code. A proof
+   only shows that the code does what the contract says. Tests show whether the contract says what was asked for.
+2. Write the signature and the contract, in an `if SPEC:` block at the top of the function. See "What to put in a contract". Run `sibon check --fast FILE`. Fix one diagnostic at a time, the first one first.
 3. Run `sibon fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
 4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
 5. Repeat until `sibon check --fast` exits 0.
@@ -53,6 +54,18 @@ When a goal stays open, look for these first:
 - After a change of an object, its invariants are proved in the order of the text, and each can use the ones above it. But each
   has to be defined for every object: write `0 <= self.i < len(self.xs) and self.xs[self.i] == 0` in one method.
 - A sum over something that does not occur is 0 only by induction: use a lemma that takes one element off the end.
+
+## What to put in a contract
+
+- Say what a function returns or changes, in the words of the request. Without `ensures`, only the absence of errors is proved;
+  `sibon check` lists these functions. Give each one a clause, or cover it with tests.
+- Say how the parts of an object belong together in an `@invariant`. If every copy of a book is on the shelf or lent,
+  write `self.copies == len(self.shelf) + len(self.lent)`: a method that changes one part and forgets the other cannot be proved.
+- Do not write what stays the same if the checker knows it. When an exception leaves a function, `self` and `Mut` arguments are as they
+  were before, unless `then=` says something else. After a call, callers know that the fields that a function never assigns are the same.
+- For the rest, say it for the parts: `ensures(self.stock == old(self.stock) | {sku: n})` changes one key and no other.
+- Before you change a module, find every function that reads or changes the state that the new rule is about, and decide for each what
+  the rule means there. Change contracts and tests first, then bodies. Keep the old tests.
 
 ## Integrity
 
@@ -158,8 +171,9 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 ```
 
 - Contract block: `requires`, `ensures`, `raises`, `decreases`, `diverges`.
-- Say what stays the same: `ensures(self == replace(old(self), stock=self.stock))` if only `stock` changes,
-  `ensures(d == old(d) | {k: v})` for a dictionary, `raises(E, P, then=self == old(self))` for an exception.
+- `raises(E, P)`: the function raises `E` if `P` holds at the call, and not otherwise (if several conditions hold, one of the exceptions).
+  Then nothing that is `Mut` has changed. If something has, say what:
+  `raises(E, P, then=self.failures == old(self.failures) + 1)`; `then=True` promises nothing.
 - Loop block: `invariant`, `decreases`. A `for` loop needs no `decreases`. The checker finds the clauses of common
   loops by itself (sums, filters, searches, counters); write them only if a proof stays open.
 - What a round of a `for` loop finds out about values that the loop does not change holds for all finished rounds, without

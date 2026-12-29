@@ -5,6 +5,7 @@ import ast
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from sibon.tool.bir import ir
 from sibon.tool.bir.lower import Lowerer
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.types.check import TypedModule, components
@@ -16,7 +17,7 @@ from sibon.tool.vc.execute import Executor
 from sibon.tool.vc.history import History, histories
 from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
-from sibon.tool.vc.state import State
+from sibon.tool.vc.state import State, writes
 from sibon.tool.vc.terms import (
     BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, value_of,
     var, variables,
@@ -64,6 +65,7 @@ class Context:
         self.counter = 0
         self._contracts: dict[str, Contract] = {}
         self._constants: dict[str, Val] = {}
+        self._changes: dict[str, tuple[frozenset[str], ...]] = {}
         self._histories: dict[str, Mapping[str, History]] = {}
         self.images: dict[str, Image] = {}
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
@@ -117,6 +119,57 @@ class Context:
         if name not in self._contracts:
             self._contracts[name] = contract_of(self.functions[name], self.lowerer)
         return self._contracts[name]
+
+    # --- what stays the same -----------------------------------------------------------------------------
+
+    def fields(self, ty: Ty) -> frozenset[str]:
+        return frozenset(f.name for f in self.module.records[ty.name].fields) if isinstance(ty, Record) else frozenset()
+
+    def kept(self, block: ir.Block, name: str, ty: Ty) -> frozenset[str]:
+        """The fields of an object that a block leaves alone."""
+        return self._kept(block, name, ty, self.changes)
+
+    def _kept(self, block: ir.Block, name: str, ty: Ty, changes: Callable[[str], Sequence[frozenset[str]]]) -> frozenset[str]:
+        left = self.fields(ty)
+        for write in writes(block):
+            if write.name != name or not left:
+                continue
+            if write.field is not None:
+                left -= {write.field}
+            elif write.call is None or not isinstance(self.functions[write.call[0]].params[write.call[1]].ty, Record):
+                return frozenset()                              # a parameter of a union type can stand for the object too
+            else:
+                left -= changes(write.call[0])[write.call[1]]
+        return left
+
+    def changes(self, function: str) -> tuple[frozenset[str], ...]:
+        """The fields of each parameter that a function can change: those that it or a function that it calls assigns or passes on."""
+        if function not in self._changes:
+            bodies: dict[str, ir.Block | None] = {}
+            waiting = [function]
+            while waiting:
+                name = waiting.pop()
+                if name not in bodies and name not in self._changes:
+                    fn = self.functions[name]
+                    bodies[name] = None if fn.trusted or fn.declared or not fn.supported else self.lowerer.function(fn).body
+                    waiting += [w.call[0] for w in writes(bodies[name] or ()) if w.call is not None]
+            found = {n: tuple(frozenset[str]() if b is not None else self.fields(p.ty) for p in self.functions[n].params) for n, b in bodies.items()}
+            before = None
+            while found != before:
+                before = {**found}
+                known = {**self._changes, **found}
+                for name, body in bodies.items():
+                    if body is not None:
+                        found[name] = tuple(self.fields(p.ty) - self._kept(body, p.name, p.ty, known.__getitem__) for p in self.functions[name].params)
+            self._changes |= found
+        return self._changes[function]
+
+    def unchanged(self, function: str) -> dict[str, tuple[str, ...]]:
+        """The fields that a function cannot change, for each parameter that it can change."""
+        changes = zip(self.functions[function].params, self.changes(function), strict=True)
+        return {p.name: tuple(sorted(self.fields(p.ty) - changed)) for p, changed in changes if p.mode == "mut"}
+
+    # --- parameters and results --------------------------------------------------------------------------
 
     def parameter_condition(self, fn: Function, name: str, value: Val) -> Term:
         """What the annotation of a parameter says about its value."""

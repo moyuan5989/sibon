@@ -170,6 +170,30 @@ def record_of(hint: Any) -> tuple[type, dict[str, Any]] | None:
     return cls, {n: with_arguments(h, given) for n, h in field_hints(cls).items()}
 
 
+def difference(old: Any, new: Any) -> tuple[str, Any, Any] | None:
+    """The first field of an object with another value, or the whole value if it has no fields. A dictionary has an order too."""
+    if type(old) is type(new) and (names := _fields(old)):
+        return next(((f".{n}", getattr(old, n), getattr(new, n)) for n in names if not _same(getattr(old, n), getattr(new, n))), None)
+    return None if _same(old, new) else ("", old, new)
+
+
+def _same(old: Any, new: Any) -> bool:
+    if type(old) is not type(new):
+        return False
+    if names := _fields(old):
+        return all(_same(getattr(old, n), getattr(new, n)) for n in names)
+    if isinstance(old, dict):
+        return _same([*typing.cast(Any, old).items()], [*new.items()])
+    if type(old) in (list, tuple):
+        return len(old) == len(new) and all(_same(a, b) for a, b in zip(old, new, strict=True))
+    return bool(old == new)
+
+
+def _fields(value: Any) -> list[str]:
+    cls = typing.cast(Any, type(value))
+    return [*field_hints(cls)] if is_record(cls) else []
+
+
 def with_arguments(hint: Any, given: Mapping[Any, Any]) -> Any:
     """An annotation with other types in the place of type parameters."""
     if isinstance(hint, typing.TypeVar):

@@ -89,6 +89,10 @@ def _changed(fn: Function, args: Sequence[ir.Arg]) -> list[tuple[ir.Place, str]]
     return [(a.place, p.name) for p, a in zip(fn.params, args, strict=True) if p.mode == "mut" and isinstance(a, ir.Use)]
 
 
+def _listed(name: str, fields: Iterable[str]) -> str:
+    return ", ".join(f"{name}.{f}" for f in sorted(fields))
+
+
 class Executor:
     """`unfolding`: how often the functions whose definition is being built can still be unfolded."""
 
@@ -1015,7 +1019,14 @@ class Executor:
                 if isinstance(param.ty, Union):                 # an object never gets another class
                     for (was, _), (now, _) in zip(self.values.cases(given[param.name]), self.values.cases(after[param.name]), strict=True):
                         self.assume(implies(was, now))
+        for param, changed in zip(fn.params, self.context.changes(fn.name), strict=True):
+            if param.mode == "mut":
+                self.assume(self.same(given[param.name], after[param.name], self.context.fields(param.ty) - changed))
         return after
+
+    def same(self, old: Val, new: Val, names: Iterable[str]) -> Term:
+        """That these fields of an object have not changed."""
+        return and_(eq(self.values.field(new, n).term, self.values.field(old, n).term) for n in sorted(names))
 
     def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], passed: Sequence[tuple[str, str]],
                 asserts: bool, span: Span) -> Val:
@@ -1224,7 +1235,8 @@ class Executor:
                       *(self.formula(c, {**after, RESULT: result}, given) for c in contract.ensures)))]
         for clause, condition in zip(contract.raises, conditions, strict=True):
             error = self.fresh("error", Exc(clause.exception))
-            ways.append(and_((condition, self.formula(clause.then, {**after, RESULT: error}, given) if clause.then is not None else TRUE)))
+            ways.append(and_((condition, self.formula(clause.then, {**after, RESULT: error}, given) if clause.then is not None else
+                              and_(eq(after[n].term, given[n].term) for _, n in child.changed if not isinstance(after[n].ty, Cap)))))
         self.assume(or_(ways))
         for place, name in child.changed:
             self.update(place, after[name])
@@ -1256,7 +1268,8 @@ class Executor:
                 if clause.then is not None:
                     self.assume(self.formula(clause.then, {**after, RESULT: error}, given))
                 for place, param in changed:
-                    self.update(place, after[param])
+                    if clause.then is not None or isinstance(after[param].ty, Cap):
+                        self.update(place, after[param])
                 remember()
                 self.leave("raise", error, clause.exception)
         self.state = before
@@ -1904,6 +1917,15 @@ class Executor:
                 self.assume(*(self.context.refinements.of_annotation(a, value) for a in self.refined.get(name, ())))
                 self.state = self.now.bind(name, value)
 
+    def kept(self, loop: ir.While | ir.For, changed: Iterable[str]) -> dict[str, tuple[Val, frozenset[str]]]:
+        """The objects of which a loop changes only a part: what they are before it, and the fields that it leaves alone."""
+        found: dict[str, tuple[Val, frozenset[str]]] = {}
+        for name in sorted(changed):
+            value = self.now.env.get(name)
+            if isinstance(value, Val) and isinstance(value.ty, Record) and (names := self.context.kept((loop,), name, value.ty)):
+                found[name] = value, names
+        return found
+
     def loop_formulas(self, ghost: ir.Ghost | None) -> tuple[list[ir.Formula], list[ir.Formula], ir.Block]:
         """The invariants, the measure, and the other statements of the block at the loop head."""
         if ghost is None:
@@ -1929,12 +1951,14 @@ class Executor:
             raise Unsupported("a loop in a definition")
         entry, span = self.now, self.where
         changed, passed = assigned((stmt,)), handed_on(stmt)
+        kept = self.kept(stmt, changed)
         changes_owner = self.owner is not None and self.owner.name in changed
         if changes_owner:
             self.intact_owner(span)
         for invariant in invariants:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
         self.forget(changed)
+        self.assume(*(self.same(old, self.root(n), names) for n, (old, names) in kept.items()))
         self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
         self.state = at(self.now, "head")
         for invariant in invariants:
@@ -1953,6 +1977,8 @@ class Executor:
             self.state = at(end, "end")
             if changes_owner:
                 self.intact_owner(span)
+            for name, (old, names) in kept.items():
+                self.prove("unchanged", self.same(old, self.root(name), names), span, f"the loop does not change {_listed(name, names)}")
             for invariant in invariants:
                 self.establish("invariant preserved", invariant, self.now.env)
         self.state = self.merge(leaving, entry)

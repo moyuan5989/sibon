@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from sibon.tool.bir import ir
@@ -116,49 +116,73 @@ def path_condition(state: State) -> Term:
 
 # --- what a block can change -----------------------------------------------------------------------------------
 
+@dataclass(frozen=True, slots=True)
+class Write:
+    """A variable that gets another value. `field`: in an object, only this field. `call`: only what a function does to its parameter."""
+    name: str
+    field: str | None = None
+    call: tuple[str, int] | None = None
+
+
 def assigned(block: ir.Block) -> set[str]:
     """The variables that executing a block can change."""
-    found: set[str] = set()
+    return {w.name for w in writes(block)}
+
+
+def writes(block: ir.Block) -> Iterator[Write]:
+    """Everything that executing a block can change. Views only read, so every change names the variable that owns the value."""
     for stmt in block:
         match stmt:
             case ir.Let(target, value):
                 if target is not None:
-                    found.add(target)
-                found |= changed(value)
+                    yield Write(target)
+                yield from _changed(value)
             case ir.Unpack(targets):
-                found |= bound(targets)
+                yield from map(Write, bound(targets))
             case ir.Store(place):
-                found.add(place.root)
+                yield _write(place)
             case ir.Swap(first, second):
-                found |= {first.root, second.root}
+                yield from (_write(first), _write(second))
             case ir.If(_, then, orelse):
-                found |= assigned(then) | assigned(orelse)
+                yield from writes((*then, *orelse))
             case ir.While(test, _, ghost, body):
-                found |= assigned(test) | assigned(body) | proof_names(ghost)
+                yield from writes((*test, *body))
+                yield from map(Write, proof_names(ghost))
             case ir.For(target, _, ghost, body):
-                found |= bound(target) | assigned(body) | proof_names(ghost)
+                yield from writes(body)
+                yield from map(Write, bound(target) | proof_names(ghost))
             case ir.Match(_, cases):
                 for case in cases:
-                    found |= captured(case.pattern) | assigned(case.test) | assigned(case.body)
+                    yield from map(Write, captured(case.pattern))
+                    yield from writes((*case.test, *case.body))
             case ir.Try(body, handlers, orelse, final):
-                found |= assigned(body) | assigned(orelse) | assigned(final)
+                yield from writes((*body, *orelse, *final))
                 for handler in handlers:
-                    found |= assigned(handler.body) | ({handler.name} if handler.name is not None else set())
+                    if handler.name is not None:
+                        yield Write(handler.name)
+                    yield from writes(handler.body)
             case ir.Ghost():
-                found |= proof_names(stmt)
+                yield from map(Write, proof_names(stmt))
             case _:
                 pass
-    return found
 
 
-def changed(value: ir.Value) -> set[str]:
+def _write(place: ir.Place, call: tuple[str, int] | None = None) -> Write:
+    first = place.path[0] if place.path else None
+    return Write(place.root, first.name) if isinstance(first, ir.Field) else Write(place.root, call=call if first is None else None)
+
+
+def _changed(value: ir.Value) -> Iterator[Write]:
     match value:
-        case ir.Op(args=args) | ir.Call(args=args):
-            return {a.place.root for a in args if isinstance(a, ir.Use) and a.mode == "mut"}
+        case ir.Op(args=args):
+            yield from (_write(a.place) for a in args if isinstance(a, ir.Use) and a.mode == "mut")
+        case ir.Call(function, args):
+            yield from (_write(a.place, (function, i)) for i, a in enumerate(args) if isinstance(a, ir.Use) and a.mode == "mut")
         case ir.Gather(children):
-            return {n for child in children for n in changed(child.call)}
+            for child in children:
+                yield from _changed(child.call)
         case _:
-            return set()
+            pass
 
 
 def proof_names(ghost: ir.Ghost | None) -> set[str]:

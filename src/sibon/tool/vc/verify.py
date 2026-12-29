@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -11,13 +11,13 @@ from sibon.tool.replay.failure import Counterexample
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.symbols import Function, defaults_of, field_defaults
-from sibon.tool.types.ty import NONE, Exc
+from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.solver import Answer, query, solve_all
 from sibon.tool.vc.state import Exit, State
-from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, conjuncts, not_, or_
+from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom
 from sibon.tool.vc.values import Binding, Val
 
@@ -186,6 +186,11 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
             env[param.name] = executor.root(param.name)
             executor.prove("refinement", context.parameter_statement(fn, param.name, executor.root(param.name)), span, param.name)
     executor.intact_owner(span)
+    for param, changed in zip(fn.params, context.changes(fn.name), strict=True):
+        if param.mode == "mut":
+            old, now = given[param.name], executor.root(param.name)
+            for name in sorted(context.fields(param.ty) - changed):
+                executor.prove("unchanged", executor.same(old, now, (name,)), span, f"{param.name}.{name} is unchanged")
     if exit_.kind == "raise":
         assert exit_.value is not None
         for chosen, holds in declared:
@@ -195,6 +200,9 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
                 if executor.state is not None:
                     executor.establish("raises", chosen.then, {**env, RESULT: exit_.value})
                 executor.state = before
+            else:
+                for text, claim in _unchanged(context, executor, fn):
+                    executor.prove("raises", implies(holds, claim), span, f"{text} is unchanged when {chosen.exception} is raised; if it should change, say how in `then=`")
         return
     for missed, holds in conditions:
         if missed.condition is not None:
@@ -205,6 +213,20 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     executor.assume(context.refinements.of_type(result))
     for clause in contract.ensures:
         executor.establish("postcondition", clause, {**env, RESULT: result})
+
+
+def _unchanged(context: Context, executor: Executor, fn: Function) -> Iterator[tuple[str, Term]]:
+    """That each part of the parameters has its value from the start."""
+    for param in fn.params:
+        if param.mode != "mut" or isinstance(param.ty, Cap):
+            continue
+        old, new = executor.entry[param.name], executor.root(param.name)
+        assert isinstance(old, Val)
+        if isinstance(param.ty, Record):
+            for field in context.module.records[param.ty.name].fields:
+                yield f"{param.name}.{field.name}", eq(context.values.field(new, field.name).term, context.values.field(old, field.name).term)
+        else:
+            yield param.name, eq(new.term, old.term)
 
 
 def _assumes(context: Context, fn: Function) -> bool:

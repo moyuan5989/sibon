@@ -44,7 +44,7 @@ async def total_len(http: Http, urls: tuple[str, ...]) -> int:
 async def record(http: Http, url: str, log: Mut[list[str]]) -> None:
     if SPEC:
         requires(url.startswith("https://"))
-        raises(HttpError, then=log == old(log))
+        raises(HttpError)
         ensures(len(log) == len(old(log)) + 1)
     body = await http.get(url)
     log.append(body)
@@ -53,6 +53,6 @@ async def record(http: Http, url: str, log: Mut[list[str]]) -> None:
 async def record_both(http: Http, first: Mut[list[str]], second: Mut[list[str]]) -> None:
     """Each child borrows a different list exclusively. Passing `first` to both is rejected."""
     if SPEC:
-        raises(HttpError)
+        raises(HttpError, then=len(first) <= len(old(first)) + 1 and len(second) <= len(old(second)) + 1)     # the other call still ends
         ensures(len(first) == len(old(first)) + 1 and len(second) == len(old(second)) + 1)
     await gather(record(http, "https://a.example/", first), record(http, "https://b.example/", second))

@@ -39,7 +39,10 @@ class Box:
     (LARGEST.format("all(x <= r for x in xs) and r in xs"), "f", None),
     (CLEAR.format("len(xs) <= len(old(xs))"), "f", "f([0]): leaves xs = []; the contract also allows xs = [0]"),
     (CLEAR.format("len(xs) == 0"), "f", None),
-    (TAKE.format(""), "Box.take", "Box.take(Box(n=0), 1): raises ValueError() and leaves self = Box(n=0); the contract also allows self = Box(n=1)"),
+    (TAKE.format(""), "Box.take", None),
+    (TAKE.format(", then=True"), "Box.take", "Box.take(Box(n=0), 1): raises ValueError() and leaves self = Box(n=0); the contract also allows self = Box(n=1)"),
+    (TAKE.format(", then=True)\n            raises(ValueError, False"), "Box.take",
+     "Box.take(Box(n=0), 1): raises ValueError() and leaves self = Box(n=0); the contract also allows self = Box(n=1)"),
     (TAKE.format(", then=self.n == old(self.n)"), "Box.take", None),
     ("def f(n: int) -> int:\n    return n + 1\n", "f", None),
     ("def f(n: int) -> bool:\n    if SPEC:\n        ensures(lambda r: r or n < 5)\n    return n >= 5\n\n"
@@ -48,7 +51,7 @@ class Box:
      "def g(f: int) -> int:\n    if SPEC:\n        ensures(lambda r: r == f)\n    return f\n", "f", "f(0): returns 0; the contract also allows 1"),
     ("def f(n: int) -> str:\n    if SPEC:\n        ensures(lambda r: len(r) >= 220)\n    return 'a' * 220\n", "f",
      f"f(0): returns {'a' * 220!r}; the contract also allows {'a' * 221!r}"),
-], ids=["a result", "a determined result", "an argument", "a determined argument", "after an exception", "kept after an exception",
+], ids=["a result", "a determined result", "an argument", "a determined argument", "unchanged after an exception", "after an exception", "a clause whose condition does not hold", "kept after an exception",
         "no contract", "a word of another contract", "a parameter with the same name", "a difference at the end"])
 def test_other_outcomes(text: str, name: str, found: str | None) -> None:
     assert loose(text, name) == found

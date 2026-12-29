@@ -20,9 +20,9 @@ from sibon.tool.surface.link import load_imports, parts
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.types.symbols import Function
-from sibon.tool.types.ty import NONE
+from sibon.tool.types.ty import NONE, Record
 from sibon.tool.vc.contracts import clauses
-from sibon.tool.vc.module import MODULE
+from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.verify import Report, verify
 
 
@@ -102,6 +102,27 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare) for r in reports]
 
 
+def changes(src: SourceFile) -> dict[int, str]:
+    """What the functions of a file change of the objects that they get, by the line of the function, if it is not every field."""
+    with deep_recursion():
+        linked = load_imports(src)[0]
+        typed = check_types(linked)
+        context = Context(linked, typed)
+        found: dict[int, tuple[set[str], set[str]]] = {}
+        for name, fn in typed.module.written.items():
+            if not linked.owns(fn.node) or not any(p.mode == "mut" for p in fn.params):
+                continue
+            changed, same = found.setdefault(linked.span(fn.node).line, (set(), set()))     # a subclass can have the same method
+            kept = context.unchanged(name)
+            for param in fn.params:
+                if param.mode == "mut" and isinstance(param.ty, Record):
+                    changed |= {f"{param.name}.{f}" for f in context.fields(param.ty) - {*kept[param.name]}}
+                    same |= {f"{param.name}.{f}" for f in kept[param.name]}
+                elif param.mode == "mut":
+                    changed.add(param.name)
+    return {line: f"changes only {', '.join(sorted(changed))}" if changed else "changes nothing" for line, (changed, same) in found.items() if same - changed}
+
+
 def _is_bare(fn: Function) -> bool:
     """Whether a function returns or changes something, and its contract does not say what."""
     block = contract_block(fn.node)
@@ -171,7 +192,8 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
         used = _definitions(typed)
-        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used)
+        context = Context(src, typed)
+        found = search_all(src, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used, kept=context.unchanged(n))
                                  for n in names])
         outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]
     skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")

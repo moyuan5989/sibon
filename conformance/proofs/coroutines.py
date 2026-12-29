@@ -127,7 +127,7 @@ async def put_and_count(http: Http, log: Mut[list[int]]) -> int:
 async def put_rows(http: Http, rows: Mut[list[list[int]]], i: int, j: int) -> None:
     if SPEC:
         requires(0 <= i < len(rows) and 0 <= j < len(rows) and i != j)
-        raises(Down)
+        raises(Down, then=len(rows) == len(old(rows)))
         ensures(len(rows[i]) == len(old(rows)[i]) + 1 and len(rows[j]) == len(old(rows)[j]) + 1)
     await gather(put(http, "h1", rows[i]), put(http, "h2", rows[j]))
 
@@ -251,7 +251,7 @@ async def poll(http: Http, clock: Clock, deadline: int) -> bool:
 
 async def record_two(http: Http, first: Mut[Log], second: Mut[Log]) -> None:
     if SPEC:
-        raises(Down)
+        raises(Down, then=first.size == old(first.size) and second.size == old(second.size))
         ensures(len(first.lines) == len(old(first.lines)) + 1 and second.size == old(second.size))
     await gather(first.record(http, "h1"), second.record(http, "h2"))
 

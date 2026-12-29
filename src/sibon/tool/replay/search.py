@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import partial
 from itertools import chain, islice, zip_longest
@@ -94,8 +94,10 @@ class News:
 class Search:
     """The arguments to try, and what happened to them."""
 
-    def __init__(self, program: Program, values: Values, share: int = 1, vocabulary: bool = False) -> None:
+    def __init__(self, program: Program, values: Values, share: int = 1, vocabulary: bool = False,
+                 kept: Mapping[str, Sequence[str]] | None = None) -> None:
         self.program = program
+        self.unchanged = kept or {}
         self.hints = program.watching.hints
         self.values = values
         self.share = share
@@ -118,7 +120,7 @@ class Search:
     def look_for_others(self) -> None:
         """After the search, so that it cannot change what the search finds."""
         self.ended = True
-        loose = Loose(self.program, self.values)
+        loose = Loose(self.program, self.values, self.unchanged)
         if self.failed or self.vocabulary or not loose.applies:
             return
         end = time.monotonic() + LOOSE_SECONDS
@@ -272,7 +274,8 @@ def main() -> None:
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
-    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values, request["share"], request["vocabulary"])
+    trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"]), values, request["share"],
+                    request["vocabulary"], request["kept"])
     saying = threading.Lock()
     threading.Thread(target=watch, args=(trying, saying), daemon=True).start()
     for item in search(trying, claims):

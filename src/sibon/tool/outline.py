@@ -11,7 +11,7 @@ import ast
 import difflib
 import re
 import subprocess
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from sibon.tool.replay.instrument import decorated
@@ -108,7 +108,8 @@ class Outlines:
             waiting += new
         return found
 
-    def of(self, src: SourceFile) -> str:
+    def of(self, src: SourceFile, changes: Mapping[int, str] | None = None) -> str:
+        """`changes`: what is known without a clause about a function, by its line."""
         tree = next(tree for other, tree in self.modules if other is src)
         lines = re.split("\r\n|\r|\n", src.text)                   # `splitlines` also splits at form feeds, which the parser does not
         hosted = [f.lineno for c in tree.body if isinstance(c, ast.ClassDef) and _is_capability(c) for f in c.body]
@@ -133,7 +134,8 @@ class Outlines:
             while not kept and lines[header - 1].lstrip().startswith("#"):
                 header -= 1
             relies = sorted((self._reached({node.name}) & self.unproved) | self.always)
-            lines[header:end] = [" " * rest[0].col_offset + "..." + (f"  # relies on {', '.join(relies)}" if relies else "")]
+            notes = [n for n in ((changes or {}).get(node.lineno), f"relies on {', '.join(relies)}" if relies else None) if n is not None]
+            lines[header:end] = [" " * rest[0].col_offset + "..." + (f"  # {'; '.join(notes)}" if notes else "")]
         return "\n".join(lines).rstrip() + "\n"
 
 

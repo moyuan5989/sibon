@@ -34,7 +34,7 @@ class Inventory:
     def remove(self, sku: str, n: int) -> None:
         if SPEC:
             requires(n >= 0)
-            raises(OutOfStock, self.available(sku) < n, then=self.stock == old(self.stock))
+            raises(OutOfStock, self.available(sku) < n)
             ensures(self.stock == old(self.stock) | {sku: old(self.available(sku)) - n})
         if self.available(sku) < n:
             raise OutOfStock()

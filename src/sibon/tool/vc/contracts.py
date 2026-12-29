@@ -20,7 +20,7 @@ RESULT = "%result"
 class Raises:
     exception: str
     condition: ir.Formula | None                # None: nothing is known about when it is raised
-    then: ir.Formula | None
+    then: ir.Formula | None                     # None: nothing that the function can change has changed
 
 
 @dataclass(frozen=True, slots=True)
