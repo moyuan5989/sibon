@@ -25,6 +25,7 @@ from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
     Union, Unknown, Var, element, erased, factory, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
 )
+from sibon.tool.types.unread import unread
 
 
 def _evaluated_first(stmt: ast.stmt) -> Iterator[ast.Call]:
@@ -106,6 +107,8 @@ def check_types(src: SourceFile) -> TypedModule:
         calls = _Calls(dict(checker.meant), dict(checker.tests))
         for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
             calls.visit(node)
+    for arg in unread((f.node for f in module.everything.values() if f.supported and not f.trusted), checker.expr_types) if not diagnostics else ():
+        reporter.later(arg, "an argument that the checker did not look at")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))

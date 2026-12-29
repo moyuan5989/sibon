@@ -13,7 +13,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.stages import check
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.exprs import Expressions
-from sibon.tool.types.ty import Ty
+from sibon.tool.types.ty import INT, Ty
 
 PRELUDE = """\
 # sibon: 2027
@@ -815,3 +815,10 @@ def test_quotes_put_off_an_annotation() -> None:
     text = "# sibon: 2027\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass A:\n    b: {} | None\n\n\n@dataclass\nclass B:\n    n: int\n"
     assert {d.code for d in check(SourceFile("a.py", text.format("B")))} == ({"S408"} if sys.version_info < (3, 14) else set())
     assert check(SourceFile("a.py", text.replace("{} | None", '"B | None"'))) == []
+
+
+def test_an_argument_that_no_rule_reads_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "def f(x: int) -> int:\n    return abs(x // 0)"
+    assert codes(text) == []
+    monkeypatch.setattr(Expressions, "_call_abs", lambda self, expr: INT)
+    assert codes(text) == ["U001"]
