@@ -518,6 +518,15 @@ class Theory:
                                                         eq(self.take(whole, n), self.call("range", a, a + n))), self.take(whole, n))
         return self.call("range", low, high)
 
+    def columns_of(self, s: Term) -> tuple[Term, Term, Term] | None:
+        """A dictionary with its keys and values, if a sequence is written as its keys, its values or its items."""
+        first = s.args[0] if s.op.startswith("zip<") else s
+        if first.op.partition(".")[0] not in ("keys", "values") or not first.args:
+            return None
+        table = first.args[0]
+        keys, values = self.on("keys", table), self.on("values", table)
+        return (table, keys, values) if s in (keys, values) or s.op.startswith("zip<") and s.args == (keys, values) else None
+
     def paired(self, first: Term, second: Term) -> Term:
         """`zip(first, second)` for sequences of equal length."""
         left, right = self.elements[first.sort], self.elements[second.sort]

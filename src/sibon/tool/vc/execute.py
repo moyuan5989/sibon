@@ -731,6 +731,8 @@ class Executor:
         raw, x, condition, item = self.each(view, make)
         if want is not None:
             item = self.values.coerce(item, want)
+        raw, x, (condition, part) = self.by_columns(raw, x, (condition, item.term))
+        item = Val(part, item.ty)
         ty = ListOf(item.ty)
         if condition == TRUE and item.term == x:
             return Val(raw, ty)
@@ -742,7 +744,8 @@ class Executor:
         key, value = (self.values.component(pair, i) for i in range(2))
         ty = want or DictOf(key.ty, value.ty)
         parts = self.values.coerce(key, ty.key).term, self.values.coerce(value, ty.value).term
-        return Val(self.context.image(raw, x, condition, parts, self.theory.sort(ty)), ty)
+        raw, x, (condition, *columns) = self.by_columns(raw, x, (condition, *parts))
+        return Val(self.context.image(raw, x, condition, columns, self.theory.sort(ty)), ty)
 
     def each(self, view: View, make: Callable[[Val], tuple[Term, Val]]) -> tuple[Term, Term, Term, Val]:
         """The elements of an iterator, a variable for one of them, and what `make` gives for it."""
@@ -753,6 +756,31 @@ class Executor:
             condition, item = make(view.wrap(x))
         self.depth -= 1
         return raw, x, condition, item
+
+    def by_columns(self, raw: Term, x: Term, terms: Sequence[Term]) -> tuple[Term, Term, Sequence[Term]]:
+        """The same comprehension over the columns of a dictionary that it uses: the keys, the values, or both.
+
+        `[v for k, v in d.items() if k]` and `[d[k] for k in d if k]` become one term, and `sum(d[k] for k in d)` is `sum(d.values())`.
+        """
+        whole, *length = raw.args if raw.op.startswith("take.") else (raw,)
+        columns = self.theory.columns_of(whole)
+        if columns is None or whole == columns[2]:
+            return raw, x, terms
+        table, keys, values = columns
+        paired = self.theory.paired(keys, values)
+        key, value = (x, self.theory.on("get", table, x)) if whole == keys else (self.theory.part(x, 0), self.theory.part(x, 1))
+        one, other = var(f"{x.op}.key", key.sort), var(f"{x.op}.value", value.sort)
+        found = [substitute(t, {value: other, key: one}) for t in terms]
+        used = {v for t in found for v in variables(t)}
+        if x in used:                                           # the pair as a whole
+            return raw, x, terms
+        if one not in used or other not in used:
+            source, element_ = (keys, one) if other not in used else (values, other)
+        else:
+            source, element_ = paired, var(x.op, self.theory.elements[paired.sort])
+            parts = {one: self.theory.part(element_, 0), other: self.theory.part(element_, 1)}
+            found = [substitute(t, parts) for t in found]
+        return self.theory.take(source, *length) if length else source, element_, found
 
     def quantified(self, kind: Literal["forall", "exists"], lazy: Lazy) -> Term:
         """`all(...)` or `any(...)` over a comprehension."""
@@ -2137,6 +2165,8 @@ class Executor:
             item = view.item(k)
             self.assume(self.context.refinements.of_type(item))
             self.assume(*self.steps(item, raw))
+            if (columns := self.theory.columns_of(raw)) is not None:
+                self.assume(*(self.theory.step(c, k) for c in (*columns[1:], self.theory.paired(*columns[1:])) if c != raw))
             self.bind_target(stmt.target, item)
             known.update(self.now.facts)
             self.block(proof)
