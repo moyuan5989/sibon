@@ -20,7 +20,7 @@ from sibon.tool.surface.link import load_imports, parts
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.types.symbols import Function
-from sibon.tool.types.ty import NONE, Record
+from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.verify import Report, verify
@@ -132,10 +132,18 @@ def _is_bare(fn: Function) -> bool:
 
 def _definitions(typed: TypedModule) -> set[str]:
     """The functions that a contract calls and that have no loops. Their bodies say what they do."""
-    called = {getattr(n.func, "id", getattr(n.func, "attr", "")) for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block)
-              for n in ast.walk(block) if isinstance(n, ast.Call)}
+    called: set[str] = set()
+    for call in (n for block in ast.walk(typed.tree) if isinstance(block, ast.If) and is_spec_block(block) for n in ast.walk(block) if isinstance(n, ast.Call)):
+        match call.func:
+            case ast.Name(name):
+                called.add(name)
+            case ast.Attribute(owner, name):
+                ty = typed.expr_types.get(owner)
+                called |= {f"{ty.name}.{name}"} if isinstance(ty, Record) else {name} if ty is None or isinstance(ty, Union) else set()
+            case _:
+                pass
     return {n for n, fn in typed.module.written.items()
-            if n.split(".")[-1] in called and not any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(fn.node))}
+            if not called.isdisjoint((n, n.split(".")[-1])) and not any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(fn.node))}
 
 
 def _without(report: Report, proved: Collection[str]) -> Report:

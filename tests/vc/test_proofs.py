@@ -873,6 +873,14 @@ def f(b: B) -> int:
     assert code == 0 and "f is proved if these functions are: B.one, B.two" in out
 
 
+def test_a_method_is_not_a_definition_because_of_its_name() -> None:
+    found = reports(HEADER + "@dataclass(frozen=True)\nclass Box:\n    n: int\n    def get(self) -> int:\n        return self.n\n"
+                    "    def twice(self) -> int:\n        return 2 * self.n\n\n"
+                    "def f(d: dict[str, int], b: Box) -> int:\n    if SPEC:\n        ensures(lambda r: r == d.get('a', 0) + b.twice())\n"
+                    "    return d.get('a', 0) + 2 * b.n\n")
+    assert {n for n, r in found.items() if r.bare} == {"Box.get"}
+
+
 def test_modules_that_are_checked_together(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     base, user = tmp_path / "base.py", tmp_path / "user.py"
     good = "# sibon: 2027\nfrom sibon import SPEC, ensures\ndef f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    return n + 1\n"
