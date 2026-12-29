@@ -121,14 +121,15 @@ def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
     """The closed terms that Z3 does not match triggers against: those below quantifiers, and those in the definition
     of a constant, which it replaces by the definition, also below quantifiers."""
     found: dict[Term, None] = {}
-    seen: set[Term] = set()
+    seen: set[tuple[Term, bool]] = set()
 
     def visit(term: Term, below: bool) -> None:
-        if below and term.op in theory.functions and term.args and not variables(term):
+        if not term.args or (term, below) in seen:
+            return
+        seen.add((term, below))
+        if below and term.op in theory.functions and not variables(term):
             found.setdefault(term)
-        elif term.args and term not in seen:
-            if below:
-                seen.add(term)
+        else:
             for arg in term.args:
                 visit(arg, below or bool(term.bound))
 

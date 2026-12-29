@@ -223,8 +223,13 @@ def variables(term: Term) -> tuple[Term, ...]:
 def unknowns(terms: Iterable[Term]) -> tuple[Term, ...]:
     """The free variables and the constants `name!number` of a proof, in the order of their first use."""
     found: dict[Term, None] = {}
+    seen: set[tuple[Term, frozenset[Term]]] = set()             # large terms share most of their parts
 
     def visit(t: Term, hidden: frozenset[Term]) -> None:
+        if t.args:
+            if (t, hidden) in seen:
+                return
+            seen.add((t, hidden))
         if t.kind == "var":
             if t not in hidden:
                 found.setdefault(t)
@@ -258,8 +263,12 @@ def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
         return known[t]
 
     found: dict[Term, None] = {}
+    seen: set[Term] = set()
 
     def visit(t: Term) -> None:
+        if t in seen:
+            return
+        seen.add(t)
         free, needed = judge(t)
         if free and needed:
             found.setdefault(t)
