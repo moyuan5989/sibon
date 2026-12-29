@@ -8,7 +8,7 @@
   record says whether anything is left to prove.
 - `sibon check` also proves what a file needs from the modules that it imports. It exits with 2 if none of the
   files is a Sibon module.
-- `sibon check` finds measures and invariants of common loops, such as sums, searches and grouping by a key, so many loops need
+- `sibon check` finds measures and invariants of common loops, such as sums, searches, grouping by a key and filling a list, so many loops need
   no clauses.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`

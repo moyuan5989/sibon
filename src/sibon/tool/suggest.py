@@ -220,6 +220,8 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
         left, held = proofs(guesses)
         if len(held) == len(guesses):
             break
+        if effort.counted and left and rounds >= FIRST:         # no proof, so this is not worth more time
+            return nothing
         guesses = held
     if not left < written.keys():
         return nothing

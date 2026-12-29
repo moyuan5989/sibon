@@ -67,7 +67,7 @@ def f(xs: list[int], wanted: int) -> int | None:
             return i
         i += 1
     return None
-""", {"decreases(len(xs) - i)", "invariant(i >= 0)", "invariant(wanted not in xs[:i])"}),
+""", {"decreases(len(xs) - i)", "invariant(wanted not in xs[:i])"}),
     "a binary search": ("""\
 def f(xs: list[int], wanted: int) -> int:
     if SPEC:
@@ -198,7 +198,7 @@ def f(xs: list[int]) -> int:
             n += 1
         i += 1
     return n
-""", ((8, "decreases(len(xs) - i)"), (8, "invariant(i >= 0)"))),
+""", ((8, "decreases(len(xs) - i)"),)),
     "two ends": ("""\
 def f(xs: list[int]) -> bool:
     lo, hi = 0, len(xs) - 1
@@ -252,6 +252,48 @@ def test_nothing_is_inferred_for_a_wrong_loop(change: tuple[str, str]) -> None:
     text = HEADER + COUNTERS["a counter"][0]
     (report,) = prove(SourceFile("program.py", text.replace(*change, 1)), ["f"])
     assert report.verdict != "proved" and not report.inferred
+
+
+ELEMENTS = {
+    "a new list": """\
+def f(xs: list[int]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: len(r) == len(xs) and all(r[i] == xs[len(xs) - i - 1] for i in range(len(xs))))
+    r = [0] * len(xs)
+    i = 0
+    while i < len(xs):
+        r[i] = xs[len(xs) - i - 1]
+        i += 1
+    return r
+""",
+    "in place": """\
+def f(xs: Mut[list[int]]) -> None:
+    if SPEC:
+        ensures(len(xs) == len(old(xs)) and all(xs[k] == abs(old(xs)[k]) for k in range(len(xs))))
+    for i in range(len(xs)):
+        if xs[i] < 0:
+            xs[i] = -xs[i]
+""",
+    "no element twice": """\
+def f(xs: list[int]) -> bool:
+    if SPEC:
+        ensures(lambda r: r == all(xs[i] != xs[j] for i in range(len(xs)) for j in range(i + 1, len(xs))))
+    seen: set[int] = set()
+    i = 0
+    while i < len(xs):
+        if xs[i] in seen:
+            return False
+        seen.add(xs[i])
+        i += 1
+    return True
+""",
+}
+
+
+@pytest.mark.parametrize("name", ELEMENTS)
+def test_loops_over_the_elements_need_no_clauses(name: str) -> None:
+    (report,) = prove(SourceFile("program.py", HEADER + ELEMENTS[name]), ["f"])
+    assert report.verdict == "proved" and report.inferred
 
 
 def test_only_the_goal_that_lacks_a_clause_stays_open() -> None:
@@ -342,11 +384,10 @@ def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys:
     assert "2 proved (1 with clauses that the checker found; `--suggest` shows them)" in capsys.readouterr().err
     assert main(["check", "--json", str(file)]) == 0
     records = {r["function"]: r["inferred"] for r in map(json.loads, capsys.readouterr().out.splitlines()[:-1])}
-    assert records == {"counts.f": [{"line": 8, "clause": "decreases(len(xs) - i)"}, {"line": 8, "clause": "invariant(i >= 0)"}], "counts.g": []}
+    assert records == {"counts.f": [{"line": 8, "clause": "decreases(len(xs) - i)"}], "counts.g": []}
     assert main(["check", "--suggest", str(file)]) == 0
     assert capsys.readouterr().out == f"""{file}:8:1: add to this loop: decreases(len(xs) - i)
-{file}:8:1: add to this loop: invariant(i >= 0)
-    the checker proves these, and with them f
+    the checker proves this, and with it f
 """
 
 

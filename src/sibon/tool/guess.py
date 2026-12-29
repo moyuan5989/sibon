@@ -48,12 +48,14 @@ def replaced(node: ast.expr, changes: Mapping[str, ast.expr]) -> ast.expr:
 
 
 def simplified(node: ast.expr) -> ast.expr:
-    """Without the parts of a condition that are decided because the result is known to be `None`."""
+    """Without the parts of a condition that are decided because the result is known to be `None` or `True`."""
     match node:
         case ast.Compare(ast.Constant(None), [ast.Is()], [ast.Constant(None)]):
             return ast.Constant(True)
         case ast.Compare(ast.Constant(None), [ast.IsNot()], [ast.Constant(None)]):
             return ast.Constant(False)
+        case ast.Compare(ast.Constant(True), [ast.Eq()], [other]):
+            return other
         case ast.BoolOp(op, values):
             parts = [simplified(v) for v in values]
             deciding = isinstance(op, ast.Or)
@@ -175,7 +177,7 @@ class Effects:
                     self.read(otherwise, own, [*under, negated(known)], dict(local))
                     if isinstance(then[-1], (ast.Return, ast.Raise, ast.Break)):
                         self.leaves.append([*under, known])
-                    if isinstance(then[-1], (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                    if isinstance(then[-1], ast.Continue):      # a round that is over took no other way out
                         under.append(negated(known))
                 case _:
                     pass
@@ -226,6 +228,10 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
     if isinstance(loop, ast.While):             # what is compared by the test can be equal in the end
         sides = [(c.left, c.comparators[0]) for c in ast.walk(loop.test) if isinstance(c, ast.Compare)]
         ends += [other for a, b in sides for one, other in ((a, b), (b, a)) for end in ends if ast.unparse(end) == ast.unparse(one)]
+    positions = [*dict.fromkeys(name for way in ways if way.target == "k" for name in way.inside)]
+    for name, updates in effects.updates.items():               # the elements that no round has reached
+        if any(kind == "store" for kind, _, _ in updates) and name in facts.params and is_sequence(types.get(name)):
+            yield from (f"all({name}[k] == old({name})[k] for k in range({at}, len({name})))" for at in positions)
     for result, promise in promises(fn):
         for end in ends if result is not None else [None]:
             whole = promise if end is None or result is None else simplified(replaced(promise, {result: end}))
@@ -233,6 +239,8 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
                 continue
             for way in ways:
                 yield ast.unparse(replaced(whole, way.partly))
+            for at in positions:
+                yield from _up_to(at, whole)
             yield ast.unparse(whole)
     for outer in around:
         yield from map(ast.unparse, clauses(outer, "invariant"))
@@ -258,6 +266,31 @@ def for_loop(facts: Facts, loop: Loop) -> Iterator[str]:
         for way in ways:
             if way.item is not None:
                 yield from (f"all({way.item} in {name} for {way.item} in {way.seen})", f"all(e in {way.seen} for e in {name})")
+
+
+def _up_to(position: str, claim: ast.expr) -> Iterator[str]:
+    """`all(... for k in range(n))` for the numbers below a position. A variable with that name gets another one."""
+    match claim:
+        case ast.Call(ast.Name("all"), [ast.GeneratorExp(generators=[ast.comprehension(iter=ast.Call(ast.Name("range"), [*_, stop])), *_])]) \
+                if ast.unparse(stop) != position:
+            pass
+        case _:
+            return
+    free = next(n for n in ("k", "m", "n", "p") if n not in names(claim))
+    whole = replaced(claim, {position: ast.Name(free)}) if position in _bound(claim) else claim
+    for every in (False, True):                                 # the first range, or all with the same end
+        part = deepcopy(whole)
+        for at, loop in enumerate(n for n in ast.walk(part) if isinstance(n, ast.comprehension)):
+            match loop.iter:
+                case ast.Call(ast.Name("range"), [*_, end]) as numbers if ast.unparse(end) == ast.unparse(stop) and (every or not at):
+                    numbers.args[-1] = ast.Name(position)
+                case _:
+                    pass
+        yield ast.unparse(part)
+
+
+def _bound(node: ast.expr) -> set[str]:
+    return {name for n in ast.walk(node) if isinstance(n, ast.comprehension) for name in names(n.target)}
 
 
 def _start(name: str, first: Mapping[str, ast.expr], moving: set[str]) -> list[str]:
