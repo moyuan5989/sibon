@@ -84,12 +84,11 @@ def test_invalid_format(field: str) -> None:
 
 
 @pytest.mark.parametrize("spec", ["d", "+08", ",", "_d", "x", "X", "b", "o"])
-def test_digit_limit(spec: str) -> None:
+def test_integers_of_any_size_are_written(spec: str) -> None:
     text = HEADER + f"def f(n: int) -> str:\n    return f'{{n:{spec}}}'\n"
     src = SourceFile("text.py", text)
     assert not check(src)
-    report = verify(src, check_types(src))[-1]
-    assert [g.goal.kind for g in report.open] == ([] if spec in ("x", "X", "b", "o") else ["no ValueError"])
+    assert verify(src, check_types(src))[-1].verdict == "proved"
 
 
 @pytest.mark.parametrize("method", ["center", "rjust", "ljust"])

@@ -1736,10 +1736,6 @@ class Executor:
             return Val(ite(value.term, theory.text("True"), theory.text("False")), STR)
         if value.ty not in (STR, INT):
             raise Unsupported(f"`str` of `{show(value.ty)}`")
-        if value.ty == INT and not spec.endswith(("x", "X", "o", "b")):
-            limit = theory.digit_limit()
-            self.succeeds(and_((num(0) - limit < value.term, value.term < limit)), "ValueError", asserts, span,
-                          f"{text}: str(n) needs abs(n) < 10**4300")
         if spec and spec != "d":
             return Val(theory.opaque("format", (value.term, args[1].term), theory.sort(STR)), STR)
         return value if value.ty == STR else Val(theory.digits(value.term), STR)

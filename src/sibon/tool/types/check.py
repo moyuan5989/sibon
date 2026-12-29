@@ -1067,7 +1067,9 @@ class Checker(Expressions):
             shape = call if call is not None else ast.copy_location(ast.Call(stmt.exc, [], []), stmt.exc)
             self.bind_arguments(shape, info.name, info.fields, field_defaults(info.node) if info.node is not None else None)
         elif info is not None and call is not None and self.arguments(call, 0, 1) and call.args:
-            self.check(call.args[0], STR)
+            ty = self.infer(call.args[0])
+            if not is_value(ty):
+                self.report("S410", call.args[0], f"an exception holds an immutable value, not `{show(ty)}`")
         if stmt.cause is not None and not is_none(stmt.cause):
             if not isinstance(stmt.cause, ast.Name) or not isinstance(self.peek(stmt.cause), Exc):
                 self.report("S422", stmt.cause, "the cause must be the exception being handled, or None")

@@ -302,6 +302,7 @@ def main() -> None:
     wanted = request["claims"]
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
+    sys.set_int_max_str_digits(0)                               # proofs assume that there is no limit
     values = Values(request["numbers"], request["texts"])
     trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"], request["escapes"]), values, request["share"],
                     request["vocabulary"], request["kept"])

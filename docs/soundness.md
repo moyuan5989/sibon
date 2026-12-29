@@ -13,7 +13,9 @@ This page lists the assumptions behind that, how the checker is tested, and wher
   not, unless they go through `guarded`.
 - **Nobody changes Sibon's objects from outside**, with `setattr` or from another thread for example.
 - **There is enough memory and stack.** A proved function can still end with `MemoryError` or `RecursionError`, and with
-  `OverflowError` where Python cannot store the result, such as `1 << 2**64` or a sequence repeated 2**63 times.
+  `OverflowError` where Python cannot store the result, such as `1 << 2**64` or a sequence repeated 2**63 times. `str(n)` and f-strings raise `ValueError` for integers of
+  more than 4300 digits, unless the program lifts that limit with `sys.set_int_max_str_digits`.
+- **One run is like the other.** A function without parameters can be proved by running it, on the Python that runs the checker.
 - **The cache is yours.** `~/.cache/sibon` holds the solver's answers, and whoever can write to it can make a function look
   proved. Run CI with `--no-cache`.
 

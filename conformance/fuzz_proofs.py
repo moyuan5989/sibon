@@ -628,6 +628,7 @@ def main() -> int:
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
     context = multiprocessing.get_context("fork")
     with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
+    sys.set_int_max_str_digits(0)
         for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust, options.infer), seeds, chunksize=4):
             counts["programs"] += 1
             counts[outcome] += 1

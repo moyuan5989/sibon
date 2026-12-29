@@ -28,7 +28,11 @@
   "cancelling undoes a reservation", need no contracts: write them as functions with `assert`.
 - `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions without `ensures` or
   whose names start with `_`, except special methods. `--fn NAME` and `--json` still show them.
-- `sibon check` no longer counts functions without `ensures` as proved, and names the ones that callers know nothing about.
+- `sibon check` no longer counts functions without `ensures` as proved. It shows only the first open goal of a function; `--fn NAME` shows
+  the others.
+- A function without parameters is proved if its only run ends without an error.
+- What the contracts of called functions declare may leave a rule, a function that returns nothing and has an `assert`.
+- `str(n)` and f-strings need no bound on the number of digits any more. `raise KeyError(n)` takes any immutable value.
 - Sums and lengths of comprehensions are known after one element of the source is removed: `del self.items[key]`, `xs.pop(i)`.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
