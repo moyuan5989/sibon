@@ -204,3 +204,45 @@ def test_what_the_outline_says() -> None:
         + "    @mutating\n    def all(self) -> None:\n        self.items, self.rows, self.row, self.n = [], [], Row(), 0\n"
     said = effects(SourceFile("program.py", START + text))
     assert [*said.values()] == ["changes only self.items, self.row", "changes nothing"]
+
+
+STORE = """\
+def bump(row: Mut[Row]) -> None:
+    row.n -= 1
+
+
+def drop(d: Mut[dict[str, int]]) -> None:
+    d["a"] = -1
+
+
+class Store:
+    def __init__(self) -> None:
+        self.row = Row()
+        self.sizes: dict[str, int] = {}
+        self.last = 0
+
+    @invariant
+    def valid_row(self) -> bool:
+        return self.row.n >= 0
+
+    @invariant
+    def valid_sizes(self) -> bool:
+        return all(n >= 0 for n in self.sizes.values())
+
+    @mutating
+    def change(self, k: str, n: int) -> None:
+"""
+
+
+@pytest.mark.parametrize(("body", "proved"), [
+    ("self.last = n", True), ("self.row.m = n", True), ("self.sizes[k] = 3", True), ("for i in range(n):\n            self.last += i", True),
+    ("self.row.n = n", False), ("bump(self.row)", False), ("self.sizes[k] = n", False), ("drop(self.sizes)", False),
+    ("for i in range(n):\n            self.sizes[k] = -i\n            self.last += 1", False),
+])
+def test_invariants_about_fields_that_change(body: str, proved: bool) -> None:
+    text = f"{STORE}        {body}\n"
+    src = SourceFile("program.py", START.replace("import SPEC, Mut, ensures", "import SPEC, Mut, ensures, invariant") + text)
+    assert [d.render() for d in check(src)] == []
+    report = next(r for r in prove(src) if r.function == "Store.change")
+    assert (report.verdict == "proved") == proved
+    assert proved or {o.goal.kind for o in report.open} == {"class invariant"}

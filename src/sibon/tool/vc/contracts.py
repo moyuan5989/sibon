@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 from sibon.tool.bir import ir
@@ -72,6 +72,7 @@ class Refinements:
         self.constant = constant
         self.invariant = invariant
         self.depth = 0
+        self.read: dict[str, frozenset[str]] = {}
         self.names: dict[Term, str] = {}                        # the class invariant that a fact comes from
 
     def of_annotation(self, annotation: ast.expr | None, value: Val) -> Term:
@@ -82,14 +83,26 @@ class Refinements:
         """What the annotation itself says. The rest holds for every value except an object that its own method changes."""
         return self._annotated(annotation, value) if annotation is not None else and_(())
 
-    def invariants(self, value: Val) -> list[tuple[str, Term]]:
-        """The invariants of the class of an object, with their names."""
+    def invariants(self, value: Val, same: Collection[str] = ()) -> list[tuple[str, Term]]:
+        """The invariants of the class of an object, with their names, except those that are only about the fields in `same`."""
         found: list[tuple[str, Term]] = []
         for test, part in self.values.cases(value):
             if isinstance(part.ty, Record):
-                found += [(m.origin or m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants]
+                found += [(m.origin or m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants
+                          if not self.fields_of(m).issubset(same)]
         self.names |= {fact: name for name, claim in found for fact in conjuncts(claim)}
         return found
+
+    def fields_of(self, invariant: Function) -> frozenset[str]:
+        """The fields that an invariant reads, or an empty name for more than fields."""
+        if invariant.name not in self.read:
+            this = invariant.params[0].name
+            fields = [n.attr for n in ast.walk(invariant.node) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == this]
+            uses = sum(isinstance(n, ast.Name) and n.id == this for n in ast.walk(invariant.node))
+            owner = invariant.params[0].ty
+            known = {f.name for f in self.module.records[owner.name].fields} if isinstance(owner, Record) else set[str]()
+            self.read[invariant.name] = frozenset(fields) if uses == len(fields) and known.issuperset(fields) else frozenset({""})
+        return self.read[invariant.name]
 
     def _head(self, annotation: ast.expr) -> str:
         target = annotation.value if isinstance(annotation, ast.Subscript) else annotation

@@ -7,7 +7,7 @@ no goals. A specification is executed in both: once for the goals that make it w
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import partial
@@ -477,9 +477,9 @@ class Executor:
             if i > 0 or self.owner is None or place.root != self.owner.name:
                 self.conform(value, self.where)
 
-    def conform(self, value: Val, span: Span) -> None:
-        """The obligation that the invariants of an object hold."""
-        for name, claim in self.context.refinements.invariants(value) if not self.pure else ():
+    def conform(self, value: Val, span: Span, same: Collection[str] = ()) -> None:
+        """The obligation that the invariants of an object hold. `same`: fields that are as they were when all invariants held."""
+        for name, claim in self.context.refinements.invariants(value, same) if not self.pure else ():
             if not all(c in self.now.facts for c in conjuncts(claim)):
                 self.prove("class invariant", claim, span, name)
 
@@ -490,7 +490,7 @@ class Executor:
 
     def intact_owner(self, span: Span) -> None:
         if self.owner is not None and self.owner.mode == "mut" and not self.pure:
-            self.conform(self.root(self.owner.name), span)
+            self.conform(self.root(self.owner.name), span, self.context.unchanged(self.function).get(self.owner.name, ()))
 
     def replaced(self, value: Val, path: tuple[ir.Projection, ...], new: Val) -> Val:
         if not path:
