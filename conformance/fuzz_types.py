@@ -157,8 +157,57 @@ def _blocks(tree: ast.AST) -> list[list[ast.stmt]]:
             for name in ("body", "orelse", "finalbody") if isinstance(value := getattr(node, name, None), list) and value]
 
 
+_KEYWORDS = "start", "key", "default", "reverse", "strict", "sep", "maxsplit", "x", "y", "n"
+
+
+def change_arguments(tree: ast.AST, rng: random.Random) -> None:
+    """Another number of arguments, another order, or a name for one of them."""
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    if not calls:
+        return
+    call = rng.choice(calls)
+    others = [a for c in calls for a in (*c.args, *(k.value for k in c.keywords))] or [ast.Constant(1)]
+    match rng.randrange(5):
+        case 0:
+            call.args.insert(rng.randrange(len(call.args) + 1), copy.deepcopy(rng.choice([*others, ast.Constant(0), ast.Constant(1)])))
+        case 1 if call.args:
+            del call.args[rng.randrange(len(call.args))]
+        case 2 if call.args:
+            call.keywords.append(ast.keyword(rng.choice([*_KEYWORDS, *(k.arg for c in calls for k in c.keywords if k.arg)]), call.args.pop()))
+        case 3 if call.keywords:
+            call.args.append(call.keywords.pop(rng.randrange(len(call.keywords))).value)
+        case _:
+            rng.shuffle(call.args)
+
+
+def change_pattern(tree: ast.AST, rng: random.Random) -> None:
+    """A pattern in the place of another one, an alternative more, or a class pattern with its fields in another order."""
+    cases = [c for n in ast.walk(tree) if isinstance(n, ast.Match) for c in n.cases]
+    if not cases:
+        return
+    case = rng.choice(cases)
+    found = [p for c in cases for p in ast.walk(c.pattern) if isinstance(p, ast.pattern)]
+    classes = [p for p in ast.walk(case.pattern) if isinstance(p, ast.MatchClass)]
+    match rng.randrange(4):
+        case 0:
+            case.pattern = copy.deepcopy(rng.choice(found))
+        case 1:
+            case.pattern = ast.MatchOr([case.pattern, copy.deepcopy(rng.choice(found))])
+        case 2 if classes:
+            rng.shuffle(rng.choice(classes).patterns)
+        case _:
+            slots = [(p.patterns, i) for p in ast.walk(case.pattern) if isinstance(p, (ast.MatchClass, ast.MatchSequence, ast.MatchOr))
+                     for i in range(len(p.patterns))]
+            if slots:
+                patterns, index = rng.choice(slots)
+                patterns[index] = copy.deepcopy(rng.choice(found))
+
+
 def mutate(tree: ast.Module, rng: random.Random) -> None:
-    kind = rng.randrange(8)
+    kind = rng.randrange(11)
+    if kind >= 8:
+        (change_arguments if kind < 10 else change_pattern)(tree, rng)
+        return
     if kind <= 2:
         slots = list(_expression_slots(tree))
         node, name, index = rng.choice(slots)

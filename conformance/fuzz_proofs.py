@@ -51,6 +51,7 @@ import families  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
 import programs  # noqa: E402
+from fuzz_types import change_arguments, change_pattern  # noqa: E402
 
 GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program, "families": families.program}
 PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
@@ -73,7 +74,7 @@ class Mutator:
 
     def change(self) -> None:
         actions = (self.operator, self.operator, self.number, self.name, self.expression, self.delete, self.delete,
-                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.leave, self.wrap, self.bounds, self.simplify)
+                   self.negate, self.move, self.repeat, self.claim, self.claim, self.arguments, self.arguments, self.pattern, self.leave, self.wrap, self.bounds, self.simplify)
         for _ in range(20):
             if self.rng.choice(actions)():
                 return
@@ -198,11 +199,12 @@ class Mutator:
         return True
 
     def arguments(self) -> bool:
-        node = self.pick([n for n in self.nodes(ast.Call) if len(n.args) > 1])
-        if node is None:
-            return False
-        node.args.reverse()
-        return True
+        change_arguments(ast.Module(self.function.body, []), self.rng)
+        return bool(self.nodes(ast.Call))
+
+    def pattern(self) -> bool:
+        change_pattern(ast.Module(self.function.body, []), self.rng)
+        return bool(self.nodes(ast.Match))
 
     def leave(self) -> bool:
         """Leave a loop or the function early."""
