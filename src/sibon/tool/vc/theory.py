@@ -420,6 +420,9 @@ class Theory:
                                                         eq(total(s), self.at(s, num(0)) + total(rest))), total(rest))
         negative = quantify("exists", [i], and_((num(0) <= i, i < self.length(s), self.at(s, i) < 0)), [(self.at(s, i),)])
         self.axiom(f"sum_nonneg.{sort}", [s], or_((num(0) <= total(s), negative)), total(s))
+        j, front, back = var("j", INT), total(self.take(s, i)), total(self.drop(s, var("j", INT)))
+        self.axiom(f"sum_cut.{sort}", [s, i, j], implies(and_((num(0) <= i, i < self.length(s), eq(j, i + 1))),
+                                                         eq(front + self.at(s, i) + back, total(s))), (front, back))
         self.axiom(f"sum_update.{sort}", [s, i, x],
                    implies(and_((num(0) <= i, i < self.length(s))),
                            eq(total(self.update(s, i, x)), total(s) - self.at(s, i) + x)), total(self.update(s, i, x)))

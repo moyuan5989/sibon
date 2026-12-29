@@ -469,7 +469,7 @@ class Context:
              image(theory.append(s, x)))
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
         if source != TEXT:
-            self._update_axiom(name, source, function, image)
+            self._change_axioms(name, source, function, image)
         if value_of(item) is not None:
             rule("sum", [s], eq(theory.on("sum", whole), mul(item, size(whole))), theory.on("sum", whole))
         if condition == TRUE:
@@ -495,19 +495,24 @@ class Context:
         rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
              (whole, at(s, j)))
 
-    def _update_axiom(self, name: str, source: str, function: Image, image: Callable[[Term], Term]) -> None:
-        """What becomes of the list if one element of the source changes. With a condition, only the sum is described."""
+    def _change_axioms(self, name: str, source: str, function: Image, image: Callable[[Term], Term]) -> None:
+        """What becomes of the list if one element of the source changes or goes. With a condition, only the sum and the length are described."""
         theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured
-        s, i = var("s", source), var("i", INT)
+        s, i, j = var("s", source), var("i", INT), var("j", INT)
         changed, inside = image(theory.update(s, i, x)), and_((num(0) <= i, i < theory.length(s)))
-        bound = [s, i, x, *captured]
         if condition == TRUE:
-            theory.axiom(f"update {name}", bound, implies(inside, eq(changed, theory.update(image(s), i, item))), changed)
-        elif item.sort == INT:
-            share = ite(condition, item, num(0))
-            before = substitute(share, {x: theory.at(s, i)})
-            total = theory.on("sum", changed)
-            theory.axiom(f"sum_update {name}", bound, implies(inside, eq(total, theory.on("sum", image(s)) - before + share)), total)
+            theory.axiom(f"update {name}", [s, i, x, *captured], implies(inside, eq(changed, theory.update(image(s), i, item))), changed)
+
+        def described(label: str, measure: Callable[[Term], Term], share: Term) -> None:
+            before, total = substitute(share, {x: theory.at(s, i)}), measure(image(s))
+            if condition != TRUE:
+                theory.axiom(f"{label}_update {name}", [s, i, x, *captured], implies(inside, eq(measure(changed), total - before + share)), measure(changed))
+            front, back = measure(image(theory.take(s, i))), measure(image(theory.drop(s, j)))
+            theory.axiom(f"{label}_cut {name}", [s, i, j, *captured], implies(and_((inside, eq(j, i + 1))), eq(front + before + back, total)), (front, back))
+
+        described("size", theory.length, ite(condition, num(1), num(0)))
+        if item.sort == INT:
+            described("sum", lambda t: theory.on("sum", t), ite(condition, item, num(0)))
 
     def _dict_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
         theory, x, condition, (key, value), captured = \

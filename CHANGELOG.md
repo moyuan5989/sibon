@@ -29,6 +29,7 @@
 - `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions without `ensures` or
   whose names start with `_`, except special methods. `--fn NAME` and `--json` still show them.
 - `sibon check` no longer counts functions without `ensures` as proved, and names the ones that callers know nothing about.
+- Sums and lengths of comprehensions are known after one element of the source is removed: `del self.items[key]`, `xs.pop(i)`.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`
   are part of the language, and `list.index`, `list.remove` and `tuple.index` can be proved.
