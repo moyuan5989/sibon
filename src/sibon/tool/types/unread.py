@@ -26,11 +26,10 @@ def _calls(node: ast.AST) -> Iterator[ast.Call]:
     """The calls in a statement, without those in annotations, such as `Ge(0)`."""
     if isinstance(node, ast.Call):
         yield node
-    for name, value in ast.iter_fields(node):
-        if name != "annotation":
-            for part in value if isinstance(value, list) else [value]:
-                if isinstance(part, ast.AST):
-                    yield from _calls(part)
+    annotation = getattr(node, "annotation", None)
+    for part in ast.iter_child_nodes(node):
+        if part is not annotation:
+            yield from _calls(part)
 
 
 def _read(expr: ast.expr, types: Mapping[ast.expr, Ty], variables: set[str]) -> bool:
