@@ -127,7 +127,7 @@ def _is_bare(fn: Function) -> bool:
     """Whether a function returns or changes something, and its contract does not say what."""
     block = contract_block(fn.node)
     said = block is not None and any(name == "ensures" for name, _ in clauses(block.body))
-    return not (said or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
+    return not (said or fn.name.endswith(".__init__") or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
 
 
 def _definitions(typed: TypedModule) -> set[str]:

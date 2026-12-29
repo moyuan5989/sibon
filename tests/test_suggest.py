@@ -472,7 +472,7 @@ def test_a_function_that_calls_one_with_inferred_clauses(tmp_path: Path, capsys:
     file.write_text(HEADER + COUNTERS["a counter"][0] + "\n\ndef g(xs: list[int]) -> int:\n    return f(xs) + 1\n")
     assert [(r.function, r.relies_on) for r in prove(SourceFile(str(file), file.read_text()), ["f", "g"])] == [("f", ()), ("g", ())]
     assert main(["check", str(file)]) == 0
-    assert "2 proved (1 with clauses that the checker found; `--suggest` shows them)" in capsys.readouterr().err
+    assert "2 only free of errors (1 with clauses that the checker found; `--suggest` shows them)" in capsys.readouterr().err
     assert main(["check", "--json", str(file)]) == 0
     records = {r["function"]: r["inferred"] for r in map(json.loads, capsys.readouterr().out.splitlines()[:-1])}
     assert records == {"counts.f": [{"line": 8, "clause": "decreases(len(xs) - i)"}], "counts.g": []}

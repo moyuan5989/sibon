@@ -131,6 +131,10 @@ def _check(args: argparse.Namespace) -> int:
         files = "file" if len(sources) == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.proofs:
+            for src in sources:
+                bare = [r.function for p, r in reports[:named] if str(p) == src.path and r.bare and r.verdict == "proved"]
+                if bare:
+                    print(f"{src.path}: no `ensures` says what these return or change, so nothing is proved about that: {', '.join(bare)}", file=sys.stderr)
             print(f"{summary}; functions: {counted(reports[:named])}"
                   + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
         else:
@@ -157,13 +161,12 @@ def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], skipped:
 
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
-    counts = Counter(r.verdict for _, r in reports)
-    found = sum(bool(r.inferred) and not r.open for _, r in reports)
-    bare = sum(r.bare and r.verdict == "proved" for _, r in reports)
-    notes = [f"{found} with clauses that the checker found; `--suggest` shows them"] * bool(found) \
-        + [f"{bare} without `ensures`: only that no error occurs"] * bool(bare)
-    note = "".join(f" ({n})" for n in notes)
-    return ", ".join(f"{n} {v}{note if v == 'proved' else ''}" for v, n in counts.items()) or "none"
+    def label(report: Report) -> str:
+        return "only free of errors" if report.bare and report.verdict == "proved" else report.verdict
+
+    found = Counter(label(r) for _, r in reports if r.inferred and not r.open)
+    notes = {v: f" ({n} with clauses that the checker found; `--suggest` shows them)" for v, n in found.items()}
+    return ", ".join(f"{n} {v}{notes.get(v, '')}" for v, n in Counter(label(r) for _, r in reports).items()) or "none"
 
 
 def dependencies(sources: Sequence[SourceFile], reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]:
