@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `sibon check` takes much less time for large files. Queries for the solver are the same as before, but common parts are kept; the search for
+  invariants of classes and of loops leaves out what cannot change its result.
+- A function without parameters is run before anything is proved, and its run is its proof, also if a proof would have been possible.
+
 ## 0.2.0a3 (2026-12-29)
 
 - `sibon check` finds invariants of classes with an `__init__`, such as `all(t.room in self.rooms for t in self.talks.values())`, and proves that
