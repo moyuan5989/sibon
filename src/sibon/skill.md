@@ -14,16 +14,14 @@ does not have; the message says what to write instead.
 
 ## The loop
 
-1. Write tests of what was asked for, as in any Python project, with examples from the request and not from your code. A proof
-   only shows that the code does what the contract says. Tests show whether the contract says what was asked for.
-2. Write the signature and the contract, in an `if SPEC:` block at the top of the function. See "What to put in a contract". Run `sibon check --fast FILE`. Fix one diagnostic at a time, the first one first.
-3. Run `sibon fix FILE` to apply every mechanical rewrite (diagnostics that say `autofix:`).
-4. For anything else, `sibon rules CODE` explains the rule and what to write instead.
-5. Repeat until `sibon check --fast` exits 0.
-6. Run `sibon test FILE`: it calls every function with small and random arguments and on objects that calls of methods have made, and checks contracts,
-   invariants and measures. Fix what fails before you try to prove anything. `the contract of f allows another outcome`
-   is not an error in the code. It asks whether the request rules the other outcome out. If it does, add the clause that says so.
-7. Run `sibon check --fn NAME FILE` and close one open goal at a time. The verdict says what to do:
+1. Before you write code, write the rules, from the request alone. See "Rules". They go into a Sibon file of their own, such as `rules.py`.
+2. Write the module as you would write Python, within the subset. A `raise` needs no declaration, and most functions need no contract.
+3. Run `sibon fix FILE`, then `sibon check --fast FILE`. Fix one diagnostic at a time, the first one first. `sibon rules CODE` explains a rule of the
+   language and what to write instead.
+4. Run `sibon test rules.py`. It calls every rule with small and random arguments, and with objects that calls of their methods have made.
+   When a rule fails, read the sentence of the request again. If the code is wrong, change the code. Change a rule only if the request
+   says something else, never because the code does something else.
+5. Run `sibon check rules.py`. It tries to prove the rules for all arguments, together with what they use from the module. The verdict says what to do:
 
 | verdict | meaning | what to do |
 |---|---|---|
@@ -44,9 +42,57 @@ does not have; the message says what to write instead.
 prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
 minute, and "goals are still open" means that you have to find the rest.
 
+A rule that is `unproved` and holds in thousands of runs is good evidence. Prove it if that is cheap or if the request asks for proofs. An error
+that is `refuted` always has to be fixed.
+
+## Rules
+
+A rule is a function that calls the public operations of the module and asserts what the request says about them:
+
+```python
+# sibon: 2027
+from playlist import Playlist
+from sibon import SPEC, Mut, raises
+
+
+def removing_undoes_adding(songs: Mut[Playlist], title: str) -> None:
+    """Whoever removes the song that they just added has the playlist from before."""
+    before = songs.titles()
+    songs.add(title)
+    assert songs.titles() == before + [title]
+    songs.remove(title)
+    assert songs.titles() == before
+
+
+def no_song_twice(songs: Mut[Playlist], title: str) -> None:
+    """Adding a song that is in the playlist, or a song to a full playlist, is a ValueError."""
+    if SPEC:
+        raises(ValueError, title in songs.titles() or len(songs.titles()) >= songs.limit)
+    songs.add(title)
+
+
+def example() -> None:
+    songs = Playlist(2)
+    songs.add("Blue")
+    songs.add("Red")
+    songs.remove("Blue")
+    assert songs.titles() == ["Red"]
+```
+
+- Write one for every sentence of the request that says what happens, with the sentence as its docstring. Use the words of the request and the public
+  names only, so that the rule stays true when the module is written in another way.
+- Say how operations belong together: what undoes what, which numbers add up, what a report shows after each operation that it is about, and what stays the
+  same for everybody else. One operation is often tested alone and wrong together with an older one.
+- Say when an operation is refused with `raises(E, P)`. Without the clause, a rule only covers the calls that are not refused.
+- A function without parameters is an example. Take the numbers from the request, or work them out from it by hand.
+- For a new request, first go through the old rules. Keep each one that the request does not change. Change the ones that it does change, and
+  write new ones for what the new rule means for every older operation and report.
+
+## Proofs
+
 When a goal stays open, look for these first:
 
-- Callers know what a function does from its body if it has no loop and no `ensures`. Otherwise they know only its contract. A function that returns a dictionary has to say which keys
+- A function that returns a dictionary has to say which keys
   it has, in both directions, as well as which values.
 - A loop that changes a dictionary needs an invariant that the old keys are still there.
 - An invariant about a dictionary is easier over its keys (`for k in d`, with `d.get(k, 0)`) than over `d.items()`.
@@ -55,28 +101,26 @@ When a goal stays open, look for these first:
   has to be defined for every object: write `0 <= self.i < len(self.xs) and self.xs[self.i] == 0` in one method.
 - A sum over something that does not occur is 0 only by induction: use a lemma that takes one element off the end.
 
-## What to put in a contract
+## Contracts
 
-- Say what a function returns or changes, in the words of the request. Without `ensures`, only the absence of errors is proved;
-  `sibon check` lists these functions. Give each one a clause, or cover it with tests.
+Contracts go into an `if SPEC:` block at the top of a function. Write them where a proof needs them or where callers should rely on them:
+
+- Callers know what a function does from its body if it has no loop and no `ensures`. A function with a loop needs `ensures`, in the words of the request.
 - Say how the parts of an object belong together in an `@invariant`. If every seat is free or sold,
   write `self.seats == len(self.free) + len(self.sold)`: a method that changes one part and forgets the other cannot be proved.
 - Do not write what stays the same if the checker knows it. When an exception leaves a function, `self` and `Mut` arguments are as they
   were before, unless `then=` says something else. After a call, callers know that the fields that a function never assigns are the same.
 - For the rest, say it for the parts: `ensures(self.stock == old(self.stock) | {sku: n})` changes one key and no other.
-- Before you change a module, find every function that reads or changes the state that the new rule is about, and decide for each what
-  the rule means there. Change contracts and tests first, then bodies. Keep the old tests.
-- A request for a new rule is also a request to change the contracts that state the old one. If orders now have discounts, a `total` with
-  `ensures(lambda r: r == sum(self.prices))` is proved and wrong. Test every function that reports on orders after a discount.
-- The contract of an internal function is good enough when it proves what its callers promise. Spend the effort on the functions that others call.
+- A new request can make an old contract wrong. If orders now have discounts, a `total` with `ensures(lambda r: r == sum(self.prices))` is proved and wrong.
 - Start a function that reports something with a docstring in the words of the request: "Seats that can still be sold", not "Seats minus tickets". Whoever
   changes the module next has only the file, and has to know what the number means when a new rule changes how it is computed.
 
 ## Integrity
 
-- When you are done, show the person `sibon contracts FILE`, or with `--against REVISION` what you changed in contracts. That is what
-  they have to approve. If you were asked to change only code, `--against` must print nothing.
-- Do not weaken a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
+- When you are done, show the person the rules and `sibon contracts FILE`, or with `--against REVISION` what you changed in contracts. That is what
+  they have to approve. If you were asked to change only code, the rules stay as they are and `--against` prints nothing.
+- Say which rules are proved, which ones hold in all runs but are not proved, and what the request says that no rule covers.
+- Do not weaken a rule or a contract, add `assume`, or mark a function `@trusted` to make a check pass, unless
   you were asked to. If the request changes a rule, change the clauses that state that rule and keep all others. If you cannot meet a contract, say which one and why.
 - `@trusted` bodies are not checked at all: their contracts become axioms that a human must approve.
 

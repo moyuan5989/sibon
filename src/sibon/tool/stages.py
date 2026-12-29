@@ -101,6 +101,7 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
+                    hidden=r.function in bare and _is_hidden(typed, r.function),
                     escapes=known.get(r.function, ())) for r in reports]
 
 
@@ -135,12 +136,18 @@ def effects(src: SourceFile) -> dict[int, str]:
 
 
 def _is_bare(fn: Function) -> bool:
-    """Whether a function returns or changes something, and nothing says what: no contract, and no assertion of a function without a result."""
+    """Whether a function returns or changes something, and nothing says what. A rule without a result says it with `assert` or `raises(E, P)`."""
     block = contract_block(fn.node)
     if fn.result == NONE and any(isinstance(n, ast.Assert) for n in ast.walk(fn.node)):
         return False
-    said = block is not None and any(name == "ensures" for name, _ in clauses(block.body))
+    said = block is not None and any(name == "ensures" or name == "raises" and fn.result == NONE and len(clause.args) > 1
+                                     for name, clause in clauses(block.body))
     return not (said or fn.name.endswith(".__init__") or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
+
+
+def _is_hidden(typed: TypedModule, name: str) -> bool:
+    """Whether callers cannot look at the body of a function."""
+    return any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(typed.module.everything[name].node)) or name in recursive_callees(typed, name)
 
 
 def _definitions(typed: TypedModule) -> set[str]:

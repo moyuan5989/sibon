@@ -134,9 +134,9 @@ def _check(args: argparse.Namespace) -> int:
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.proofs:
             for src in sources:
-                bare = [r.function for p, r in reports[:named] if str(p) == src.path and r.bare and r.verdict == "proved"]
+                bare = [r.function for p, r in reports[:named] if str(p) == src.path and r.hidden and r.verdict == "proved"]
                 if bare:
-                    print(f"{src.path}: no `ensures` says what these return or change, so nothing is proved about that: {', '.join(bare)}", file=sys.stderr)
+                    print(f"{src.path}: callers know nothing about what these return or change, because they have a loop and no `ensures`: {', '.join(bare)}", file=sys.stderr)
                 raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
                 if raised:
                     print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)

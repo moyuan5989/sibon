@@ -66,6 +66,7 @@ class Report:
     fails: Counterexample | None = None             # a call that fails at none of the open goals
     inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops
     escapes: tuple[str, ...] = ()                   # the exceptions that it raises and that its contract does not declare
+    hidden: bool = False                            # it is bare, and callers cannot see that from its body either
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
 
 

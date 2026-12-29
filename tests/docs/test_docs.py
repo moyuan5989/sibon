@@ -70,3 +70,43 @@ def test_every_example_is_listed() -> None:
     folder = ROOT / "examples"
     text = (folder / "README.md").read_text(encoding="utf-8")
     assert [p.name for p in folder.iterdir() if not p.name.startswith("_") and p.name != "README.md" and f"({p.name})" not in text] == []
+
+
+PLAYLIST = """\
+# sibon: 2027
+from sibon import mutating
+
+
+class Playlist:
+    def __init__(self, limit: int) -> None:
+        self.limit: int = limit
+        self.songs: list[str] = []
+
+    def titles(self) -> list[str]:
+        return self.songs[:]
+
+    @mutating
+    def add(self, title: str) -> None:
+        if title in self.songs or len(self.songs) >= self.limit:
+            raise ValueError(title)
+        self.songs.append(title)
+
+    @mutating
+    def remove(self, title: str) -> None:
+        if title not in self.songs:
+            raise KeyError(title)
+        self.songs.pop(self.songs.index(title))
+"""
+
+
+def test_rules_of_the_guide(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    (rules,) = [b for b in blocks(ROOT / "src/sibon/skill.md", "python") if "from playlist import" in b]
+    monkeypatch.chdir(tmp_path)
+    Path("rules.py").write_text(rules)
+    Path("playlist.py").write_text(PLAYLIST)
+    assert main(["check", "rules.py"]) == 0 and main(["test", "rules.py"]) == 0
+    assert "3 proved" in capsys.readouterr().err
+    Path("playlist.py").write_text(PLAYLIST.replace("title in self.songs or ", ""))
+    assert main(["test", "rules.py"]) == 1
+    shown = capsys.readouterr().out
+    assert "playlist = Playlist(" in shown and "no_song_twice(playlist, " in shown
