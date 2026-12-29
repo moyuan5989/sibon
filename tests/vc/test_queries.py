@@ -1,0 +1,79 @@
+"""The text of queries, which has to be what a plain walk through the terms gives."""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+import pytest
+
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import deep_recursion
+from sibon.tool.types.check import check_types
+from sibon.tool.vc.module import Context
+from sibon.tool.vc.solver import query
+from sibon.tool.vc.terms import BOOL, INT, Printer, Term, app, eq, not_, smt, subterms, symbol, value_of, var
+from sibon.tool.vc.theory import Axiom, Theory
+from sibon.tool.vc.verify import obligations
+
+PROOFS = Path(__file__).resolve().parents[2] / "conformance" / "proofs"
+x = var("x", INT)
+
+
+def plain(t: Term) -> str:
+    if t.bound:
+        bound = " ".join(f"({symbol(v.op)} {symbol(v.sort)})" for v in t.bound)
+        patterns = " ".join(f":pattern ({' '.join(map(plain, p))})" for p in t.patterns)
+        return f"({t.kind} ({bound}) {f'(! {plain(t.args[0])} {patterns})' if patterns else plain(t.args[0])})"
+    if t.args:
+        return f"({symbol(t.op)} {' '.join(map(plain, t.args))})"
+    value = value_of(t)
+    return symbol(t.op) if value is None else str(value) if value >= 0 else f"(- {-value})"
+
+
+def chosen(theory: Theory, terms: Iterable[Term], extra: Iterable[Axiom], unfold: bool, late: bool) -> list[Axiom]:
+    known: dict[str, int] = {}
+    waiting = [a for a in (*theory.axioms, *extra) if (unfold or not a.unfolds) and (late or not a.late)]
+    found: list[Axiom] = []
+    while True:
+        for t in subterms(terms):
+            if t.kind == "app":
+                known.setdefault(t.op, len(known))
+        ready = {i: min(sorted((known[n] for n in needs), reverse=True) for needs in a.needs if needs <= known.keys())
+                 for i, a in enumerate(waiting) if any(needs <= known.keys() for needs in a.needs)}
+        if not ready:
+            return found
+        batch = [waiting[i] for i in sorted(ready, key=lambda i: (ready[i], i))]
+        waiting = [a for i, a in enumerate(waiting) if i not in ready]
+        found += batch
+        terms = [a.formula for a in batch]
+
+
+@pytest.mark.parametrize("name", ["stores", "columns", "constructors", "sequences"])
+def test_axioms_and_text(name: str) -> None:
+    src = SourceFile(f"{name}.py", (PROOFS / f"{name}.py").read_text())
+    with deep_recursion():
+        context = Context(src, check_types(src))
+        goals = [(g, item.axioms) for item in obligations(context) for g in item.goals]
+        assert len(goals) > 5
+        for goal, axioms in goals[::7]:
+            terms = [*goal.facts, not_(goal.claim)]
+            for unfold, late in ((True, False), (False, True), (True, True)):
+                assert context.theory.relevant(terms, axioms, unfold=unfold, late=late)[0] == chosen(context.theory, terms, axioms, unfold, late)
+            assert [smt(t) for t in terms] == [plain(t) for t in terms]
+
+
+def test_equal_terms_with_other_patterns() -> None:
+    calls = [app(f, (x,), INT) for f in "fg"]
+    first, second = (Term("forall", (eq(calls[0], calls[1]),), BOOL, "forall", (x,), ((call,),)) for call in calls)
+    printer = Printer()
+    assert first == second and [printer.text(first), printer.text(second)] == [plain(first), plain(second)]
+
+
+def test_a_query_does_not_depend_on_the_numbers_of_names() -> None:
+    src = SourceFile("columns.py", (PROOFS / "columns.py").read_text())
+    theory = Context(src, check_types(src)).theory
+
+    def about(*numbers: int) -> str:
+        a, b = (app(f"n!{i}", (), INT) for i in numbers)
+        return query(theory, [a <= b, b <= a + 1], eq(a, b), ())
+    assert about(3, 7) == about(40, 2) != about(3, 3)
