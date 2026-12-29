@@ -130,6 +130,13 @@ def test_the_only_run_of_a_function_proves_it(body: str, verdict: str) -> None:
     assert verdicts(f"def f() -> None:\n{body}")["f"] == verdict
 
 
+def test_the_only_run_goes_through_the_functions_that_it_calls() -> None:
+    src = SourceFile("m.py", START + "def open_(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r % 7 < 7 and r != n - 1)\n"
+                     "    return steps(n) * 0 + n\n\n\ndef f() -> None:\n    assert open_(3) == 3\n")
+    found = {r.function: r for r in prove(src)}["f"]
+    assert (found.verdict, found.ran, found.relies_on) == ("proved", True, ())
+
+
 def test_one_open_goal_is_shown(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "m.py"
     file.write_text(START + "def f(n: int) -> None:\n    assert steps(n) != -1\n    assert steps(n + 1) != -1\n")

@@ -14,7 +14,7 @@ from sibon.tool.bir.lower import lower_module
 from sibon.tool.diag import Diagnostic, Fix
 from sibon.tool.invariants import guesses, strongest, weakened
 from sibon.tool.replay.failure import Counterexample
-from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, screened, search_all
+from sibon.tool.replay.triage import Outcome, Task, proved_by_running, recursive_callees, refute, screened, search_all
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
 from sibon.tool.surface.blocks import contract_block, is_spec_block
@@ -307,7 +307,8 @@ def _all_verified(src: SourceFile) -> list[Report]:
 @cache
 def _verified_once(path: str, key: _Key) -> tuple[Report, ...]:
     linked = unpacked(key)
-    return tuple(verify(linked, check_types(linked), None))
+    typed = check_types(linked)
+    return tuple(verify(linked, typed, None, proved_by_running(linked, typed)))
 
 
 def _verified(src: SourceFile, only: Collection[str] | None) -> list[Report]:

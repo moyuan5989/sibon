@@ -77,10 +77,21 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
             if _settles(known[r.function], outcomes[r.function]) else _with_outcome(r, outcomes[r.function]) for r in reports]
 
 
+def proved_by_running(src: SourceFile, typed: TypedModule) -> frozenset[str]:
+    """The functions of a module that have only one run, in which nothing is wrong. For a solver they can be the hardest."""
+    names = [n for n, fn in typed.module.written.items() if fn.origin is None and src.owns(fn.node) and not fn.trusted and _has_one_run(fn)]
+    outcomes = search_all(src, typed, [Task(n, recursive_callees(typed, n)) for n in names])
+    return frozenset(n for n, outcome in zip(names, outcomes, strict=True) if _settles(typed.module.written[n], outcome))
+
+
+def _has_one_run(fn: Function) -> bool:
+    """A function without parameters, in which a run checks everything: there are no proof steps."""
+    return not fn.params and not (fn.effect or fn.is_async or fn.lemma or fn.ghost) and not any(is_spec_block(s) for s in ast.walk(fn.node) if isinstance(s, ast.stmt))
+
+
 def _settles(fn: Function, outcome: Outcome) -> bool:
-    """Whether the run of a function proves it: without parameters there is only one, and it checks everything but proof steps."""
-    return not fn.params and not (fn.effect or fn.is_async or fn.lemma or fn.ghost) and not any(is_spec_block(s) for s in ast.walk(fn.node) if isinstance(s, ast.stmt)) \
-        and outcome.runs == 1 and not (outcome.raised or outcome.answered or outcome.refuted or outcome.failures or outcome.unfinished or outcome.reason)
+    """Whether the run of a function proves it."""
+    return _has_one_run(fn) and outcome.runs == 1 and not (outcome.raised or outcome.answered or outcome.refuted or outcome.failures or outcome.unfinished or outcome.reason)
 
 
 def _with_outcome(report: Report, outcome: Outcome) -> Report:

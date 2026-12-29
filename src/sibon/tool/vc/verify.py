@@ -237,20 +237,23 @@ def _assumes(context: Context, fn: Function) -> bool:
                for n in ast.walk(fn.node))
 
 
-def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None) -> list[Report]:
-    """Verify a module that the earlier stages accept."""
+def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None, ran: Collection[str] = ()) -> list[Report]:
+    """Verify a module that the earlier stages accept. `ran`: the functions that a run has proved."""
     context = Context(src, typed)
-    found = obligations(context, only)
+    found = obligations(context, {MODULE, *context.functions}.difference(ran) if only is None else only)
     goals = [(g, item.axioms) for item in found
              for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
     answers = iter(_answers(context, goals))
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
+    if ran:
+        by_name = {r.function: r for r in reports} | {n: Report(n, src.header(context.functions[n].node), "proved", ran=True) for n in ran}
+        reports = [by_name[n] for n in (MODULE, *context.functions) if n in by_name]
     accepted = {r.function for r in reports if r.verdict in ACCEPTED}
     unproved = {n for n, fn in context.functions.items() if fn.trusted or _assumes(context, fn)}
     others = {r.function: {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
     relied = {f: tuple(sorted(names - accepted)) for f, names in others.items()}
-    return [replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
+    return [r if r.ran else replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
