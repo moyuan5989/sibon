@@ -28,7 +28,7 @@ from sibon.tool.vc.verify import Report, verify
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
 RECURSION_LIMIT = 50_000
-FEWER_RUNS = 40                                 # one in so many is enough to drop wrong guesses about loops
+FEWER_RUNS = 10                                 # one in so many is enough to drop wrong guesses about loops
 
 
 @contextmanager

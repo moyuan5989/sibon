@@ -24,7 +24,7 @@ from sibon.tool.vc.verify import Open, Report
 
 SECONDS = 20                                    # for one function
 ROUNDS = 16                                     # of proofs, for the clauses that are found without being asked for
-FIRST = 3                                       # of proofs, until all invariants that were guessed hold together
+FIRST = 4                                       # of proofs, until all invariants that were guessed hold together
 MANY = 120                                      # guesses for one place
 
 
@@ -197,7 +197,10 @@ def suggest(src: SourceFile, typed: TypedModule, report: Report, stages: Stages,
                 return {*written}, []
             half = len(kept) // 2
             return {*written}, [g for part in (kept[:half], kept[half:]) for g in proofs(part)[1]]
-        failed = {id(lines.of(o.goal)) for r in found for o in r.open}
+        failed = {id(lines.of(o.goal)) for r in found for o in r.open if o.status != "unknown"}
+        hard = [g for g in kept if id(g) not in failed and id(g) in {id(lines.of(o.goal)) for r in found for o in r.open}]
+        if hard:                                                # one that is too hard can keep the solver from the others
+            failed.add(id(max(hard, key=lambda g: len(g.suggestion.clause))))
         left = {_key(o.goal, moved(lines.before(o.goal.span.line)))
                 for r in found for o in r.open if r.function == report.function and lines.of(o.goal) is None}
         return left, [g for g in kept if id(g) not in failed]
