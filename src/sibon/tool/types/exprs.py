@@ -2115,6 +2115,9 @@ class Expressions:
         arg = expr.args[0]
         if name == "calls":
             return self._history(arg)
+        for variable in (n for n in ast.walk(arg) if isinstance(n, ast.Name) and (name == "done" or n.id in self.modes)):
+            if any(variable.id in scope for scope in self.scopes):  # `old` and `done` speak about the variables of the function
+                self.report("S424", variable, f"`{variable.id}` is another variable here, not the one that `{name}(...)` is about; rename one of them")
         if name == "old":
             if not self.old_allowed:
                 self.report("S424", expr, "`old(...)` belongs in `ensures`, in `then=`, and in invariants and proofs; "
