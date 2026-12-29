@@ -333,6 +333,8 @@ def summary(outcome: Outcome) -> str:
     if not outcome.runs and outcome.reason is not None:
         return outcome.reason
     parts = [f"{outcome.runs} runs{f', {outcome.raised} raised' if outcome.raised else ''}"]
+    if outcome.raised and outcome.raised == outcome.runs:
+        parts.append("no run returned, so nothing is known about what it does then")
     if outcome.unfinished is not None:
         parts.append(f"{outcome.unfinished} did not end")
     if outcome.unreached:

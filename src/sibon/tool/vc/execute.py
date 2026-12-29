@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 INDEX_LIMIT = 2**63
 MAX_POWER = 4
 MAX_CONSTANT_BITS = 1000
+NESTED = 3                                      # calls in calls whose bodies are executed for the caller
+MOST_ENDS = 12                                  # ways through such a body
 _SET_OPERATIONS = {
     "or": "union", "set.union": "union", "and": "both", "set.intersection": "both", "sub": "minus", "set.difference": "minus",
     "xor": "differ", "set.symmetric_difference": "differ", "set.issubset": "subset", "set.issuperset": "superset",
@@ -118,6 +120,7 @@ class Executor:
         self.owner = fn.params[0] if fn is not None and own else None       # an object whose invariants can be broken here
         self.unfolding = unfolding or {}
         self.depth = 0
+        self.nested = 0                                 # how many calls were followed to get here
         self.scope = f"{function}." if fn is not None and fn.invariant else ""      # invariants become parts of other formulas
 
     # --- the current state --------------------------------------------------------------------------------
@@ -995,7 +998,7 @@ class Executor:
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         self.admit(fn, given, span)
-        return self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span)
+        return self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span, follow=self.follows(fn))
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
         """What a caller owes for these arguments."""
@@ -1030,11 +1033,14 @@ class Executor:
         return and_(eq(self.values.field(new, n).term, self.values.field(old, n).term) for n in sorted(names))
 
     def outcome(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], passed: Sequence[tuple[str, str]],
-                asserts: bool, span: Span) -> Val:
+                asserts: bool, span: Span, follow: bool = False) -> Val:
         """The exits of a call, and its result."""
         name = fn.name
         made = self.segments(fn, passed) if passed else {}
         after = {**self.changes(fn, given), **made}
+        returned = self.fresh(name, fn.result) if follow else None
+        if returned is not None:
+            self.follow(fn, given, after, returned)
         if not self.pure:
             self.raised(name, given, after, changed, asserts, span, self.context.source(span),
                         lambda: self.remember(fn, given, passed, made, None))
@@ -1042,7 +1048,7 @@ class Executor:
             terms = [given[p.name].term for p in fn.params]
             result = Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
         else:
-            result = self.unknown(name, fn.result)
+            result = self.unknown(name, fn.result) if returned is None else returned
             self.assume(self.context.result_condition(fn, result))
             env = {**after, RESULT: result}
             for clause in self.context.contract(name).ensures:
@@ -1052,6 +1058,64 @@ class Executor:
         if passed:
             self.remember(fn, given, passed, made, result)
         return result
+
+    def follows(self, fn: Function) -> bool:
+        """Whether callers know what a function does from its body: it changes something, and its contract does not say what.
+
+        Functions that change nothing have definitions, which are also for specifications.
+        """
+        return not self.pure and fn.procedure and not (fn.effect or fn.trusted or fn.lemma or fn.is_async) and self.nested < NESTED \
+            and not self.context.contract(fn.name).ensures and not self.context.recursive(self.function, fn.name) \
+            and not self.context.recursive(fn.name, fn.name) and not any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(fn.node))
+
+    def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val) -> None:
+        """Execute the body of a function to find out how a call of it ends. Its goals are the ones of its own proof."""
+        implied = set(self.context.implied)
+        inner = Executor(self.context, fn.name)
+        inner.nested = self.nested + 1
+        inner.entry, inner.state = given, State(given, self.now.facts)
+        inner.allow(fn)
+        try:
+            with inner.sink() as exits:
+                inner.block(self.context.lowerer.function(fn).body)
+            if inner.reachable:
+                exits.append(Exit("return", inner.now, self.values.constant(None)))
+            ends = [self.end(fn, given, after, result, inner, e) for e in exits] if len(exits) <= MOST_ENDS else []
+        except Unsupported:
+            return
+        finally:
+            self.context.implied.clear()
+            self.context.implied.update(implied)
+        known = len(self.now.facts)
+        ways = [self.context.fresh("way", BOOL_SORT) for _ in ends] if len(ends) > 1 else [TRUE] * len(ends)
+        for way, exit_, end in zip(ways, exits, ends):
+            for fact in exit_.state.facts[known:]:
+                self.assume(fact if fact in self.context.definitions else implies(way, fact))
+            self.assume(implies(way, end))
+        if ends:
+            self.assume(or_(ways))
+
+    def end(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val, inner: Executor, exit_: Exit) -> Term:
+        """What one way through the body of a function says about a call."""
+        inner.state = exit_.state
+        contract = self.context.contract(fn.name)
+        mine = [exit_.kind == "raise" and exit_.exception in self.context.raised_as(c) for c in contract.raises]
+        parts: list[Term] = []
+        for clause, own in zip(contract.raises, mine, strict=True):
+            if clause.condition is None:                        # then it is a name for this: that the exception is raised
+                condition = self.context.raise_condition(self, fn.name, clause, given)
+                parts.append(condition if own else not_(condition))
+        if exit_.kind == "return" or any(own and c.then is not None for c, own in zip(contract.raises, mine, strict=True)):
+            parts += [eq(after[p.name].term, self.values.coerce(inner.root(p.name), p.ty).term) for p in fn.params if p.mode == "mut"]
+        if exit_.kind == "return" and fn.result != NONE:
+            assert exit_.value is not None
+            parts.append(eq(result.term, self.values.coerce(exit_.value, fn.result).term))
+        return and_(parts)
+
+    def allow(self, fn: Function) -> None:
+        """The exceptions that may leave a function."""
+        self.catching = [frozenset(e for r in self.context.contract(fn.name).raises if not r.exact for e in self.context.raised_as(r))]
+        self.passing = frozenset(fn.escapes)
 
     # --- histories of calls, see `history.py` ---------------------------------------------------------------------------------
 

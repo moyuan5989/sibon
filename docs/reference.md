@@ -151,7 +151,7 @@ class Account:
 - A field needs an annotation, there or in the body of the class, unless its value shows the type: a parameter, a literal, a
   comparison, `len(...)`, `int(...)`, `str(...)`, `Account(...)`, or a `clone(...)` of a parameter.
 - Until `__init__` ends there is no object: it can use the fields that have a value, but not call a method or pass `self` on.
-- Callers know only the contract, as for every function. Its `ensures` is about `self`, and `old(self.x)` has no meaning.
+- Callers know only the contract. Its `ensures` is about `self`, and `old(self.x)` has no meaning.
 - Python would compare such objects by identity, so `==`, `in`, `list.index` and `replace` are rejected for them and for
   everything that contains them. Compare the fields, or use `@dataclass`.
 - Such a class has no base, no subclasses and no type parameters.
@@ -646,6 +646,43 @@ callers know it. A function that does leave something behind says what, in `then
 After a call, the fields of an object that the function and the functions it calls never assign or change are the same. Callers know
 that without a clause, and `sibon contracts` prints it: `...  # changes only self.log, self.stock`. If a new version of the function changes
 another field, `sibon contracts --against` shows it. For a `@trusted` function, only its contract is known.
+
+If a function that changes something has no `ensures` and no loop, and does not call itself, callers know what its body does. So a rule about
+several operations needs no contracts:
+
+```python
+# sibon: 2027
+from sibon import Mut, mutating
+
+
+class Seats:
+    def __init__(self, free: int) -> None:
+        self.free: int = free
+        self.taken: dict[str, int] = {}
+
+    @mutating
+    def take(self, name: str, count: int) -> None:
+        if name in self.taken or not 0 < count <= self.free:
+            raise ValueError(name)
+        self.free -= count
+        self.taken[name] = count
+
+    @mutating
+    def give_back(self, name: str) -> None:
+        if name not in self.taken:
+            raise KeyError(name)
+        self.free += self.taken.pop(name)
+
+
+def giving_back_undoes_taking(seats: Mut[Seats], name: str, count: int) -> None:
+    free = seats.free
+    seats.take(name, count)
+    assert seats.free == free - count
+    seats.give_back(name)
+    assert seats.free == free
+```
+
+Write `ensures` where a function has a loop, or where callers should not depend on how it works: then they know only the contract.
 
 The contract has to say the rest: what happens to the parts that change.
 

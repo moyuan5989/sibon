@@ -144,8 +144,7 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
     for clause in contract.decreases:
         executor.defined(clause, given)
     executor.measure = context.measure(executor, fn.name, given)
-    executor.catching = [frozenset(e for r in contract.raises if not r.exact for e in context.raised_as(r))]
-    executor.passing = frozenset(fn.escapes)
+    executor.allow(fn)
     return executor.now
 
 

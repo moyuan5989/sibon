@@ -135,8 +135,10 @@ def effects(src: SourceFile) -> dict[int, str]:
 
 
 def _is_bare(fn: Function) -> bool:
-    """Whether a function returns or changes something, and its contract does not say what."""
+    """Whether a function returns or changes something, and nothing says what: no contract, and no assertion of a function without a result."""
     block = contract_block(fn.node)
+    if fn.result == NONE and any(isinstance(n, ast.Assert) for n in ast.walk(fn.node)):
+        return False
     said = block is not None and any(name == "ensures" for name, _ in clauses(block.body))
     return not (said or fn.name.endswith(".__init__") or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
 

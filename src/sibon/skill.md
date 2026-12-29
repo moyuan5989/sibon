@@ -46,7 +46,7 @@ minute, and "goals are still open" means that you have to find the rest.
 
 When a goal stays open, look for these first:
 
-- A caller knows only the contract of a function, not its body. A function that returns a dictionary has to say which keys
+- Callers know what a function does from its body if it has no loop and no `ensures`. Otherwise they know only its contract. A function that returns a dictionary has to say which keys
   it has, in both directions, as well as which values.
 - A loop that changes a dictionary needs an invariant that the old keys are still there.
 - An invariant about a dictionary is easier over its keys (`for k in d`, with `d.get(k, 0)`) than over `d.items()`.
