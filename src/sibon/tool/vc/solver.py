@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, FALSE, INT, TRUE, Term, app, conjuncts, not_, offset, rewrite, smt, substitute, subterms, symbol, value_of, variables,
+    BOOL, FALSE, INT, TRUE, Printer, Term, app, conjuncts, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, value_of, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 
@@ -67,18 +67,21 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
-    rename = _Names()
+    printer = _Printer()
     names = {len(axioms) + i: symbol(name) for i, name in named.items()}
     if marks is not None:
-        return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, rename) \
-            + "".join(f"(assert (! {smt(t, rename)} :named {names[i]}))\n" if i in names else f"(assert {smt(t, rename)})\n" for i, t in enumerate(terms)) \
+        return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, printer) \
+            + "".join(f"(assert (! {printer.text(t)} :named {names[i]}))\n" if i in names else f"(assert {printer.text(t)})\n" for i, t in enumerate(terms)) \
             + "(check-sat)\n(get-unsat-core)\n"
-    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, rename) \
-        + "".join(f"(assert {smt(t, rename)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
+    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, printer) \
+        + "".join(f"(assert {printer.text(t)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
 
 
 def _unfolded_too(theory: Theory, fact: Term) -> Term:
     """The fact, where a pattern with `f` also matches the calls of `f` that can be unfolded less often."""
+    known = theory.about(fact)
+    if known.unfolded is not None:
+        return known.unfolded
     done: dict[Term, Term] = {}
 
     def visit(t: Term) -> Term:
@@ -93,7 +96,8 @@ def _unfolded_too(theory: Theory, fact: Term) -> Term:
             done[t] = Term(t.op, tuple(visit(a) for a in t.args), t.sort, t.kind, t.bound, tuple(patterns))
         return done[t]
 
-    return visit(fact)
+    known.unfolded = visit(fact)
+    return known.unfolded
 
 
 def _less(theory: Theory, depth: int, call: Term) -> Term | None:
@@ -127,6 +131,13 @@ def _mention(theory: Theory, term: Term) -> Term:
 def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
     """The closed terms that Z3 does not match triggers against: those below quantifiers, and those in the definition
     of a constant, which it replaces by the definition, also below quantifiers."""
+    return list(dict.fromkeys(t for assertion in assertions for t in _hidden_in(theory, assertion)))
+
+
+def _hidden_in(theory: Theory, assertion: Term) -> tuple[Term, ...]:
+    known = theory.about(assertion)
+    if known.hidden is not None:
+        return known.hidden
     found: dict[Term, None] = {}
     seen: set[tuple[Term, bool]] = set()
 
@@ -140,9 +151,9 @@ def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
             for arg in term.args:
                 visit(arg, below or bool(term.bound))
 
-    for assertion in assertions:
-        visit(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
-    return list(found)
+    visit(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
+    known.hidden = tuple(found)
+    return known.hidden
 
 
 def _at_the_ends(claim: Term) -> list[Term]:
@@ -177,20 +188,22 @@ def _ends(x: Term, guard: Term) -> list[Term]:
     return found
 
 
-class _Names:
-    """Printed names. What has a number gets it by its first use, so that an edit elsewhere does not change a query."""
+class _Printer(Printer):
+    """What has a number gets it by its first use, so that an edit elsewhere does not change a query."""
 
     def __init__(self) -> None:
-        self.numbers: dict[str, str] = {}
+        super().__init__()
+        self.count = 0
 
-    def __call__(self, name: str) -> str:
-        kind, separator, _ = name.partition("!") if "!" in name else name.partition(".")
-        if separator == "!" or kind in ("image", "function", "text"):
-            name = self.numbers.setdefault(name, f"{kind}{separator}{len(self.numbers) + 1}")
-        return symbol(name)
+    def name(self, name: str) -> str:
+        if name not in self.names and numbered(name):
+            self.count += 1
+            kind, separator, _ = name.partition("!" if "!" in name else ".")
+            self.names[name] = symbol(f"{kind}{separator}{self.count}")
+        return super().name(name)
 
 
-def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str], str]) -> str:
+def _declarations(theory: Theory, terms: Sequence[Term], printer: Printer) -> str:
     functions: dict[str, tuple[tuple[str, ...], str]] = {}
     constants: dict[str, str] = {}
     sorts: dict[str, None] = {}
@@ -204,16 +217,14 @@ def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str],
             for _, inner in case.fields:
                 use(inner)
 
-    for term in subterms(terms):
-        use(term.sort)
-        for variable in term.bound:
-            use(variable.sort)
-        if term.kind != "app":
-            continue
-        if term.op in theory.functions:
-            functions[term.op] = theory.functions[term.op]
-        elif not term.args and term not in (TRUE, FALSE) and value_of(term) is None and term.op not in constructors:
-            constants[term.op] = term.sort
+    for used in map(uses, reversed(terms)):    # as `subterms` does
+        for sort in used.sorts:
+            use(sort)
+        for name, constant in used.symbols.items():
+            if name in theory.functions:
+                functions.setdefault(name, theory.functions[name])
+            elif constant is not None and name not in constructors:
+                constants.setdefault(name, constant)
     for args, result in functions.values():
         for sort in (*args, result):
             use(sort)
@@ -225,9 +236,9 @@ def _declarations(theory: Theory, terms: Sequence[Term], rename: Callable[[str],
             "(" + " ".join([symbol(c.name), *(f"({symbol(f)} {symbol(s)})" for f, s in c.fields)]) + ")"
             for c in theory.datatypes[sort]) + ")" for sort in data)
         lines.append(f"(declare-datatypes ({' '.join(f'({symbol(s)} 0)' for s in data)}) ({shapes}))")
-    lines += [f"(declare-fun {rename(n)} ({' '.join(symbol(a) for a in args)}) {symbol(result)})"
+    lines += [f"(declare-fun {printer.name(n)} ({' '.join(symbol(a) for a in args)}) {symbol(result)})"
               for n, (args, result) in functions.items()]
-    lines += [f"(declare-const {rename(n)} {symbol(sort)})" for n, sort in constants.items()]
+    lines += [f"(declare-const {printer.name(n)} {symbol(sort)})" for n, sort in constants.items()]
     return "\n".join(lines) + "\n"
 
 

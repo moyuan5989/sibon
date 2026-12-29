@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from sibon.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, add, and_, compare, eq, implies, ite, mul, not_, num, or_, rewrite, sub, substitute, subterms, truth,
-    value_of, variables,
+    uses, value_of, variables,
 )
 from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory
 
@@ -20,22 +20,25 @@ _ARITHMETIC: Mapping[str, Callable[[Term, Term], Term]] = {
 }
 
 
-def instances(theory: Theory, terms: Iterable[Term], axioms: Sequence[Axiom]) -> list[Term]:
+def instances(theory: Theory, terms: Sequence[Term], axioms: Sequence[Axiom]) -> list[Term]:
     """What the definitions say about the calls in `terms` that have only literals as arguments."""
     definitions = {a.formula.patterns[0][0].op: a.formula for a in axioms if a.label.startswith("definition ") and a.formula.bound}
     if not definitions:
         return []
     evaluation = _Evaluation(theory, definitions)
-    for term in subterms(terms):
+    for term in subterms([t for t in terms if not definitions.keys().isdisjoint(uses(t).symbols)]):
         if term.op in definitions and not variables(term):
             evaluation.value(term)
     return list(evaluation.used)
 
 
-def rows(theory: Theory, terms: Iterable[Term]) -> list[Term]:
+def rows(theory: Theory, terms: Sequence[Term]) -> list[Term]:
     """`sorted` of every literal row of numbers or texts. This is computed by Python and taken as it is."""
-    evaluation = _Evaluation(theory, {})
     found: list[Term] = []
+    terms = [t for t in terms if any(name.startswith("sorted.") for name in uses(t).symbols)]
+    if not terms:
+        return found
+    evaluation = _Evaluation(theory, {})
     for term in dict.fromkeys(subterms(terms)):
         if term.op != f"sorted.{term.sort}" or not evaluation.literal(term.args[0]):
             continue

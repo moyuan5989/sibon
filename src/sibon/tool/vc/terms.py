@@ -20,13 +20,16 @@ class Term:
 
     The hash is computed once, so that large terms with shared parts can be dictionary keys.
     """
-    __slots__ = ("_hash", "args", "bound", "kind", "op", "patterns", "sort")
+    __slots__ = ("_hash", "args", "bound", "kind", "op", "patterns", "sort", "text", "uses")
     kind: Kind
+    text: str | None                                            # in every query, for a term without numbered names
+    uses: Uses | None
 
     def __init__(self, op: str, args: tuple[Term, ...], sort: str, kind: Kind = "app", bound: tuple[Term, ...] = (),
                  patterns: tuple[tuple[Term, ...], ...] = ()) -> None:
         self.op, self.args, self.sort, self.kind, self.bound, self.patterns = op, args, sort, kind, bound, patterns
         self._hash = hash((op, args, sort, kind, bound))
+        self.text = self.uses = None
 
     def __hash__(self) -> int:
         return self._hash
@@ -215,6 +218,27 @@ def subterms(roots: Iterable[Term]) -> Iterator[Term]:
             stack.extend(pattern)
 
 
+class Uses:
+    """The symbols in a term in the order in which `subterms` meets them, each with its sort if it can be a constant, and all sorts."""
+    __slots__ = ("sorts", "symbols")
+
+    def __init__(self, term: Term) -> None:
+        symbols: dict[str, str | None] = {}
+        sorts: set[str] = set()
+        for t in subterms((term,)):
+            sorts.add(t.sort)
+            sorts.update(v.sort for v in t.bound)
+            if t.kind == "app":
+                symbols.setdefault(t.op, None if t.args or t in (TRUE, FALSE) or value_of(t) is not None else t.sort)
+        self.symbols, self.sorts = symbols, frozenset(sorts)
+
+
+def uses(term: Term) -> Uses:
+    if term.uses is None:
+        term.uses = Uses(term)
+    return term.uses
+
+
 def variables(term: Term) -> tuple[Term, ...]:
     """The free variables, in the order of their first use."""
     return tuple(t for t in unknowns((term,)) if t.kind == "var")
@@ -364,16 +388,49 @@ def symbol(name: str) -> str:
     return name if _SIMPLE.fullmatch(name) or name.startswith("(_ ") else f"|{name}|"
 
 
-def smt(term: Term, rename: Callable[[str], str] = symbol) -> str:
-    if term.bound:
-        bound = " ".join(f"({rename(v.op)} {symbol(v.sort)})" for v in term.bound)
-        body = smt(term.args[0], rename)
-        if term.patterns:
-            body = f"(! {body} {' '.join(f':pattern ({' '.join(smt(t, rename) for t in p)})' for p in term.patterns)})"
-        return f"({term.kind} ({bound}) {body})"
-    if not term.args:
-        value = value_of(term)
-        if value is None:
-            return rename(term.op)
-        return str(value) if value >= 0 else f"(- {-value})"
-    return f"({rename(term.op)} {' '.join(smt(a, rename) for a in term.args)})"
+def numbered(name: str) -> bool:
+    """Whether a query numbers a name by its first use."""
+    return "!" in name or name.partition(".")[0] in ("image", "function", "text")
+
+
+class Printer:
+    """The text of terms. Large terms share most of their parts, and most parts are the same in all queries."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.done: dict[int, str] = {}                          # equal terms can have different patterns
+
+    def name(self, name: str) -> str:
+        if name not in self.names:
+            self.names[name] = symbol(name)
+        return self.names[name]
+
+    def text(self, t: Term) -> str:
+        """The caller keeps the term: the printer knows its parts by their identity."""
+        found = t.text or self.done.get(id(t))
+        if found is None:
+            found = self._text(t)
+            parts = (*t.args, *t.bound, *(p for pattern in t.patterns for p in pattern))
+            if (t.bound or not numbered(t.op)) and all(p.text is not None for p in parts):
+                t.text = found
+            else:
+                self.done[id(t)] = found
+        return found
+
+    def _text(self, t: Term) -> str:
+        if t.bound:
+            bound = " ".join([f"({self.text(v)} {symbol(v.sort)})" for v in t.bound])
+            body = self.text(t.args[0])
+            if t.patterns:
+                body = f"(! {body} {' '.join([f':pattern ({' '.join([self.text(p) for p in pattern])})' for pattern in t.patterns])})"
+            return f"({t.kind} ({bound}) {body})"
+        if not t.args:
+            value = value_of(t)
+            if value is None:
+                return self.name(t.op)
+            return str(value) if value >= 0 else f"(- {-value})"
+        return f"({self.name(t.op)} {' '.join([self.text(a) for a in t.args])})"
+
+
+def smt(term: Term) -> str:
+    return Printer().text(term)

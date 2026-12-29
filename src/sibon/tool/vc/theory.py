@@ -16,7 +16,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, subterms, uses, value_of, var,
 )
 
 TEXT = "Str"
@@ -45,6 +45,33 @@ class Axiom:
     extra: bool = False                         # left out in one more attempt if the solver runs out of resources
 
 
+@dataclass(slots=True)
+class About:
+    """What queries need to know about a fact again and again. It holds as long as no function is declared."""
+    fact: Term
+    unfolded: Term | None = None
+    hidden: tuple[Term, ...] | None = None
+
+
+class _ByNeeds:
+    """Axioms by the symbols that they need: the numbers of the axiom and of the set. `always`: the ones that need nothing."""
+
+    def __init__(self, axioms: Sequence[Axiom]) -> None:
+        self.axioms = axioms
+        self.size = 0
+        self.places: dict[str, list[tuple[int, int]]] = {}
+        self.always: list[int] = []
+
+    def grow(self) -> None:
+        for i in range(self.size, len(self.axioms)):
+            for j, needs in enumerate(self.axioms[i].needs):
+                if not needs:
+                    self.always.append(i)
+                for name in needs:
+                    self.places.setdefault(name, []).append((i, j))
+        self.size = len(self.axioms)
+
+
 UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal
 
 # What sequences, dictionaries and sets consist of. Other functions, such as `sorted` or those of a program, are derived.
@@ -71,6 +98,10 @@ class Theory:
         self.abstract: set[str] = set()                         # sorts about which nothing is known
         self.axioms: list[Axiom] = []
         self.texts: dict[str, Term] = {}
+        self.own = _ByNeeds(self.axioms)
+        self.others = _ByNeeds(())
+        self.facts: dict[int, About] = {}
+        self.declared_then = 0
 
     # --- declarations -----------------------------------------------------------------------------------
 
@@ -746,32 +777,55 @@ class Theory:
 
     # --- queries -------------------------------------------------------------------------------------------
 
-    def relevant(self, terms: Iterable[Term], extra: Sequence[Axiom] = (), *, unfold: bool = True,
+    def relevant(self, terms: Sequence[Term], extra: Sequence[Axiom] = (), *, unfold: bool = True,
                  late: bool = True) -> tuple[list[Axiom], frozenset[str]]:
         """The axioms whose triggers can match, and every symbol used.
 
         The order is that in which their symbols are met on the way from the terms. So it does not depend on the other
         functions of a program, which have declared axioms too.
         """
+        if self.others.axioms is not extra:                     # the same for all goals of a function
+            self.others = _ByNeeds(extra)
+        sources = (self.own, self.others)
+        for source in sources:
+            source.grow()
         known: dict[str, int] = {}
-
-        def meet(found: Iterable[Term]) -> None:
-            for t in subterms(found):
-                if t.kind == "app":
-                    known.setdefault(t.op, len(known))
-
-        meet(terms)
-        waiting = [a for a in (*self.axioms, *extra) if (unfold or not a.unfolds) and (late or not a.late)]
+        missing: dict[tuple[int, int, int], int] = {}           # how many symbols of a set have not been met
         chosen: list[Axiom] = []
+        done: set[tuple[int, int]] = set()
+        waiting: Sequence[Term] = terms
+        added: dict[tuple[int, int], list[int]] = {(s, i): [] for s, source in enumerate(sources) for i in source.always}
         while True:
-            added = {i: min(sorted((known[n] for n in needs), reverse=True) for needs in a.needs if needs <= known.keys())
-                     for i, a in enumerate(waiting) if any(n <= known.keys() for n in a.needs)}
-            if not added:
+            for used in map(uses, reversed(waiting)):
+                for name in used.symbols:
+                    if name in known:
+                        continue
+                    known[name] = len(known)
+                    for s, source in enumerate(sources):
+                        for i, j in source.places.get(name, ()):
+                            needs = source.axioms[i].needs[j]
+                            left = missing[s, i, j] = missing.get((s, i, j), len(needs)) - 1
+                            if not left and (s, i) not in done:
+                                # The sets are complete with their last symbol, so the order of `known` is final for them.
+                                order = sorted((known[n] for n in needs), reverse=True)
+                                added[s, i] = min(added.get((s, i), order), order)
+            batch = [(s, i) for s, i in sorted(added, key=lambda at: (added[at], at))
+                     if (unfold or not (axiom := sources[s].axioms[i]).unfolds) and (late or not sources[s].axioms[i].late)]
+            if not batch:
                 return chosen, frozenset(known)
-            batch = [waiting[i] for i in sorted(added, key=lambda i: (added[i], i))]
-            waiting = [a for i, a in enumerate(waiting) if i not in added]
-            chosen += batch
-            meet([a.formula for a in batch])
+            done.update(added)
+            added = {}
+            found = [sources[s].axioms[i] for s, i in batch]
+            chosen += found
+            waiting = [a.formula for a in found]
+
+    def about(self, fact: Term) -> About:
+        if len(self.functions) != self.declared_then:
+            self.facts, self.declared_then = {}, len(self.functions)
+        found = self.facts.get(id(fact))                        # equal terms can have different patterns
+        if found is None:
+            found = self.facts[id(fact)] = About(fact)
+        return found
 
     def about_fields(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
         """The facts, without general ones about fields that the claim does not mention.
