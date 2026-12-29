@@ -167,11 +167,28 @@ def outside_the_precondition(n: int) -> None:
 
 @pytest.mark.parametrize("claim", [
     "power(3, 12) == 531440", "total((1, 2, 3, 4)) == 11", "is_even(9)", "largest(Fork(Leaf(3), Leaf(8))) == 3", "total((1, 2)) != 3",
+    "sorted((2, 1, 2)) == [1, 2]", "sorted((2, 3, 1)) == [2, 3, 1]", "sorted(['b', 'ab']) == ['b', 'ab']",
 ])
 def test_a_wrong_example_is_refuted(claim: str) -> None:
     text = (ROOT / "conformance/proofs/examples.py").read_text()
     text += f"\n\n@lemma\ndef wrong() -> None:\n    if SPEC:\n        ensures({claim})\n"
     assert reports(text)["wrong"].verdict == "refuted"
+
+
+def test_numbers_have_one_ascending_order() -> None:
+    found = reports("""\
+# sibon: 2027
+from sibon import SPEC, ensures, lemma, requires
+
+
+@lemma
+def only_one_order(xs: list[int]) -> None:
+    if SPEC:
+        requires(all(xs[i] <= xs[i + 1] for i in range(len(xs) - 1)))
+        requires(sorted(xs) == sorted([9, 4, 6, 3, 8]))
+        ensures(xs == [3, 4, 6, 8, 9])
+""")
+    assert found["only_one_order"].verdict == "proved"
 
 
 def test_a_definition_without_an_end_is_not_unfolded_forever() -> None:

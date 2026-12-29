@@ -16,7 +16,7 @@
 - A class can define `__len__`, `__getitem__`, `__contains__`, `__str__`, orderings and operators such as `__add__`.
 - A class can have an `__init__` with a contract instead of `@dataclass`. It has to give every field a value, and `==` is
   rejected for its objects.
-- Examples in specifications are computed: `assert total((1, 2, 3)) == 6`, also for recursive functions.
+- Examples in specifications are computed: `assert total((1, 2, 3)) == 6`, also for recursive functions and for `sorted`.
 - Lemmas are proved by induction without a call of the lemma itself.
 - Callers can rely on the subscripts in a promise: `ensures(lambda r: d[k] == r)` says that `k` is a key.
 - `defaultdict` is part of the language. The checker knows that reading a missing key adds it.

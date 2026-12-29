@@ -52,3 +52,12 @@ def examples() -> None:
         ensures(total((1, 2, 3, 4, 5)) == 15)
         ensures(is_even(14) and not is_even(9))
         ensures(largest(Fork(Fork(Leaf(3), Leaf(8)), Leaf(5))) == 8)
+        ensures(sorted((9, 4, 6, 4)) == [4, 4, 6, 9])
+        ensures(sorted(["b", "ab", "", "B"]) == ["", "B", "ab", "b"])
+
+
+@lemma
+def in_order(xs: tuple[int, ...]) -> None:
+    if SPEC:
+        requires(all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs))))
+        ensures(sorted(xs) == list(xs))

@@ -661,6 +661,10 @@ class Theory:
                                [(item,)])
             self.axiom(f"permutation_{name}", [t, u], or_((eq(whole, self.call(name, u)), not_(eq(self.length(t), self.length(u))), differs)),
                        (whole, self.call(name, u)))
+            here, following = self.at(t, i), self.at(t, i + 1)
+            falls = not_(here <= following) if element == INT else self.on("lt", following, here)
+            self.axiom(f"in_order_{name}", [t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < self.length(t), falls)),
+                                                                          [(here, following)]))), whole)
         return self.call(name, s)
 
     def permuted(self, name: str, others: Sequence[Term], t: Term, whole: Term, x: Term) -> None:

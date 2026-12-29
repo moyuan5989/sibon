@@ -1,7 +1,7 @@
 """Definitions for calls with literal arguments, such as `total((1, 2, 3))` or `power(3, 12)`.
 
 The solver unfolds a definition a few times only. For a literal it can be unfolded to the end: this evaluates such calls and
-gives the instances of the definitions that it used. An error here could make them useless, but never false.
+gives the instances of the definitions that it used. An error there could make them useless, but never false.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from sibon.tool.vc.terms import (
     BOOL, FALSE, INT, TRUE, Term, add, and_, compare, eq, implies, ite, mul, not_, num, or_, rewrite, sub, substitute, subterms, truth,
     value_of, variables,
 )
-from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
+from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory
 
 MOST = 200                                      # instances for one goal
 _LOWER = tuple(f".{depth}" for depth in range(UNFOLDINGS))
@@ -30,6 +30,20 @@ def instances(theory: Theory, terms: Iterable[Term], axioms: Sequence[Axiom]) ->
         if term.op in definitions and not variables(term):
             evaluation.value(term)
     return list(evaluation.used)
+
+
+def rows(theory: Theory, terms: Iterable[Term]) -> list[Term]:
+    """`sorted` of every literal row of numbers or texts. This is computed by Python and taken as it is."""
+    evaluation = _Evaluation(theory, {})
+    found: list[Term] = []
+    for term in dict.fromkeys(subterms(terms)):
+        if term.op != f"sorted.{term.sort}" or not evaluation.literal(term.args[0]):
+            continue
+        items = evaluation.elements(term.args[0]) or []
+        keys = {item: key for item in items if (key := evaluation.key(item)) is not None}
+        if all(item in keys for item in items):
+            found.append(eq(term, evaluation.made(term.sort, sorted(items, key=keys.__getitem__))))
+    return found
 
 
 class _Evaluation:
@@ -73,7 +87,7 @@ class _Evaluation:
         if t.op in _ARITHMETIC and len(args) == 2:
             a, b = args
             if t.op == "=" and a != b and a.sort not in (INT, BOOL):
-                return FALSE if self._literal(a) and self._literal(b) and self._differ(a, b) else t
+                return FALSE if self.literal(a) and self.literal(b) and self._differ(a, b) else t
             return _ARITHMETIC[t.op](a, b)
         if t.op in ("div", "mod") and (n := value_of(args[1])) and (m := value_of(args[0])) is not None and n > 0:
             return num(m // n if t.op == "div" else m % n)
@@ -81,7 +95,7 @@ class _Evaluation:
 
     def _call(self, t: Term) -> Term:
         args = [self.value(a) for a in t.args]
-        if len(self.used) >= MOST or not all(map(self._literal, args)):
+        if len(self.used) >= MOST or not all(map(self.literal, args)):
             return t
         formula = self.definitions[t.op]
         # A number is as good as the expression for it. The solver may not see that for anything larger.
@@ -98,16 +112,16 @@ class _Evaluation:
         name = t.op[:-2]
         return Term(name, t.args, t.sort) if t.op.endswith(_LOWER) and name in self.definitions else None
 
-    def _literal(self, t: Term) -> bool:
+    def literal(self, t: Term) -> bool:
         if t.kind != "app":
             return False
         if t.sort in (INT, BOOL):
             return value_of(t) is not None or t in (TRUE, FALSE)
-        return t in self.texts or (t.op in self.constructors or t.op in (f"nil.{t.sort}", f"append.{t.sort}")) and all(map(self._literal, t.args))
+        return t in self.texts or (t.op in self.constructors or t.op in (f"nil.{t.sort}", f"append.{t.sort}")) and all(map(self.literal, t.args))
 
     def _differ(self, a: Term, b: Term) -> bool:
         """Whether two literals are certain to have different values."""
-        first, second = self._elements(a), self._elements(b)
+        first, second = self.elements(a), self.elements(b)
         if first is not None and second is not None:
             return len(first) != len(second) or any(self._differ(x, y) for x, y in zip(first, second, strict=True))
         if a.sort in (INT, BOOL):
@@ -115,7 +129,14 @@ class _Evaluation:
         return a.op in self.constructors and b.op in self.constructors and (
             a.op != b.op or any(self._differ(x, y) for x, y in zip(a.args, b.args, strict=True)))
 
-    def _elements(self, t: Term) -> list[Term] | None:
+    def key(self, t: Term) -> tuple[int, ...] | None:
+        """By what Python orders a number or a text."""
+        if (number := value_of(t)) is not None:
+            return (number,)
+        points = [value_of(c) for c in self.elements(t) or ()]
+        return tuple(p for p in points if p is not None) if t.sort == TEXT and None not in points else None
+
+    def elements(self, t: Term) -> list[Term] | None:
         found: list[Term] = []
         while t.op == f"append.{t.sort}":
             found.append(t.args[1])
@@ -140,7 +161,7 @@ class _Evaluation:
     def _sequence(self, t: Term, args: Sequence[Term]) -> Term | None:
         """An operation on a sequence whose elements are written out."""
         name, _, sort = t.op.partition(".")
-        items = self._elements(args[0]) if sort == args[0].sort else None
+        items = self.elements(args[0]) if sort == args[0].sort else None
         if items is None:
             return None
         n = value_of(args[1]) if len(args) == 2 else None
@@ -149,12 +170,12 @@ class _Evaluation:
         if name == "at" and n is not None and 0 <= n < len(items):
             return items[n]
         if name in ("take", "drop") and n is not None and 0 <= n <= len(items):
-            return self._made(sort, items[:n] if name == "take" else items[n:])
-        if name == "concat" and (others := self._elements(args[1])) is not None:
-            return self._made(sort, items + others)
+            return self.made(sort, items[:n] if name == "take" else items[n:])
+        if name == "concat" and (others := self.elements(args[1])) is not None:
+            return self.made(sort, items + others)
         return None
 
-    def _made(self, sort: str, items: Sequence[Term]) -> Term:
+    def made(self, sort: str, items: Sequence[Term]) -> Term:
         made = self.theory.nil(sort)
         for item in items:
             made = self.theory.append(made, item)
