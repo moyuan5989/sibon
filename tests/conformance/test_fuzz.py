@@ -35,7 +35,7 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
                                      ("--generate", "families", "--programs", "120"),
                                      ("--trust", "--generate", "flow", "--programs", "1000"),
                                      ("--deep", "--programs", "1500"), ("--deep", "--generate", "flow", "--programs", "600"),
-                                     ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
+                                     ("--objects", "--programs", "150", "--seconds", "300"), ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
 def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
     code, output, counts = fuzz("fuzz_proofs.py", *options)
     assert code == 0, output
@@ -46,14 +46,14 @@ def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
 SHOWN_BY = {
     "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "integers",
     "procedures_change_nothing": "constructors", "first_exception_wins": "records", "finally_runs_once": "records",
-    "trusted_bodies_are_known": "integers", "callee_never_raises": "records",
+    "trusted_bodies_are_known": "integers", "callee_never_raises": "records", "methods_keep_invariants": "stores",
     "facts_of_other_functions": "same_names", "rounds_share_variables": "rounds",
 }
 
 
 @pytest.mark.parametrize("defect", DEFECTS)
 def test_the_proof_fuzzer_notices_a_broken_verifier(defect: str) -> None:
-    more = ["--trust"] if defect == "trusted_bodies_are_known" else []
+    more = {"trusted_bodies_are_known": ["--trust"], "methods_keep_invariants": ["--objects"]}.get(defect, [])
     code, output, _ = fuzz("fuzz_proofs.py", "--defect", defect, "--module", SHOWN_BY[defect], "--programs", "4000", "--seconds", "90", "--seed", "0", *more)
     assert code == 1 and "failures: 1" in output, output
 

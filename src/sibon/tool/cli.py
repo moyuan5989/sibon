@@ -23,8 +23,8 @@ from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.program import RUN_STEPS
 from sibon.tool.replay.triage import Outcome
-from sibon.tool.source import SourceFile, Span
-from sibon.tool.stages import advise, check, deep_recursion, effects, imported, prove, prove_lines, run_contracts
+from sibon.tool.source import Found, SourceFile, Span
+from sibon.tool.stages import advise, check, deep_recursion, effects, imported, invariants, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
@@ -93,6 +93,7 @@ def _check(args: argparse.Namespace) -> int:
     advice: dict[tuple[Path, str], Advice] = {}
     sources: list[SourceFile] = []
     skipped: list[str] = []
+    shared: list[tuple[str, Found]] = []                        # the invariants that the proofs of a file use and that no class has
     for path, src in modules(args.paths, skipped):
         sources.append(src)
         diags = check(src, args.syntax_only)
@@ -102,6 +103,7 @@ def _check(args: argparse.Namespace) -> int:
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}
+            shared += [(src.path, each) for each in invariants(src)]
     named = len(reports)
     if args.proofs and not all_diags:            # `--fn` asks for one function, and what happens on import concerns it too
         reports += dependencies(sources, [] if args.fn else reports)
@@ -120,6 +122,8 @@ def _check(args: argparse.Namespace) -> int:
                 for clause in each.clauses:
                     print(json.dumps({"schema": "sibon.suggestion/1", "for": f"{path.stem}.{report.function}", "file": str(path),
                                       **asdict(clause), "open_after": len(each.left)}, ensure_ascii=False))
+        for name, fact in shared:
+            print(json.dumps({"schema": "sibon.invariant/1", "file": fact.file, "class": fact.cls, "invariant": fact.claim, "used_by": name}, ensure_ascii=False))
         print(json.dumps(end_record(args, sources, skipped, all_diags, reports), ensure_ascii=False))
     else:
         for diag in all_diags:
@@ -133,7 +137,14 @@ def _check(args: argparse.Namespace) -> int:
         files = "file" if len(sources) == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.proofs:
+            if args.suggest:
+                for fact in dict.fromkeys(fact for _, fact in shared):
+                    print(f"{fact.file}: `{fact.claim}` holds for every {fact.cls}")
             for src in sources:
+                used = [fact for name, fact in shared if name == src.path]
+                if used and not args.suggest:
+                    print(f"{src.path}: the proofs use {len(used)} invariants of {', '.join(sorted({f.cls for f in used}))} that the checker found; "
+                          "`--suggest` shows them", file=sys.stderr)
                 raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
                 if raised:
                     print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)

@@ -109,7 +109,9 @@ Contracts go into an `if SPEC:` block at the top of a function. Write them where
 
 - Callers can see what a function does from its body. Say it in `ensures` if a loop builds the result, or if the function calls itself.
 - Leave out `raises(E)` without a condition: the checker finds the `raise` statements. `raises(E, P)` says when `E` is raised.
-- Say how the parts of an object belong together in an `@invariant`. If every seat is free or sold,
+- The checker finds simple invariants of a class with `__init__`: every room that a talk names is a key of `self.rooms`, all prices are positive.
+  Don't write them, and don't add `if key in self.rooms` only for the checker.
+- Say how other parts of an object belong together in an `@invariant`. If every seat is free or sold,
   write `self.seats == len(self.free) + len(self.sold)`: a method that changes one part and forgets the other cannot be proved.
 - Do not write what stays the same if the checker knows it. When an exception leaves a function, `self` and `Mut` arguments are as they
   were before, unless `then=` says something else. After a call, callers know that the fields that a function never assigns are the same.

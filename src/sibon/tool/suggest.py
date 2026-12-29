@@ -115,7 +115,7 @@ def _with(src: SourceFile, guesses: Iterable[_Guess]) -> tuple[SourceFile, _Line
     for guess in (g for _, here in ordered for g in here if g.suggestion.clause.startswith("decreases(")):
         above = sum(len(here) + place.opens for place, here in ordered if place.before <= guess.header)
         measures[guess.header + above] = guess
-    return SourceFile(src.path, "".join([*out, *src.lines[done:]])), _Lines(lines, measures, new)
+    return SourceFile(src.path, "".join([*out, *src.lines[done:]]), src.found), _Lines(lines, measures, new)
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +261,7 @@ def _lines_before(src: SourceFile, changed: SourceFile) -> Callable[[int], int]:
 def _imported(src: SourceFile) -> SourceFile:
     """The module with the vocabulary that guesses use."""
     for name in ("SPEC", "invariant", "decreases", "ensures", "done", "old", "calls"):
-        src = SourceFile(src.path, apply_edits(src.text, tuple(ensure_import(src, ast.parse(src.text), "sibon", name))))
+        src = SourceFile(src.path, apply_edits(src.text, tuple(ensure_import(src, ast.parse(src.text), "sibon", name))), src.found)
     return src
 
 

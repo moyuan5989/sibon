@@ -26,10 +26,19 @@ class Span:
     end_col: int
 
 
+@dataclass(frozen=True, slots=True)
+class Found:
+    """An invariant of a class that is not in its source."""
+    file: str
+    cls: str
+    claim: str
+
+
 @dataclass
 class SourceFile:
     path: str
     text: str
+    found: tuple[Found, ...] = ()               # for the classes of the program that consists of this module and its imports
 
     @cached_property
     def lines(self) -> list[str]:

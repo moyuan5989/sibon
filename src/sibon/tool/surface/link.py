@@ -13,11 +13,12 @@ from functools import cached_property
 from pathlib import Path
 
 from sibon.tool.diag import Diagnostic
-from sibon.tool.source import SourceFile, Span
+from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.surface.blocks import bound_names, parse
 from sibon.tool.surface.names import IMPORT_WHITELIST
 
 _WORD = re.compile(r"[^\W\d]\w*")
+FOUND = "_found_"                                # the names of invariants that are not in the source start like this
 ROOT_MARKERS = ("pyproject.toml", ".git")
 
 
@@ -32,28 +33,39 @@ class Program(SourceFile):
     origins: dict[tuple[int, str, int], int] = field(default_factory=dict[tuple[int, str, int], int])
     names: dict[str, str] = field(default_factory=dict[str, str], compare=False)     # what a user calls a definition with another name
 
+    invariants: tuple[SourceFile, ...] = ()     # the text of `found`, one module for each part that has such classes
+    owners: tuple[int, ...] = ()                # the parts that they belong to
+
+    @cached_property
+    def _files(self) -> tuple[SourceFile, ...]:
+        return *self.parts, *self.invariants
+
     @cached_property
     def _first_lines(self) -> list[int]:
-        """The number of lines in front of each part."""
+        """The number of lines in front of each file."""
         found = [0]
-        for part in self.parts:
-            found.append(found[-1] + len(part.lines))
+        for file in self._files:
+            found.append(found[-1] + len(file.lines))
         return found
 
+    def _file(self, line: int) -> int:
+        return next((i for i, first in enumerate(self._first_lines[1:]) if line <= first), len(self._files) - 1)
+
     def _part(self, line: int) -> int:
-        return next((i for i, first in enumerate(self._first_lines[1:]) if line <= first), len(self.parts) - 1)
+        index = self._file(line)
+        return index if index < len(self.parts) else self.owners[index - len(self.parts)]
 
     def region(self, line: int, col: int, end_line: int, end_col: int) -> Span:
-        index = self._part(line)
+        index = self._file(line)
         first = self._first_lines[index]
-        return self.parts[index].region(line - first, col, end_line - first, end_col)
+        return self._files[index].region(line - first, col, end_line - first, end_col)
 
     def order(self, node: ast.AST) -> tuple[int, int]:
         line: int = getattr(node, "lineno")
         return (self._part(line) or len(self.parts)), line
 
     def lines_of(self, file: str) -> list[str]:
-        return next(part.lines for part in self.parts if part.path == file)
+        return next(part.lines for part in self._files if part.path == file)
 
     def owns(self, node: ast.AST) -> bool:
         return self._part(getattr(node, "lineno")) == 0
@@ -64,7 +76,10 @@ class Program(SourceFile):
             # Future imports apply to one file. Replay already compiles with postponed annotations.
             if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__" and not stmt.level:
                 continue
-            bodies[self._part(stmt.lineno)].append(stmt)
+            if self._file(stmt.lineno) < len(self.parts):
+                bodies[self._part(stmt.lineno)].append(stmt)
+            elif isinstance(stmt, ast.ClassDef):
+                _extend(bodies[self._part(stmt.lineno)], stmt)
         tree.body, renamed = _join(bodies, self.origins, set(_WORD.findall(self.text)))
         self.names = {new: name if number is None else f"{Path(self.parts[number].path).stem}.{name}" for new, (number, name) in renamed.items()}
         return tree
@@ -79,25 +94,53 @@ def parts(src: SourceFile) -> tuple[SourceFile, ...]:
 
 def program(parts: Sequence[SourceFile], origins: dict[tuple[int, str, int], int]) -> SourceFile:
     """`parts` starts with the module to check. Every other module comes after the ones that it imports."""
-    if len(parts) == 1:
+    found = parts[0].found
+    if len(parts) == 1 and not found:
         return parts[0]
     ended = [SourceFile(p.path, p.text if p.text.endswith(("\n", "\r")) else p.text + "\n") for p in parts]
-    return Program(parts[0].path, "".join(p.text for p in ended), tuple(ended), origins)
+    numbers = {Path(p.path).resolve(): i for i, p in reversed([*enumerate(parts)])}
+    texts: dict[int, list[str]] = {}
+    for i, each in enumerate(found):
+        if (number := numbers.get(Path(each.file).resolve())) is not None:
+            texts.setdefault(number, []).append(f"class {each.cls}:\n    @invariant\n    def {FOUND}{i}(self) -> bool:\n        return {each.claim}\n")
+    invariants = tuple(SourceFile(f"<invariants of {parts[n].path}>", "".join(some)) for n, some in texts.items())
+    return Program(parts[0].path, "".join(p.text for p in (*ended, *invariants)), found, tuple(ended), origins, invariants=invariants, owners=tuple(texts))
 
 
-type Packed = tuple[list[tuple[str, str]], list[tuple[int, str, int, int]]]
+def _extend(body: list[ast.stmt], addition: ast.ClassDef) -> None:
+    """Add methods to a class of a module, and the import of `invariant` if the module lacks it."""
+    cls = next((s for s in body if isinstance(s, ast.ClassDef) and s.name == addition.name), None)
+    if cls is None:
+        return
+    imported = (a.asname or a.name for s in body if isinstance(s, ast.ImportFrom) and s.module == "sibon" for a in s.names if a.name == "invariant")
+    name = next(imported, None)
+    if name is None:
+        if "invariant" in _identifiers(body):
+            return
+        body.insert(0, ast.fix_missing_locations(ast.copy_location(ast.ImportFrom("sibon", [ast.alias("invariant")], 0), body[0])))
+        name = "invariant"
+    for method in addition.body:
+        assert isinstance(method, ast.FunctionDef) and isinstance(method.decorator_list[0], ast.Name)
+        method.decorator_list[0].id = name
+        cls.body.append(method)
+
+
+type Packed = tuple[Sequence[tuple[str, str]], Sequence[tuple[int, str, int, int]], Sequence[tuple[str, str, str]]]
 
 
 def packed(src: SourceFile) -> Packed:
     """A program as plain data, for another process."""
     if not isinstance(src, Program):
-        return [(src.path, src.text)], []
-    return [(p.path, p.text) for p in src.parts], [(*key, target) for key, target in src.origins.items()]
+        return [(src.path, src.text)], [], []
+    return ([(p.path, p.text) for p in src.parts], [(*key, target) for key, target in src.origins.items()],
+            [(f.file, f.cls, f.claim) for f in src.found])
 
 
 def unpacked(data: Packed) -> SourceFile:
-    parts, origins = data
-    return program([SourceFile(path, text) for path, text in parts], {(n, m, dots): target for n, m, dots, target in origins})
+    parts, origins, found = data
+    files = [SourceFile(path, text) for path, text in parts]
+    files[0].found = tuple(Found(*each) for each in found)
+    return program(files, {(n, m, dots): target for n, m, dots, target in origins})
 
 
 # --- finding modules --------------------------------------------------------------------------------------------

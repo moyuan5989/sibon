@@ -2,32 +2,37 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial, reduce
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
 from sibon.tool.diag import Diagnostic, Fix
+from sibon.tool.invariants import guesses, provable, strongest
 from sibon.tool.replay.failure import Counterexample
-from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, search_all
-from sibon.tool.source import SourceFile, Span
+from sibon.tool.replay.triage import Outcome, Task, recursive_callees, refute, screened, search_all
+from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
 from sibon.tool.surface.blocks import contract_block, is_spec_block
-from sibon.tool.surface.link import load_imports, parts
+from sibon.tool.surface.link import FOUND, Packed, load_imports, packed, parts, unpacked
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.verify import Report, look_inside, verify
+from sibon.tool.vc.verify import ACCEPTED, Report, breaking, look_inside, unproved, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
 RECURSION_LIMIT = 50_000
+_FOUND = re.compile(rf"\w+\.{FOUND}(\d+)")
+type _Key = tuple[tuple[tuple[str, str], ...], tuple[tuple[int, str, int, int], ...], tuple[tuple[str, str, str], ...]]     # a program
+
 FEWER_RUNS = 10                                 # one in so many is enough to drop wrong guesses about loops
 
 
@@ -74,10 +79,13 @@ def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
 
 def _shown(src: SourceFile, report: Report) -> Report:
     """With the names that the user knows."""
-    def call(example: Counterexample | None) -> Counterexample | None:
-        return None if example is None else replace(example, call=src.shown(example.call), what=src.shown(example.what))
+    def said(text: str) -> str:
+        return src.shown(_FOUND.sub(lambda name: f"`{src.found[int(name[1])].claim}`", text))
 
-    left = tuple(replace(o, goal=replace(o.goal, text=src.shown(o.goal.text)), example=call(o.example)) for o in report.open)
+    def call(example: Counterexample | None) -> Counterexample | None:
+        return None if example is None else replace(example, call=src.shown(example.call), what=said(example.what))
+
+    left = tuple(replace(o, goal=replace(o.goal, text=said(o.goal.text)), example=call(o.example)) for o in report.open)
     return replace(report, open=left, relies_on=tuple(map(src.shown, report.relies_on)), trusts=tuple(map(src.shown, report.trusts)),
                    reason=src.shown(report.reason), fails=call(report.fails),
                    unfinished=None if report.unfinished is None else src.shown(report.unfinished))
@@ -89,6 +97,7 @@ def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = Fa
     `short`: take the time to leave out what a proof does not need of the clauses that were found for it.
     """
     with deep_recursion():
+        src = replace(src, found=invariants(src))
         linked = load_imports(src)[0]
         return _prove(src, linked, check_types(linked), only, short)
 
@@ -101,7 +110,72 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
-                    escapes=known.get(r.function, ())) for r in reports]
+                    escapes=known.get(r.function, ())) for r in reports if FOUND not in r.function]
+
+
+def invariants(src: SourceFile) -> tuple[Found, ...]:
+    """The invariants that are not in the source and that the proofs of a module, or of one that it imports, need."""
+    with deep_recursion():
+        linked = load_imports(replace(src, found=()))[0]
+        return _needed(src.path, _hashable(packed(linked)))
+
+
+def _hashable(program: Packed) -> _Key:
+    files, origins, found = program
+    return tuple(files), tuple(origins), tuple(found)
+
+
+@cache
+def _needed(path: str, key: _Key) -> tuple[Found, ...]:
+    linked = unpacked(key)
+    src, *imports = [SourceFile(p.path, p.text) for p in parts(linked)]
+    found = tuple(dict.fromkeys(f for part in imports for f in invariants(part)))
+
+    def verified(more: Sequence[Found], only: Collection[str] | None) -> list[Report]:
+        return _verified(replace(src, found=(*found, *more)), only)
+
+    waiting = {r.function for r in verified((), None) if r.verdict not in ACCEPTED and r.verdict != "unsupported"}
+    if not waiting:
+        return found
+    files = (*imports, src)
+    more = [f for part in files for f in _likely(replace(part, found=())) if f not in found]
+    for deep in (False, True) if more else ():
+        before = _open(replace(src, found=found), waiting, deep)
+        if _open(replace(src, found=(*found, *more)), waiting, deep) == before:
+            continue                                            # it would not help if all of it were true
+        while kept := reduce(lambda some, part: [*provable(some, partial(_breaking, part, found))], files, more):
+            if kept == more:
+                break
+            more = kept
+        if kept and _open(replace(src, found=(*found, *kept)), waiting, deep) < before:
+            return *found, *kept
+        more = kept
+    return found
+
+
+def _open(src: SourceFile, functions: Collection[str], deep: bool) -> int:
+    """The number of goals of some functions that are left, besides the invariants that are not in the source."""
+    linked = load_imports(src)[0]
+    return unproved(Context(linked, check_types(linked), deep), functions, lambda goal: goal.kind != "class invariant" or FOUND not in goal.text)
+
+
+def _likely(src: SourceFile) -> tuple[Found, ...]:
+    """What may hold for all objects of the classes of a module."""
+    return _screened(src.path, _hashable(packed(load_imports(src)[0])))
+
+
+@cache
+def _screened(path: str, key: _Key) -> tuple[Found, ...]:
+    linked = load_imports(SourceFile(path, key[0][0][1]))[0]
+    typed = check_types(linked)
+    return strongest(screened(linked, typed, guesses(linked, typed.module)))
+
+
+def _breaking(src: SourceFile, known: Sequence[Found], found: Sequence[Found]) -> set[int] | None:
+    """The positions of the invariants that a module may break."""
+    linked = load_imports(replace(src, found=(*known, *found)))[0]
+    broken = breaking(linked, check_types(linked), lambda text: FOUND in text)
+    return None if broken is None else {i - len(known) for text in broken if (i := int(text.rpartition(FOUND)[2])) >= len(known)}
 
 
 def effects(src: SourceFile) -> dict[int, str]:
@@ -161,11 +235,11 @@ def _definitions(typed: TypedModule) -> set[str]:
 
 
 def _without(report: Report, proved: Collection[str]) -> Report:
-    left = [(n, at) for n, at in zip(report.relies_on, report.defined_at, strict=True) if n not in proved]
+    left = [(n, at) for n, at in zip(report.relies_on, report.defined_at, strict=True) if n not in proved and FOUND not in n]
     return replace(report, relies_on=tuple(n for n, _ in left), defined_at=tuple(at for _, at in left))
 
 
-def _verified(src: SourceFile, only: Collection[str]) -> list[Report]:
+def _verified(src: SourceFile, only: Collection[str] | None) -> list[Report]:
     src = load_imports(src)[0]
     return verify(src, check_types(src), only)
 
@@ -178,6 +252,7 @@ def _waiting(report: Report) -> bool:
 def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> list[Report]:
     """Verify only the functions that are defined at these lines of a file, and perhaps its constants and defaults."""
     with deep_recursion():
+        src = replace(src, found=invariants(src))
         linked = load_imports(src)[0]
         typed = check_types(linked)
         only = {n for n, fn in typed.module.written.items() if linked.owns(fn.node) and linked.span(fn.node).line in lines}

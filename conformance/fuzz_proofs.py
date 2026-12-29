@@ -38,8 +38,9 @@ from sibon.tool.replay.instrument import FUNCTIONS  # noqa: E402
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
 from sibon.tool.replay.triage import recursive_callees  # noqa: E402
 from sibon.tool.replay.values import Values  # noqa: E402
-from sibon.tool.source import SourceFile  # noqa: E402
-from sibon.tool.stages import check, deep_recursion, prove  # noqa: E402
+from sibon.tool.source import Found, SourceFile  # noqa: E402
+from sibon.tool import stages  # noqa: E402
+from sibon.tool.stages import check, deep_recursion, invariants, prove, run_contracts  # noqa: E402
 from sibon.tool.surface.blocks import FunctionNode, parse  # noqa: E402
 from sibon.tool.surface.inherit import classes_of  # noqa: E402
 from sibon.tool.types.check import check_types  # noqa: E402
@@ -496,6 +497,31 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
     return outcome if outcome == "unproved" else "hardly_run" if runs < 10 else "inferred" if inferred else "accepted", runs, ""
 
 
+def attempt_objects(seed: int) -> tuple[str, int, str]:
+    """Change a class that needs invariants that are not in the source. No calls may lead to an object with which a proved function fails."""
+    rng = random.Random(seed)
+    text = next(p for p in PROOFS if p.stem == "stores").read_text()
+    tree = ast.parse(text)
+    chosen = rng.choice([fn for _, fn in functions_of(tree)])
+    for _ in range(rng.choice((1, 1, 2, 3))):
+        Mutator(chosen, rng).change()
+    text = f"# sibon: 2027\n{ast.unparse(ast.fix_missing_locations(tree))}\n"
+    src = SourceFile("stores.py", text)
+    try:
+        if check(src):
+            return "rejected", 0, ""
+        found = invariants(src)
+        proved = {r.function for r in prove(src) if r.verdict == "proved"}
+    except Exception as error:
+        return "crashed", 0, f"seed {seed}: the verifier fails: {error!r}\n{text}\n"
+    if not found:
+        return "unproved", 0, ""
+    outcomes = run_contracts(src, proved)
+    wrong = [f"{name}: {example.call}: {example.what}" for name, o in outcomes.items() for _, example in o.failures if example.reached]
+    runs = sum(o.runs or 0 for o in outcomes.values())
+    return ("failures", runs, f"seed {seed}: {wrong[0]}\n{text}\n") if wrong else ("accepted", runs, "")
+
+
 def _text_of(name: str, text: str) -> str:
     found = dict(functions_of(parse(SourceFile("program.py", text)))).get(name)
     return ast.unparse(found) if found is not None else text
@@ -597,10 +623,22 @@ def _defects() -> dict[str, Callable[[], None]]:
         original_lasting = executor.lasting
         executor.lasting = lasting
 
+    def methods_keep_invariants() -> None:
+        path = next(p for p in PROOFS if p.stem == "stores")
+        known = {f.claim for f in invariants(SourceFile(str(path), path.read_text()))}
+
+        def screened(src: SourceFile, typed: Any, guessed: Sequence[Found]) -> list[Found]:
+            return [g for g in guessed if g.claim in known]
+
+        def provable(found: Sequence[Found], breaking: Any) -> tuple[Found, ...]:
+            return tuple(found)
+        setattr(stages, "screened", screened)
+        setattr(stages, "provable", provable)
+
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
                                     trusted_bodies_are_known, callee_never_raises, facts_of_other_functions,
-                                    rounds_share_variables)}
+                                    rounds_share_variables, methods_keep_invariants)}
 
 
 DEFECTS = _defects()
@@ -615,6 +653,7 @@ def main() -> int:
     parser.add_argument("--trust", action="store_true")
     parser.add_argument("--infer", action="store_true")
     parser.add_argument("--deep", action="store_true", help="look at the bodies of all called functions, as the second attempt of a proof does")
+    parser.add_argument("--objects", action="store_true", help="change classes that need invariants which are not in the source")
     parser.add_argument("--defect", choices=DEFECTS)
     parser.add_argument("--module", choices=[p.stem for p in PROOFS], help="change only programs from this file in proofs/")
     options = parser.parse_args()
@@ -633,8 +672,9 @@ def main() -> int:
     counts: Counter[str] = Counter(programs=0, accepted=0, runs=0, failures=0, crashed=0)
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
     context = multiprocessing.get_context("fork")
+    trying = attempt_objects if options.objects else partial(attempt, options.generate, options.trust, options.infer)
     with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust, options.infer), seeds, chunksize=4):
+        for outcome, runs, message in pool.imap_unordered(trying, seeds, chunksize=1 if options.objects else 4):
             counts["programs"] += 1
             counts[outcome] += 1
             counts["runs"] += runs

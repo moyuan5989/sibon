@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from sibon.tool.replay.failure import Claim, Counterexample
-from sibon.tool.source import SourceFile, Span
+from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.surface.blocks import is_spec_block
 from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.symbols import Function
+from sibon.tool.types.ty import Record
 from sibon.tool.vc.terms import MOST_BITS
 from sibon.tool.vc.verify import Report
 
@@ -36,6 +37,7 @@ class Task:
     share: int = 1
     vocabulary: bool = False                    # a contract uses the function, so its body is a definition
     kept: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])     # the fields of its parameters that it cannot change
+    screened: tuple[str, ...] = ()              # claims about `self` to try with the objects that calls make, and nothing else to do
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,15 +91,37 @@ def _with_outcome(report: Report, outcome: Outcome) -> Report:
 
 
 def search_all(src: SourceFile, typed: TypedModule, tasks: Sequence[Task]) -> list[Outcome]:
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        return list(pool.map(_search, _requests(src, typed, tasks)))
+
+
+def screened(src: SourceFile, typed: TypedModule, guesses: Sequence[Found]) -> list[Found]:
+    """The guesses that hold for all objects of their classes that calls make."""
+    by_class: dict[str, list[Found]] = {}
+    for guess in guesses:
+        by_class.setdefault(guess.cls, []).append(guess)
+    methods = {c: next((n for n, fn in typed.module.written.items() if n.startswith(f"{c}.") and fn.params and isinstance(ty := fn.params[0].ty, Record)
+                        and ty.name == c and not (fn.trusted or fn.ghost or fn.invariant or n.endswith(".__init__"))), None) for c in by_class}
+    tasks = [Task(n, (), screened=tuple(g.claim for g in by_class[c])) for c, n in methods.items() if n is not None]
+    found: list[Found] = []
+    for task, request in zip(tasks, _requests(src, typed, tasks), strict=True):
+        try:
+            ended = subprocess.run([sys.executable, "-I", "-c", _START], input=request, capture_output=True, text=True, timeout=SECONDS)
+        except subprocess.TimeoutExpired:
+            continue
+        if ended.returncode == 0:
+            found += [by_class[task.function.partition(".")[0]][i] for i in json.loads(ended.stdout)]
+    return found
+
+
+def _requests(src: SourceFile, typed: TypedModule, tasks: Sequence[Task]) -> list[str]:
     tree = ast.parse(src.text)
     said = {id(n) for s in ast.walk(tree) if isinstance(s, ast.Raise) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for n in ast.walk(s)}
     constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in said]
     shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
               "texts": sorted({c for c in constants if isinstance(c, str)}),
               "escapes": {n: fn.escapes for n, fn in typed.module.written.items() if fn.escapes}}
-    requests = [json.dumps(shared | asdict(task)) for task in tasks]
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return list(pool.map(_search, requests))
+    return [json.dumps(shared | asdict(task)) for task in tasks]
 
 
 def _search(request: str) -> Outcome:

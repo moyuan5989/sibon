@@ -254,6 +254,25 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
+def breaking(src: SourceFile, typed: TypedModule, wanted: Callable[[str], bool]) -> set[str] | None:
+    """The class invariants, among the wanted ones, that some function may break or that may have no value. None if a function is not supported."""
+    context = Context(src, typed)
+    goals: list[tuple[str, tuple[Goal, Sequence[Axiom]]]] = []
+    for item in obligations(context):
+        if item.unsupported:
+            return None
+        whole = context.functions[item.function].name if wanted(item.function) else None
+        goals += [(whole or g.text, (g, item.axioms)) for g in item.goals if whole or g.kind == "class invariant" and wanted(g.text)]
+    answers = solve_all([query(context.theory, g.facts, g.claim, axioms) for _, (g, axioms) in goals])
+    return {name for (name, _), answer in zip(goals, answers, strict=True) if answer != "proved"}
+
+
+def unproved(context: Context, only: Collection[str], wanted: Callable[[Goal], bool]) -> int:
+    """How many goals of some functions the solver does not prove."""
+    goals = [(g, item.axioms) for item in obligations(context, only) for g in item.goals if wanted(g)]
+    return sum(answer != "proved" for answer in _answers(context, goals))
+
+
 def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], waiting: Callable[[Report], bool]) -> list[Report]:
     """Try the open goals of some functions again with what the bodies of the functions that they call do."""
     names = {r.function for r in reports if waiting(r)}

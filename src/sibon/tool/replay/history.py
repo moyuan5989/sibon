@@ -14,6 +14,7 @@ import typing
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from itertools import islice
 from typing import Any
 
 from sibon.tool.replay.contract import Contract
@@ -28,6 +29,7 @@ MOST_CALLS = 15                                 # in the history of an object
 CALL_STEPS = 2_000
 STEPS = 1_000_000                               # of all calls together
 NEW_OBJECT = 0.3
+SCREENED = 1_000                                # objects for which guesses must hold
 AGAIN = 0.2                                     # how often to take the other arguments from a call that failed
 
 
@@ -155,6 +157,18 @@ class Histories:
             if self.program.stand_ins.given:                    # the object depends on answers that a program may never get
                 self.traced = False
 
+    def screened(self, claims: Sequence[str]) -> list[int]:
+        """The positions of the claims about `self`, the first argument, that hold for every object that calls made. None hold without an object."""
+        tests = {i: eval(f"lambda self: {claim}", self.program.namespace) for i, claim in enumerate(claims)}
+        seen = 0
+        for _ in islice(self.arguments(), SCREENED):
+            made = self.made.get(0)
+            if made is None or made.init is None:
+                continue
+            seen += 1
+            tests = {i: test for i, test in tests.items() if _is_true(test, made.value)}
+        return [*tests] if seen else []
+
     def simplest(self, args: Sequence[Any], failure: Failure, same: Callable[[Failure], bool]) -> tuple[str, Failure]:
         """The last call with the calls that its objects need, and how it fails."""
         args, made = [*args], {**self.made}
@@ -195,6 +209,13 @@ class Histories:
             steps += [_awaited(method, method.shown([None, *rest], {0: names[i]})) for method, rest in one.calls]
         last = self.program.watching.shown(args, names)
         return "; ".join([*steps, _awaited(self.program.watching, last) if steps else last])
+
+
+def _is_true(test: Callable[[Any], Any], value: Any) -> bool:
+    try:
+        return bool(test(value))
+    except Exception:
+        return False
 
 
 def _awaited(called: Contract, text: str) -> str:
