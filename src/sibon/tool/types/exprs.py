@@ -16,7 +16,7 @@ from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
-from sibon.tool.types.escapes import Exits, Handlers
+from sibon.tool.types.escapes import Caught, Exits, Tries
 from sibon.tool.types.symbols import (
     LONGEST_INSTANCE, UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, defaults_of,
     field_defaults, int_literal, record_of_calls, unfit,
@@ -116,10 +116,17 @@ class Expressions:
         self.in_old = False
         self.in_postcondition = False
         self.in_finally = False
-        self.tries: tuple[Handlers, ...] = ()
+        self.tries: Tries = ()
+        self.handling: list[Caught] = []
 
-    def exits_of(self, function: str) -> Exits:
-        return self.exits.setdefault(function, Exits(set(), set()))
+    @property
+    def own_exits(self) -> Exits:
+        return self.exits.setdefault(self.function_name, Exits())
+
+    def may_raise(self, called: str, child: bool = False) -> None:
+        """A call. In a lambda or a comprehension it must not raise, unless it is a child of `gather_all`."""
+        if not self.ghost and (child or not self.scopes):
+            self.own_exits.called.add((called, self.tries))
 
     def report(self, code: str, node: ast.AST, message: str, fix: Fix | None = None) -> None:
         self.reporter.report(code, node, message, fix)
@@ -1386,8 +1393,7 @@ class Expressions:
                         f"the ghost function `{fn.name}` can only be used in specifications and proofs")
         if fn.invariant and not self.ghost:
             self.report("S424", expr, f"the class invariant `{fn.name}` can only be used in specifications and proofs")
-        if not self.ghost:
-            self.exits_of(self.function_name).called.add((fn.name, self.tries))
+        self.may_raise(fn.name, expr in self.awaited)
         if self.in_finally:
             self.quiet.append((fn.name, expr, "S423", f"`{fn.name}` can raise, and an exception raised in `finally` would replace the one in flight"))
         params = fn.params if receiver is None else fn.params[1:]
@@ -1530,10 +1536,12 @@ class Expressions:
         for name in [n.id for d in defaults for n in ast.walk(d) if isinstance(n, ast.Name)]:
             if name in self.module.functions:
                 self.calls.setdefault(self.function_name, set()).add(name)
+                self.may_raise(name)
             elif name in self.module.records and name not in seen:
                 seen.add(name)
                 if self.module.records[name].plain:
                     self.calls.setdefault(self.function_name, set()).add(f"{name}.__init__")
+                    self.may_raise(f"{name}.__init__")
                 self._calls_in(field_defaults(self.module.records[name].node).values(), seen)
 
     def _argument(self, arg: ast.expr, param: ParamInfo) -> None:

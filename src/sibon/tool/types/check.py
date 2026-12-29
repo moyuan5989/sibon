@@ -19,7 +19,7 @@ from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
-from sibon.tool.types.escapes import Exits, Handlers, escapes, raises_again
+from sibon.tool.types.escapes import Exits, Handlers, escapes
 from sibon.tool.types.symbols import (
     Collector, EnumInfo, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
 )
@@ -195,8 +195,9 @@ class Checker(Expressions):
         """Add the exceptions that functions raise without a clause to their signatures (see `escapes`)."""
         everything = self.module.everything
         declared = {n: frozenset(e for name in _declared(fn) for e in self.module.raised_as(name)) for n, fn in everything.items()}
-        exits = {n: self.exits.get(n) or self.exits.get(fn.origin or "") or Exits(set(), set())
+        exits = {n: self.exits.get(n) or self.exits.get(fn.origin or "") or Exits()
                  for n, fn in everything.items() if not (fn.trusted or fn.ghost or fn.invariant)}
+        exits |= {n: Exits(e.raised, set(), e.again) for n, e in exits.items() if not everything[n].params}     # no argument can be to blame
         found = escapes(exits, lambda name, exception: exception in declared[name])
         classes: list[RecordInfo | EnumInfo] = [*self.module.records.values(), *self.module.enums.values()]
         for functions in (self.module.functions, *(c.methods for c in classes)):
@@ -1053,13 +1054,15 @@ class Checker(Expressions):
 
     def _raise(self, stmt: ast.Raise) -> None:
         if stmt.exc is None:
+            if self.handling:
+                self.own_exits.again.add((self.handling[-1], self.tries))
             return
         if self.ghost:
             self.report("S424", stmt, "a proof cannot raise")
         call = stmt.exc if isinstance(stmt.exc, ast.Call) else None
         info = self._exception_class(call.func if call is not None else stmt.exc)
         if info is not None:
-            self.exits_of(self.function_name).raised.add((info.name, self.tries))
+            self.own_exits.raised.add((info.name, self.tries))
         if info is not None and info.fields is not None:
             shape = call if call is not None else ast.copy_location(ast.Call(stmt.exc, [], []), stmt.exc)
             self.bind_arguments(shape, info.name, info.fields, field_defaults(info.node) if info.node is not None else None)
@@ -1074,7 +1077,7 @@ class Checker(Expressions):
             classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
             return frozenset(e for c in classes if isinstance(c, ast.Name) for e in self.module.raised_as(c.id))
 
-        return Handlers(tuple((named(h), raises_again(h)) for h in stmt.handlers))
+        return Handlers(tuple(map(named, stmt.handlers)))
 
     def _try(self, stmt: ast.Try) -> bool:
         before = self.state
@@ -1083,12 +1086,13 @@ class Checker(Expressions):
         # A handler can start after any prefix of the body.
         interrupted = before.forget(self._touched(stmt.body))
         outer = self.tries
-        self.tries = (*outer, self._handlers(stmt))
+        handlers = self._handlers(stmt)
+        self.tries = (*outer, handlers)
         exits = [self._branch(before, stmt.body)]
         self.tries = outer
         if stmt.orelse:
             exits = [self._branch(exits[0], stmt.orelse)]
-        for handler in stmt.handlers:
+        for i, handler in enumerate(stmt.handlers):
             self.state = interrupted
             assert handler.type is not None
             classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
@@ -1097,8 +1101,10 @@ class Checker(Expressions):
             if handler.name is not None:
                 only = infos[0] if len(infos) == 1 else None
                 names[handler.name] = Exc(only.name if only is not None else "ValueError")
+            self.handling.append((handlers, i))
             with self.block_names(names):
                 end = self._branch(self.state, handler.body)
+            self.handling.pop()
             exits.append(end.unbind(names) if end is not None else None)
         after = join(exits)
         if stmt.finalbody:

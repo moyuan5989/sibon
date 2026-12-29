@@ -6,6 +6,7 @@ evaluated. Each one that is false is a `Failure`, described in the same words as
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
 import enum
 import inspect
@@ -168,7 +169,7 @@ async def _in_turn(children: Sequence[Awaitable[Any]], shape: Callable[[list[Any
     return shape(results)
 
 
-def _finished(result: Any) -> Any:
+def finished(result: Any) -> Any:
     """The result of a coroutine. It never waits: `_in_turn` runs the children, and answers are given at once."""
     if not isinstance(result, Coroutine):
         return result
@@ -585,7 +586,7 @@ class Program:
             monitor.undefined(error)
             return
         try:
-            result = _finished(contract.call(now))
+            result = finished(contract.call(now))
         except LIMITS:
             raise
         except Exception as error:
@@ -630,6 +631,13 @@ class Program:
         """The clauses that allow an exception. Without a declaration, it has to come from a `raise` statement."""
         return [r for r in clauses if r.covers(error) and not (r.exact and not self._is_raised(error))]
 
+    def _raises_again(self, stmt: ast.Try, error: type[Exception]) -> bool:
+        for handler in stmt.handlers:
+            classes = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            if any(isinstance(c, ast.Name) and issubclass(error, self.namespace.get(c.id) or getattr(builtins, c.id)) for c in classes):
+                return any(isinstance(n, ast.Raise) and n.exc is None for s in handler.body for n in ast.walk(s))
+        return False
+
     def _is_raised(self, error: Exception) -> bool:
         """Whether a `raise` statement of the watched function made an exception, or a call that lets it out in the same way."""
         trace, inner = error.__traceback__, None
@@ -639,14 +647,17 @@ class Program:
             trace = trace.tb_next
         if inner is None:
             return True
+        at = self.span_of(inner.tb_frame, inner.tb_lasti)
+        if any(isinstance(n, ast.Try) and self._raises_again(n, type(error)) and any(contains(self.src.span(s), at) for s in n.body)
+               for n in ast.walk(self.nodes[self.name])):
+            return True
         deeper = inner.tb_next
         while deeper is not None:
             name = deeper.tb_frame.f_code.co_qualname
             if deeper.tb_frame.f_code.co_filename == self.src.path and name in self.nodes:
                 return type(error).__name__ in self.escapes.get(name, ())
             deeper = deeper.tb_next
-        at = self.span_of(inner.tb_frame, inner.tb_lasti)
-        return any(isinstance(n, ast.Raise) and (n.exc is None or self.src.span(n) == at) for n in ast.walk(self.nodes[self.name]))
+        return any(isinstance(n, ast.Raise) and self.src.span(n) == at for n in ast.walk(self.nodes[self.name]))
 
     def _arguments(self, now: Arguments) -> None:
         """Whether the arguments still have their types. The rest of the contract relies on that."""

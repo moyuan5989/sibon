@@ -332,12 +332,18 @@ class Bucket:
 """
 # Each program, and the kinds of the goals that must stay open.
 REJECTED = {
-    "an exception that the contract does not declare": ("""\
-def f(n: int) -> int:
+    "an exception that the contract of a called function declares": ("""\
+def g(n: int) -> int:
+    if SPEC:
+        raises(ValueError, n < 0)
     if n < 0:
         raise ValueError
     return n
-""", {"raises"}),
+
+
+def f(n: int) -> int:
+    return g(n)
+""", {"no ValueError"}),
     "an exception outside the declared condition": ("""\
 def f(n: int) -> int:
     if SPEC:
@@ -723,9 +729,7 @@ def test_a_failure_of_a_callee_is_not_blamed_on_a_goal(capsys: pytest.CaptureFix
     path = tmp_path / "callee.py"
     path.write_text(HEADER + """\
 def g(n: int) -> int:
-    if n < 0:
-        raise ValueError
-    return n
+    return [n][n]
 
 
 def f(n: int) -> int:
@@ -735,7 +739,7 @@ def f(n: int) -> int:
 """)
     code, out = run(capsys, "--fn", "f", str(path))
     assert code == 1 and "unproved f/termination#1" in out
-    assert "f relies on something that is not true" in out and "f(-1): raises ValueError()" in out
+    assert "f relies on something that is not true" in out and "raises IndexError(" in out
 
 
 COUNTERS = """\

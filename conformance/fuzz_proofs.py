@@ -409,7 +409,7 @@ def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim
     """
     src = SourceFile("program.py", text)
     typed = check_types(src)
-    program = Program(src, name, recursive_callees(typed, name))
+    program = Program(src, name, recursive_callees(typed, name), escapes={n: fn.escapes for n, fn in typed.module.written.items()})
     constants = [n.value for n in ast.walk(typed.tree) if isinstance(n, ast.Constant)]
     values = Values([c for c in constants if type(c) is int], [c for c in constants if isinstance(c, str)])
     inner: list[list[Any]] = []

@@ -19,7 +19,7 @@ from typing import Any
 from sibon.tool.replay.contract import Contract
 from sibon.tool.replay.failure import Failure
 from sibon.tool.replay.instrument import decorated
-from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped, Stop
+from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped, Stop, finished
 from sibon.tool.replay.values import Values, capability_of, conforms, record_of, resolved
 
 OBJECTS = 50                                    # the last ones after each method are kept, to go on from
@@ -146,7 +146,7 @@ class Histories:
         try:
             if not all(map(conforms, args, method.hints)) or not all(c.holds(args, *args, None) for c in method.requires):
                 return False, None
-            return True, method.call(args)
+            return True, finished(method.call(args))
         except (Stop, Exception):
             return False, None
         finally:
@@ -206,7 +206,11 @@ def _classes(hints: Sequence[Any]) -> set[str]:
     found: set[str] = set()
     waiting = [*hints]
     while waiting:
-        hint = resolved(waiting.pop())
+        hint = waiting.pop()
+        if isinstance(hint, list):                              # the parameters of a function
+            waiting += [*hint]
+            continue
+        hint = resolved(hint)
         record = record_of(hint)
         if record is None:
             waiting += typing.get_args(hint)

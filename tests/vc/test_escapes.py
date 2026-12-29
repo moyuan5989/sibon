@@ -1,6 +1,7 @@
 """Exceptions of `raise` statements that no clause declares."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -8,9 +9,10 @@ import pytest
 from sibon.tool.cli import main
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check, effects, prove, run_contracts
+from sibon.tool.types.escapes import Exits, escapes
 
 START = """# sibon: 2027
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sibon import SPEC, Mut, ensures, mutating, raises, trusted
 from sibon.aio import gather
 
@@ -63,6 +65,20 @@ FUNCTIONS: list[tuple[str, tuple[str, tuple[str, ...], list[str]]]] = [
      ("refuted", ("AppError",), ["raises"])),
     ("def f(n: int) -> int:\n    if SPEC:\n        raises(AppError, n < 0)\n    if n < 1:\n        raise NotFound()\n    return n\n", ("refuted", (), ["raises"])),
     ("def f(n: int) -> int:\n    if SPEC:\n        ensures(lambda r: r > n)\n    if n < 0:\n        raise AppError()\n    return n\n", ("refuted", ("AppError",), ["postcondition"])),
+    # in a function without parameters, no argument can be to blame
+    ("def f() -> int:\n    return find({'a': 1}, 'a')\n", ("proved", (), [])),
+    ("def f() -> int:\n    return find({'a': 1}, 'b')\n", ("refuted", (), ["no NotFound"])),
+    ("def f() -> int:\n    raise AppError()\n", ("proved", ("AppError",), [])),
+    # `raise` in a handler lets out what this handler caught
+    ("def g(n: int) -> int:\n    if SPEC:\n        raises(ValueError, n < 0)\n    if n < 0:\n        raise ValueError('n')\n    return n\n\n\n"
+     "def f(n: int) -> int:\n    if n == 0:\n        raise ValueError('zero')\n    try:\n        return g(n)\n    except ValueError:\n        raise\n", ("proved", ("ValueError",), [])),
+    ("def f(n: int) -> int:\n    try:\n        if n < 0:\n            raise ValueError('n')\n    except ValueError:\n        try:\n            raise\n        except ValueError:\n"
+     "            return 0\n    return n\n", ("proved", (), [])),
+    ("def f(d: dict[str, int], n: int) -> int:\n    try:\n        if n < 0:\n            raise KeyError('n')\n    except KeyError:\n        raise\n    return d['a']\n",
+     ("refuted", ("KeyError",), ["no KeyError"])),
+    # in a comprehension it must not be raised
+    ("def f(d: dict[str, int], ks: list[str]) -> list[int]:\n    return [find(d, k) for k in ks]\n", ("refuted", (), ["no NotFound"])),
+    ("def f(d: dict[str, int], ks: list[str]) -> list[int]:\n    return [find(d, k) for k in ks if k in d]\n", ("proved", (), [])),
     # nothing has changed when it is raised
     ("def f(xs: Mut[list[int]], n: int) -> None:\n    xs.append(n)\n    if n < 0:\n        raise AppError()\n", ("refuted", ("AppError",), ["raises"])),
     ("def f(xs: Mut[list[int]], d: dict[str, int]) -> None:\n    xs.append(1)\n    xs.append(find(d, 'a'))\n", ("refuted", ("NotFound",), ["raises"])),
@@ -190,3 +206,38 @@ class Part(Base):
 """)
     assert {n: found[n][:2] for n in ("first", "f", "Base.checked", "Part.twice")} == {
         "first": ("proved", ("AppError",)), "f": ("proved", ("AppError",)), "Base.checked": ("proved", ("ValueError",)), "Part.twice": ("proved", ("ValueError",))}
+
+
+def test_defaults_of_fields() -> None:
+    found = proofs("""
+class Part:
+    def __init__(self) -> None:
+        raise AppError()
+
+
+@dataclass
+class Whole:
+    part: Part = field(default_factory=Part)
+
+
+def f(n: int) -> int:
+    whole = Whole()
+    return n
+""")
+    assert found["f"][:2] == ("proved", ("AppError",))
+
+
+def test_many_functions_in_a_row() -> None:
+    n = 400
+    exits = {str(i): Exits({(f"E{i}", ())}, {(str(i + 1), ())}) for i in range(n)}
+    start = time.monotonic()
+    assert len(escapes(exits, lambda name, exception: False)["0"]) == n
+    assert time.monotonic() - start < 2
+
+
+def test_names_of_imported_exceptions(tmp_path: Path) -> None:
+    (tmp_path / "one.py").write_text("# sibon: 2027\nclass Bad(Exception):\n    pass\n\n\ndef one(n: int) -> int:\n    if n < 0:\n        raise Bad()\n    return n\n")
+    (tmp_path / "two.py").write_text("# sibon: 2027\nfrom one import one\n\n\nclass Bad(Exception):\n    pass\n\n\ndef two(n: int) -> int:\n    return one(n)\n")
+    file = tmp_path / "two.py"
+    (note,) = effects(SourceFile(str(file), file.read_text())).values()
+    assert note.startswith("can raise ") and "Bad" in note and "_" not in note, note

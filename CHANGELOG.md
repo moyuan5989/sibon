@@ -25,8 +25,8 @@
   Operations such as `d[k]` still need a proof, a handler or a clause.
 - Callers know what a function without `ensures` and without loops does to its arguments. Rules about several operations, such as
   "cancelling undoes a reservation", need no contracts: write them as functions with `assert`.
-- `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions whose names
-  start with `_`, except special methods. `--fn NAME` and `--json` still show them.
+- `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions without `ensures` or
+  whose names start with `_`, except special methods. `--fn NAME` and `--json` still show them.
 - `sibon check` names the functions without `ensures` and no longer counts them as proved.
 - If a loop needs more, `sibon check` reports only the goals that stay open with the clauses that it found.
 - `@property`, `@classmethod`, `@staticmethod`, `Self`, methods of Enum classes, `x is Color.RED`, `del d[k]` and `del xs[i]`

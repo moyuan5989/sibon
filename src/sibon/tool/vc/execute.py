@@ -1038,8 +1038,8 @@ class Executor:
         name = fn.name
         made = self.segments(fn, passed) if passed else {}
         after = {**self.changes(fn, given), **made}
-        returned = self.fresh(name, fn.result) if follow else None
-        if returned is not None:
+        returned = self.fresh(name, fn.result) if follow and fn.procedure and not self.context.contract(name).ensures else None
+        if follow:
             self.follow(fn, given, after, returned)
         if not self.pure:
             self.raised(name, given, after, changed, asserts, span, self.context.source(span),
@@ -1060,16 +1060,19 @@ class Executor:
         return result
 
     def follows(self, fn: Function) -> bool:
-        """Whether callers know what a function does from its body: it changes something, and its contract does not say what.
-
-        Functions that change nothing have definitions, which are also for specifications.
+        """Whether callers look at the body of a function: to know what it changes, if its contract does not say that, or when it
+        raises an exception that its contract does not declare.
         """
-        return not self.pure and fn.procedure and not (fn.effect or fn.trusted or fn.lemma or fn.is_async) and self.nested < NESTED \
-            and not self.context.contract(fn.name).ensures and not self.context.recursive(self.function, fn.name) \
-            and not self.context.recursive(fn.name, fn.name) and not any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(fn.node))
+        return not self.pure and (fn.procedure and not self.context.contract(fn.name).ensures or bool(fn.escapes)) \
+            and not (fn.effect or fn.trusted or fn.lemma or fn.is_async) and self.nested < NESTED \
+            and not self.context.recursive(self.function, fn.name) and not self.context.recursive(fn.name, fn.name) \
+            and not any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(fn.node))
 
-    def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val) -> None:
-        """Execute the body of a function to find out how a call of it ends. Its goals are the ones of its own proof."""
+    def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None) -> None:
+        """Execute the body of a function to find out how a call of it ends. Its goals are the ones of its own proof.
+
+        Without `result`, only when it raises an exception that its contract does not declare.
+        """
         implied = set(self.context.implied)
         inner = Executor(self.context, fn.name)
         inner.nested = self.nested + 1
@@ -1095,16 +1098,18 @@ class Executor:
         if ends:
             self.assume(or_(ways))
 
-    def end(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val, inner: Executor, exit_: Exit) -> Term:
+    def end(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None, inner: Executor, exit_: Exit) -> Term:
         """What one way through the body of a function says about a call."""
         inner.state = exit_.state
         contract = self.context.contract(fn.name)
         mine = [exit_.kind == "raise" and exit_.exception in self.context.raised_as(c) for c in contract.raises]
         parts: list[Term] = []
         for clause, own in zip(contract.raises, mine, strict=True):
-            if clause.condition is None:                        # then it is a name for this: that the exception is raised
+            if clause.exact or clause.condition is None and result is not None:       # then it is a name for this: that the exception is raised
                 condition = self.context.raise_condition(self, fn.name, clause, given)
                 parts.append(condition if own else not_(condition))
+        if result is None:
+            return and_(parts)
         if exit_.kind == "return" or any(own and c.then is not None for c, own in zip(contract.raises, mine, strict=True)):
             parts += [eq(after[p.name].term, self.values.coerce(inner.root(p.name), p.ty).term) for p in fn.params if p.mode == "mut"]
         if exit_.kind == "return" and fn.result != NONE:

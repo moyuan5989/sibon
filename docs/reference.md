@@ -372,6 +372,8 @@ alignment and width. An `int` also takes `+`, zero padding, `,` or `_`, and one 
 A `raise` statement needs no declaration. The checker finds out which exceptions leave a function, also through calls, and `sibon check` and
 `sibon contracts` list them. An operation that can fail, such as `prices[name]`, needs a proof that it does not, a handler, or a `raises` clause.
 
+A function without parameters, such as an example or a test, does not pass on what its calls raise: an exception there is an error.
+
 A `raises` clause is a promise about an exception, for example when it is raised. Callers have to deal with it: they handle the exception, prove
 that it is not raised, or declare it too. With or without a clause, nothing has changed when an exception is raised.
 
@@ -402,8 +404,8 @@ def price_or_zero(prices: dict[str, int], name: str) -> int:
         return 0
 ```
 
-`raises(E, condition)` says that `E` is raised if the condition holds at the call, and only then. If the conditions of several clauses hold, one of the
-exceptions is raised. `raises(E)` says that it can
+`raises(E, condition)` says that `E` is raised if the condition holds at the call, and only then. If the conditions of several clauses hold, or
+something else is wrong with the arguments too, one of the exceptions is raised. `raises(E)` says that it can
 be raised. Either way nothing has changed then, see [What stays the same](#what-stays-the-same). Programs can raise their own exception classes, `ValueError`, `TypeError`, `KeyError`, `IndexError`,
 `LookupError`, `ZeroDivisionError`, `NotImplementedError` and `RuntimeError`. `LookupError` in a handler or in `raises` also
 means `KeyError` and `IndexError`.

@@ -310,7 +310,7 @@ def cmd_test(args: argparse.Namespace) -> int:
             print("\n".join(example_lines(example)))
         print(f"{name}: {summary(outcome)}", file=sys.stderr)
     if not args.json and not any(o.failures for _, _, o in outcomes):
-        print(loose_text([(n, o) for _, n, o in outcomes if args.fn or not internal(n)]), end="")
+        print(loose_text([(n, o) for _, n, o in outcomes if args.fn or o.promises and not internal(n)]), end="")
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
 
 

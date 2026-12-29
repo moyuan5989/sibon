@@ -99,7 +99,7 @@ def test_functions_that_never_return(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert "ended with an exception" in capsys.readouterr().out
 
 
-HEADER = "# sibon: 2027\nfrom sibon import SPEC, ensures, mutating, raises, trusted\n\n"
+HEADER = "# sibon: 2027\nfrom collections.abc import Callable\nfrom sibon import SPEC, ensures, mutating, raises, trusted\n\n"
 
 
 @pytest.mark.parametrize(("text", "function", "reached", "call"), [
@@ -166,6 +166,30 @@ class Class:
             ensures(lambda r: r > 0)
         return self.x
 """, "Class.get", True, "class_ = Class(); await class_.get()"),
+    ("""
+class Box:
+    def __init__(self) -> None:
+        self.x: int = 0
+
+    @mutating
+    async def set(self) -> None:
+        self.x = 1
+
+    def get(self) -> int:
+        if SPEC:
+            ensures(lambda r: r == 0)
+        return self.x
+""", "Box.get", True, "box = Box(); await box.set(); box.get()"),
+    ("""
+class Box:
+    def __init__(self) -> None:
+        self.x: int = 0
+
+    def apply(self, f: Callable[[int], int]) -> int:
+        if SPEC:
+            ensures(lambda r: r == 0)
+        return self.x
+""", "Box.apply", False, "Box.apply(Box(x="),
 ])
 def test_whether_calls_make_the_object(text: str, function: str, reached: bool | None, call: str) -> None:
     src = SourceFile("m.py", HEADER + text)

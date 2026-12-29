@@ -99,9 +99,9 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
-    known = typed.module.written
+    known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
-                    escapes=known[r.function].escapes if r.function in known else ()) for r in reports]
+                    escapes=known.get(r.function, ())) for r in reports]
 
 
 def effects(src: SourceFile) -> dict[int, str]:
@@ -116,7 +116,7 @@ def effects(src: SourceFile) -> dict[int, str]:
         raised: dict[int, set[str]] = {}
         for name, fn in typed.module.written.items():
             if linked.owns(fn.node) and fn.escapes:
-                raised.setdefault(linked.span(fn.node).line, set()).update(fn.escapes)
+                raised.setdefault(linked.span(fn.node).line, set()).update(map(linked.shown, fn.escapes))
             if not linked.owns(fn.node) or not any(p.mode == "mut" for p in fn.params):
                 continue
             changed, same = found.setdefault(linked.span(fn.node).line, (set(), set()))     # a subclass can have the same method
