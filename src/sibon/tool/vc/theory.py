@@ -448,6 +448,18 @@ class Theory:
         self.axiom("within_concat", [s, t, u], implies(or_((within(u, s), within(u, t))), within(u, self.concat(s, t))),
                    within(u, self.concat(s, t)))
         self.axiom("within_len", [s, t], implies(within(s, t), self.length(s) <= self.length(t)), within(s, t))
+        self.axiom("within_empty", [s, t], implies(eq(self.length(s), num(0)), within(s, t)), within(s, t))
+
+        # A single character `u` is in a text if it is at one of its positions.
+        single, character, x = eq(self.length(u), num(1)), self.at(u, num(0)), var("x", INT)
+        here = and_((num(0) <= i, i < self.length(s), eq(point, character)))
+        self.axiom("character", [s, u], implies(single, eq(within(u, s), quantify("exists", [i], here, [(point,)]))), within(u, s))
+        self.axiom("character_at", [s, u, i], implies(and_((single, here)), within(u, s)), (within(u, s), point))
+        self.axiom("character_append", [s, u, x], implies(and_((single, fits(TEXT, x))),
+                                                          eq(within(u, self.append(s, x)), or_((within(u, s), eq(x, character))))),
+                   within(u, self.append(s, x)))
+        self.axiom("character_concat", [s, t, u], implies(single, eq(within(u, self.concat(s, t)), or_((within(u, s), within(u, t))))),
+                   within(u, self.concat(s, t)))
 
     # --- text ----------------------------------------------------------------------------------------------
 

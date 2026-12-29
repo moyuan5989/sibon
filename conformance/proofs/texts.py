@@ -129,3 +129,14 @@ def copies(x: int, n: int) -> int:
     total = sum((x,) * n)
     assert total == sum([x] * n)
     return total
+
+
+def without(text: str, unwanted: str) -> str:
+    if SPEC:
+        ensures(lambda r: all(c in text and c not in unwanted for c in r))
+        ensures(lambda r: all(c in unwanted or c in r for c in text))
+    kept = ""
+    for c in text:
+        if c not in unwanted:
+            kept += c
+    return kept
