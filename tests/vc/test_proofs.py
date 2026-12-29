@@ -822,9 +822,6 @@ def test_command_line(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Non
     assert run(capsys, "--fn", "h", str(good)) == (2, "")
     assert main(["check", str(good)]) == 0
     assert capsys.readouterr().err == "0 diagnostics in 1 file; functions: 2 only free of errors\n"
-    good.write_text(good.read_text() + "\n\ndef h(n: int) -> int:\n    for i in range(n):\n        n = i\n    return n\n")
-    assert main(["check", str(good)]) == 0
-    assert capsys.readouterr().err.startswith(f"{good}: callers know nothing about what these return or change, because they have a loop and no `ensures`: h\n")
     message = "integer division or modulo by zero" if sys.version_info < (3, 14) else "division by zero"
     assert run(capsys, str(bad)) == (1, f"{bad}:3:12: refuted f/no-ZeroDivisionError#1: 2 // n\n"
                                          f"    f(0): raises ZeroDivisionError('{message}')\n")

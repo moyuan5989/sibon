@@ -14,8 +14,10 @@ from typing import Any
 
 from sibon.tool.replay.failure import Claim, Counterexample
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface.blocks import is_spec_block
 from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
+from sibon.tool.types.symbols import Function
 from sibon.tool.vc.terms import MOST_BITS
 from sibon.tool.vc.verify import Report
 
@@ -52,6 +54,7 @@ class Outcome:
     uncompared: str | None = None
     span: Span | None = None                    # of the function
     traced: bool = False
+    answered: bool = False                      # a contract answered for a trusted function
 
 
 def recursive_callees(typed: TypedModule, function: str) -> tuple[str, ...]:
@@ -67,7 +70,15 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
     tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open))
              for r in waiting]
     outcomes = {r.function: o for r, o in zip(waiting, search_all(src, typed, tasks), strict=True)}
-    return [_with_outcome(r, outcomes[r.function]) if r.function in outcomes else r for r in reports]
+    known = typed.module.written
+    return [r if r.function not in outcomes else replace(r, verdict="proved", open=(), relies_on=(), defined_at=(), trusts=(), ran=True)
+            if _settles(known[r.function], outcomes[r.function]) else _with_outcome(r, outcomes[r.function]) for r in reports]
+
+
+def _settles(fn: Function, outcome: Outcome) -> bool:
+    """Whether the run of a function proves it: without parameters there is only one, and it checks everything but proof steps."""
+    return not fn.params and not (fn.effect or fn.is_async or fn.lemma or fn.ghost) and not any(is_spec_block(s) for s in ast.walk(fn.node) if isinstance(s, ast.stmt)) \
+        and outcome.runs == 1 and not (outcome.raised or outcome.answered or outcome.refuted or outcome.failures or outcome.unfinished or outcome.reason)
 
 
 def _with_outcome(report: Report, outcome: Outcome) -> Report:

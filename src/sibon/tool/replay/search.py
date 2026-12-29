@@ -67,6 +67,7 @@ class Summary:
     compared: int = 0                           # runs for which other outcomes were tried
     uncompared: str | None = None               # why there are none
     traced: bool = False                        # whether there was a search for calls that lead to each failure
+    answered: bool = False                      # whether a contract answered for a trusted function
 
 
 class News:
@@ -122,7 +123,7 @@ class Search:
         self.loose: tuple[str, str] | None = None
         self.vocabulary = vocabulary
         self.histories = Histories(program, values, SEED, share)
-        self.traced = False
+        self.traced = self.answered = False
 
     def look_for_others(self) -> None:
         """After the search, so that it cannot change what the search finds."""
@@ -147,7 +148,7 @@ class Search:
         reason = None if self.ended else reason
         lines = self.program.lines
         return Summary(self.runs, self.unfinished[0] if self.unfinished else None, reason, self.raised,
-                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared, self.traced)
+                       tuple(sorted(lines.left)) if lines is not None and reason is None else (), self.loose, len(self.program.watching.ensures), self.compared, self.uncompared, self.traced, self.answered)
 
     def kinds_of_result(self) -> object:
         """What a run returned and what it changed, without the details."""
@@ -203,6 +204,7 @@ class Search:
         try:
             failures = self.program.run(args, limit)
         except Skipped:
+            self.answered |= self.program.stand_ins.used
             if self.program.stand_ins.used:                     # looking for an answer takes steps
                 self.steps -= limit - max(self.program.monitor.steps, 0)
             return
@@ -214,6 +216,7 @@ class Search:
                 kept.append(args)
             self.raised += not self.program.returned
         self.runs += 1
+        self.answered |= self.program.stand_ins.used
         if self.program.returned:
             self.returned.append(list(args))
             new = self.kinds_of_result()
@@ -299,10 +302,10 @@ def watch(trying: Search, saying: threading.Lock) -> None:
 def main() -> None:
     request = json.load(sys.stdin)
     sys.setrecursionlimit(RECURSION)
+    sys.set_int_max_str_digits(0)                               # proofs assume that there is no limit
     wanted = request["claims"]
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
-    sys.set_int_max_str_digits(0)                               # proofs assume that there is no limit
     values = Values(request["numbers"], request["texts"])
     trying = Search(Program(src, request["function"], request["recursive"], values, request["run_trusted"], request["escapes"]), values, request["share"],
                     request["vocabulary"], request["kept"])

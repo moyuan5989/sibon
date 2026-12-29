@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Literal
 
 from sibon.tool.bir import ir
 from sibon.tool.source import Span
-from sibon.tool.types.symbols import Function, ParamInfo
+from sibon.tool.surface.blocks import is_rule
+from sibon.tool.types.symbols import Function, ParamInfo, has_loop
 from sibon.tool.types.table import STR_METHODS
 from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, DictOf, Exc, Fn, ListOf, MapView, Record, SetOf, TupleFix, TupleOf, Ty, Union, Unknown, element,
@@ -110,6 +111,7 @@ class Executor:
         self.sinks: list[list[Exit]] = []
         self.catching: list[frozenset[str]] = []
         self.passing: frozenset[str] = frozenset()      # what may leave the function if it comes from a `raise` statement
+        self.rule = False                               # so may what the contracts of called functions declare
         self.handling: list[Exit] = []
         self.measure: tuple[Term, ...] | None = None
         self.pure = pure
@@ -1038,7 +1040,9 @@ class Executor:
         name = fn.name
         made = self.segments(fn, passed) if passed else {}
         after = {**self.changes(fn, given), **made}
-        returned = self.fresh(name, fn.result) if follow and fn.procedure and not self.context.contract(name).ensures else None
+        deep = self.context.deep
+        returned = self.fresh(name, fn.result) if follow and (
+            fn.procedure and (deep or not self.context.contract(name).ensures) or deep and has_loop(fn)) else None
         if follow:
             self.follow(fn, given, after, returned)
         if not self.pure:
@@ -1047,6 +1051,8 @@ class Executor:
         if not fn.procedure and not fn.lemma:
             terms = [given[p.name].term for p in fn.params]
             result = Val(self.context.apply(name, terms, self.unfolding.get(name, UNFOLDINGS)), fn.result)
+            if returned is not None:
+                self.assume(eq(result.term, returned.term))
         else:
             result = self.unknown(name, fn.result) if returned is None else returned
             self.assume(self.context.result_condition(fn, result))
@@ -1061,12 +1067,14 @@ class Executor:
 
     def follows(self, fn: Function) -> bool:
         """Whether callers look at the body of a function: to know what it changes, if its contract does not say that, or when it
-        raises an exception that its contract does not declare.
+        raises an exception that its contract does not declare. A second attempt also looks at loops, and at bodies with a contract.
         """
-        return not self.pure and (fn.procedure and not self.context.contract(fn.name).ensures or bool(fn.escapes)) \
-            and not (fn.effect or fn.trusted or fn.lemma or fn.is_async) and self.nested < NESTED \
-            and not self.context.recursive(self.function, fn.name) and not self.context.recursive(fn.name, fn.name) \
-            and not any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(fn.node))
+        if self.pure or fn.effect or fn.trusted or fn.lemma or fn.is_async or self.nested >= NESTED \
+                or self.context.recursive(self.function, fn.name) or self.context.recursive(fn.name, fn.name):
+            return False
+        if self.context.deep:
+            return fn.procedure or bool(self.context.contract(fn.name).raises) or has_loop(fn)
+        return (fn.procedure and not self.context.contract(fn.name).ensures or bool(fn.escapes)) and not has_loop(fn)
 
     def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None) -> None:
         """Execute the body of a function to find out how a call of it ends. Its goals are the ones of its own proof.
@@ -1105,7 +1113,7 @@ class Executor:
         mine = [exit_.kind == "raise" and exit_.exception in self.context.raised_as(c) for c in contract.raises]
         parts: list[Term] = []
         for clause, own in zip(contract.raises, mine, strict=True):
-            if clause.exact or clause.condition is None and result is not None:       # then it is a name for this: that the exception is raised
+            if clause.exact or clause.condition is None and (result is not None or self.context.deep):       # then it is a name for this: that the exception is raised
                 condition = self.context.raise_condition(self, fn.name, clause, given)
                 parts.append(condition if own else not_(condition))
         if result is None:
@@ -1121,6 +1129,7 @@ class Executor:
         """The exceptions that may leave a function."""
         self.catching = [frozenset(e for r in self.context.contract(fn.name).raises if not r.exact for e in self.context.raised_as(r))]
         self.passing = frozenset(fn.escapes)
+        self.rule = is_rule(fn.name, fn.node)
 
     # --- histories of calls, see `history.py` ---------------------------------------------------------------------------------
 
@@ -1349,7 +1358,7 @@ class Executor:
     def handled(self, clause: Raises, asserts: bool) -> Sequence[str]:
         """What a call can raise because of a clause, if there is a handler for all of it."""
         names = self.context.raised_as(clause)
-        if asserts or not all(any(n in c for c in self.catching) or clause.exact and n in self.passing for n in names):
+        if asserts or not all(any(n in c for c in self.catching) or (clause.exact or self.rule) and n in self.passing for n in names):
             return ()
         return names
 

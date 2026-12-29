@@ -375,7 +375,10 @@ A `raise` statement needs no declaration. The checker finds out which exceptions
 A function without parameters, such as an example or a test, does not pass on what its calls raise: an exception there is an error.
 
 A rule is a function outside classes that returns nothing and has an `assert`. An exception that leaves it without a `raises` clause says
-nothing about its `Mut` arguments: earlier calls in the rule may have changed them.
+nothing about its `Mut` arguments: earlier calls in the rule may have changed them. The exception can also be one that the contract of a called
+function declares.
+
+A function without parameters has only one run. If the checker cannot prove it otherwise, it runs the function, and an end without an error is the proof.
 
 A `raises` clause is a promise about an exception, for example when it is raised. Callers have to deal with it: they handle the exception, prove
 that it is not raised, or declare it too. With or without a clause, nothing has changed when an exception is raised.
@@ -652,8 +655,8 @@ After a call, the fields of an object that the function and the functions it cal
 that without a clause, and `sibon contracts` prints it: `...  # changes only self.log, self.stock`. If a new version of the function changes
 another field, `sibon contracts --against` shows it. For a `@trusted` function, only its contract is known.
 
-If a function that changes something has no `ensures` and no loop, and does not call itself, callers know what its body does. So a rule about
-several operations needs no contracts:
+If a function does not call itself, callers can use what its body does. The checker first tries what the contract says, and looks at the body
+if that is not enough. So a rule about several operations needs no contracts:
 
 ```python
 # sibon: 2027

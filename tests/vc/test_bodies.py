@@ -87,8 +87,8 @@ def test_nothing_contradicts_itself(name: str) -> None:
 
 
 @pytest.mark.parametrize(("text", "verdict"), [
-    # a contract that says something is all that callers know
-    ("def g(r: Mut[Row]) -> None:\n    if SPEC:\n        ensures(r.n > 0)\n    r.n = 1\n\n\ndef f(r: Mut[Row]) -> None:\n    g(r)\n    assert r.n == 1\n", "unproved"),
+    # a contract does not hide what the body does
+    ("def g(r: Mut[Row]) -> None:\n    if SPEC:\n        ensures(r.n > 0)\n    r.n = 1\n\n\ndef f(r: Mut[Row]) -> None:\n    g(r)\n    assert r.n == 1\n", "proved"),
     # the arguments have to be allowed
     ("def g(r: Mut[Row], k: int) -> None:\n    if SPEC:\n        requires(k > 0)\n    r.n = 10 // k\n\n\ndef f(r: Mut[Row], k: int) -> None:\n    g(r, k)\n", "refuted"),
     # a call that never ends says nothing wrong

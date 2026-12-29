@@ -47,8 +47,9 @@ def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
 
 
 class Context:
-    def __init__(self, src: SourceFile, typed: TypedModule) -> None:
+    def __init__(self, src: SourceFile, typed: TypedModule, deep: bool = False) -> None:
         self.src = src
+        self.deep = deep                                  # callers look at bodies even if there is a contract or a loop
         self.typed = typed
         self.module = typed.module
         self.nowhere = Span(src.path, 1, 1, 1, 1)         # of an operation that no obligation belongs to

@@ -26,7 +26,7 @@ from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIF
 from sibon.tool.replay.trusted import Lines, StandIns
 from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, weight
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.surface.blocks import parse
+from sibon.tool.surface.blocks import is_rule, parse
 from sibon.tool.surface.names import ERRORS
 from sibon.tool.surface.plain import NEW
 
@@ -655,7 +655,8 @@ class Program:
         while deeper is not None:
             name = deeper.tb_frame.f_code.co_qualname
             if deeper.tb_frame.f_code.co_filename == self.src.path and name in self.nodes:
-                return type(error).__name__ in self.escapes.get(name, ())
+                return type(error).__name__ in self.escapes.get(name, ()) or \
+                    is_rule(self.name, self.nodes[self.name]) and any(c.covers(error) for c in self.contract(name).raises)
             deeper = deeper.tb_next
         return any(isinstance(n, ast.Raise) and self.src.span(n) == at for n in ast.walk(self.nodes[self.name]))
 

@@ -34,6 +34,7 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
                                      ("--generate", "names", "--programs", "60"), ("--generate", "flow", "--programs", "600"),
                                      ("--generate", "families", "--programs", "120"),
                                      ("--trust", "--generate", "flow", "--programs", "1000"),
+                                     ("--deep", "--programs", "1500"), ("--deep", "--generate", "flow", "--programs", "600"),
                                      ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
 def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
     code, output, counts = fuzz("fuzz_proofs.py", *options)

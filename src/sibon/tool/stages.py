@@ -23,7 +23,7 @@ from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.verify import Report, verify
+from sibon.tool.vc.verify import Report, look_inside, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
@@ -94,14 +94,13 @@ def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = Fa
 
 
 def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False) -> list[Report]:
-    reports = refute(linked, typed, verify(linked, typed, only))
+    reports = look_inside(linked, typed, refute(linked, typed, verify(linked, typed, only)), _waiting)
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
-                    hidden=r.function in bare and _is_hidden(typed, r.function),
                     escapes=known.get(r.function, ())) for r in reports]
 
 
@@ -143,11 +142,6 @@ def _is_bare(fn: Function) -> bool:
     said = block is not None and any(name == "ensures" or name == "raises" and fn.result == NONE and len(clause.args) > 1
                                      for name, clause in clauses(block.body))
     return not (said or fn.name.endswith(".__init__") or fn.ghost or fn.invariant or fn.trusted) and (fn.result != NONE or any(p.mode == "mut" for p in fn.params))
-
-
-def _is_hidden(typed: TypedModule, name: str) -> bool:
-    """Whether callers cannot look at the body of a function."""
-    return any(isinstance(s, (ast.For, ast.While)) for s in ast.walk(typed.module.everything[name].node)) or name in recursive_callees(typed, name)
 
 
 def _definitions(typed: TypedModule) -> set[str]:

@@ -110,8 +110,8 @@ def test_with_the_clauses_the_function_is_proved(name: str) -> None:
 def test_a_contract_that_says_too_little() -> None:
     given = advice("""\
 def clipped(n: int, top: int) -> int:
-    for _ in range(3):
-        pass
+    if n > top + 100:
+        return clipped(n - 100, top)
     return top if n > top else n
 
 

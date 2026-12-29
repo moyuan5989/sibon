@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -66,7 +66,7 @@ class Report:
     fails: Counterexample | None = None             # a call that fails at none of the open goals
     inferred: tuple[tuple[int, str], ...] = ()      # clauses that are not in the source, with the lines of their loops
     escapes: tuple[str, ...] = ()                   # the exceptions that it raises and that its contract does not declare
-    hidden: bool = False                            # it is bare, and callers cannot see that from its body either
+    ran: bool = False                               # its only run proves it
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
 
 
@@ -252,6 +252,27 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     relied = {f: tuple(sorted(names - accepted)) for f, names in others.items()}
     return [replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
+
+
+def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], waiting: Callable[[Report], bool]) -> list[Report]:
+    """Try the open goals of some functions again with what the bodies of the functions that they call do."""
+    names = {r.function for r in reports if waiting(r)}
+    if not names:
+        return [*reports]
+    context = Context(src, typed, deep=True)
+    found = {item.function: item for item in obligations(context, names) if not item.unsupported}
+    same: dict[tuple[str, str], tuple[Goal, Sequence[Axiom]]] = {}
+    for report in reports:
+        if (item := found.get(report.function)) is not None and waiting(report):
+            goals = dict(zip(goal_names(item.goals), item.goals, strict=True))
+            same |= {(report.function, o.name): (goal, item.axioms) for o in report.open
+                     if (goal := goals.get(o.name)) is not None and (goal.span, goal.text) == (o.goal.span, o.goal.text)}
+    proved = {key for key, answer in zip(same, _answers(context, [*same.values()]), strict=True) if answer == "proved"}
+    result: list[Report] = []
+    for report in reports:
+        left = tuple(o for o in report.open if (report.function, o.name) not in proved)
+        result.append(replace(report, open=left, verdict=report.verdict if left else "proved"))
+    return result
 
 
 def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:

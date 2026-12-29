@@ -229,6 +229,10 @@ class ExceptionInfo:
 BUILTIN_EXCEPTIONS = {name: ExceptionInfo(name, None, None) for name in sorted(RAISABLE)}
 
 
+def has_loop(fn: Function) -> bool:
+    return any(isinstance(n, (ast.For, ast.While)) for n in ast.walk(fn.node))
+
+
 @dataclass
 class Module:
     functions: dict[str, Function] = field(default_factory=dict[str, Function])

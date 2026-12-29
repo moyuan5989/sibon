@@ -125,7 +125,7 @@ def _check(args: argparse.Namespace) -> int:
         for diag in all_diags:
             print(diag.render())
         for path, report in reports:
-            print(proof_text(report), end="")
+            print(proof_text(report, whole=bool(args.fn) or args.suggest), end="")
             if (each := advice.get((path, report.function))) is not None:
                 print(advice_text(path, report, each), end="")
             if report.verdict == "trusted":
@@ -134,9 +134,6 @@ def _check(args: argparse.Namespace) -> int:
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.proofs:
             for src in sources:
-                bare = [r.function for p, r in reports[:named] if str(p) == src.path and r.hidden and r.verdict == "proved"]
-                if bare:
-                    print(f"{src.path}: callers know nothing about what these return or change, because they have a loop and no `ensures`: {', '.join(bare)}", file=sys.stderr)
                 raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
                 if raised:
                     print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)
@@ -216,8 +213,10 @@ def settled(reports: Sequence[tuple[Path, Report]]) -> list[tuple[Path, Report]]
     return found
 
 
-def proof_text(report: Report) -> str:
-    """What is wrong with a function. Nothing if it is proved without assumptions."""
+def proof_text(report: Report, whole: bool = True) -> str:
+    """What is wrong with a function. Nothing if it is proved without assumptions. `whole`: with all goals, and not only the errors
+    or the first one that is open.
+    """
     at = f"{report.span.file}:{report.span.line}:{report.span.col}"
     lines: list[str] = []
     if report.verdict == "unsupported":
@@ -225,7 +224,10 @@ def proof_text(report: Report) -> str:
     elif report.verdict == "contradictory":
         lines.append(f"{at}: {report.function} is contradictory: {report.reason}")
     said: set[tuple[Span, str]] = set()
-    for item in report.open:
+    errors = [o for o in report.open if o.example is not None]
+    shown = report.open if whole else errors or report.open[:1]
+    more = len(report.open) - len(shown)
+    for item in shown:
         goal, example = item.goal, item.example
         if example is not None and (goal.span, goal.text) in said:
             continue                                            # the same clause on another path
@@ -243,9 +245,11 @@ def proof_text(report: Report) -> str:
     elif report.tried and report.verdict in ("unproved", "unknown"):
         ended = f", of which {report.raised} ended with an exception," if report.raised else ""
         lines.append(f"{at}: {report.tried} runs of {report.function}{ended} broke nothing; an invariant or a contract may be too weak"
-                     "; `--suggest` looks for what is missing")
+                     "; `--suggest` looks for what is missing" + (f", `--fn {report.function}` shows {more} more" if more else ""))
         if any(re.search(r"\b(forall|exists)\(", o.goal.text) for o in report.open):
             lines.append(f"{at}: a run tries only some values for `forall` and `exists`, so it can leave open whether they hold")
+    if more and "`--fn" not in lines[-1]:
+        lines.append(f"{at}: {more} more goal{'s are' if more > 1 else ' is'} open; `--fn {report.function}` shows {'them' if more > 1 else 'it'}")
     if report.verdict == "proved" and report.relies_on:
         lines.append(f"{at}: {report.function} is proved if these functions are: {', '.join(report.relies_on)}")
     lines += [f"{s.file}:{s.line}:{s.col}: {report.function} relies on this assumption" for s in report.assumed]
@@ -280,7 +284,7 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
            "trusts": report.trusts, "tried": report.tried, "raised": report.raised, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],
-           "bare": report.bare, "escapes": report.escapes, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
+           "bare": report.bare, "ran": report.ran, "escapes": report.escapes, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
     for item in report.open:
         yield {"schema": "sibon.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
                "span": asdict(item.goal.span), "clause": item.goal.text,

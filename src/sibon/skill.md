@@ -84,7 +84,9 @@ def example() -> None:
 - Say how operations belong together: what undoes what, which numbers add up, what a report shows after each operation that it is about, and what stays the
   same for everybody else. One operation is often tested alone and wrong together with an older one.
 - Say when an operation is refused with `raises(E, P)`. Without the clause, a rule only covers the calls that are not refused.
-- A function without parameters is an example. Take the numbers from the request, or work them out from it by hand.
+- A function without parameters is an example. Take the numbers from the request, or work them out from it by hand. If its run ends without an error,
+  it is proved.
+- Give a call that changes something a statement of its own: `number = songs.insert(title)`, then `assert number == 1`.
 - For a new request, first go through the old rules. Keep each one that the request does not change. Change the ones that it does change, and
   write new ones for what the new rule means for every older operation and report.
 
@@ -105,7 +107,8 @@ When a goal stays open, look for these first:
 
 Contracts go into an `if SPEC:` block at the top of a function. Write them where a proof needs them or where callers should rely on them:
 
-- Callers know what a function does from its body if it has no loop and no `ensures`. A function with a loop needs `ensures`, in the words of the request.
+- Callers can see what a function does from its body. Say it in `ensures` if a loop builds the result, or if the function calls itself.
+- Leave out `raises(E)` without a condition: the checker finds the `raise` statements. `raises(E, P)` says when `E` is raised.
 - Say how the parts of an object belong together in an `@invariant`. If every seat is free or sold,
   write `self.seats == len(self.free) + len(self.sold)`: a method that changes one part and forgets the other cannot be proved.
 - Do not write what stays the same if the checker knows it. When an exception leaves a function, `self` and `Mut` arguments are as they

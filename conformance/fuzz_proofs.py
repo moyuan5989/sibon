@@ -614,21 +614,26 @@ def main() -> int:
     parser.add_argument("--generate", choices=GENERATORS)
     parser.add_argument("--trust", action="store_true")
     parser.add_argument("--infer", action="store_true")
+    parser.add_argument("--deep", action="store_true", help="look at the bodies of all called functions, as the second attempt of a proof does")
     parser.add_argument("--defect", choices=DEFECTS)
     parser.add_argument("--module", choices=[p.stem for p in PROOFS], help="change only programs from this file in proofs/")
     options = parser.parse_args()
     if options.trust and options.generate not in (None, "flow"):
         parser.error(f"--trust needs calls that pass values: there are none with --generate {options.generate}")
+    if options.deep:
+        deep = partial(module.Context, deep=True)
+        for user in (module, verify):
+            setattr(user, "Context", deep)
     if options.defect:
         DEFECTS[options.defect]()
     if options.module:
         PROOFS[:] = [p for p in PROOFS if p.stem == options.module]
+    sys.set_int_max_str_digits(0)
     end = time.monotonic() + options.seconds
     counts: Counter[str] = Counter(programs=0, accepted=0, runs=0, failures=0, crashed=0)
     seeds = range(options.seed * 10**9, options.seed * 10**9 + options.programs)
     context = multiprocessing.get_context("fork")
     with context.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
-    sys.set_int_max_str_digits(0)
         for outcome, runs, message in pool.imap_unordered(partial(attempt, options.generate, options.trust, options.infer), seeds, chunksize=4):
             counts["programs"] += 1
             counts[outcome] += 1

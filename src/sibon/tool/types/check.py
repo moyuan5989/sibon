@@ -11,7 +11,7 @@ from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
-    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block, parse_program,
+    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_rule, is_spec_block, loop_block, parse_program,
 )
 from sibon.tool.surface.plain import is_made
 from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
@@ -198,6 +198,10 @@ class Checker(Expressions):
         exits = {n: self.exits.get(n) or self.exits.get(fn.origin or "") or Exits()
                  for n, fn in everything.items() if not (fn.trusted or fn.ghost or fn.invariant)}
         exits |= {n: Exits(e.raised, set(), e.again) for n, e in exits.items() if not everything[n].params}     # no argument can be to blame
+        for name, fn in everything.items():                     # a rule is only about the calls that are not refused
+            if name in exits and fn.params and is_rule(name, fn.node):
+                refused = {(e, tries) for called, tries in exits[name].called for e in declared.get(called, ())}
+                exits[name] = replace(exits[name], raised=exits[name].raised | refused)
         found = escapes(exits, lambda name, exception: exception in declared[name])
         classes: list[RecordInfo | EnumInfo] = [*self.module.records.values(), *self.module.enums.values()]
         for functions in (self.module.functions, *(c.methods for c in classes)):

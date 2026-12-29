@@ -38,7 +38,8 @@ def f(n: int) -> int:
     src = SourceFile("errors.py", text)
     program = accept(text)
     assert program is not None
-    assert check(SourceFile("errors.py", text.replace('"negative"', "n")))
+    assert not check(SourceFile("errors.py", text.replace('"negative"', "(n, 'negative')")))
+    assert check(SourceFile("errors.py", text.replace('"negative"', "[n]")))
     assert all(r.verdict == "proved" for r in prove(src))
     assert Program(src, "fail").run([-1]) == []
     model = Interpreter(program.module, program.bodies)
@@ -59,7 +60,7 @@ def test_runtime_error_is_declared_and_not_caught(error: str) -> None:
 
 def test_a_base_class_without_a_handler_is_one_goal() -> None:
     src = SourceFile("errors.py", HEADER + "def fail() -> None:\n    if SPEC:\n        raises(LookupError)\n    raise KeyError\n\n\n"
-                                           "def f() -> None:\n    try:\n        fail()\n    except KeyError:\n        pass\n")
+                                           "def f(n: int) -> None:\n    try:\n        fail()\n    except KeyError:\n        pass\n")
     assert not check(src)
     assert [o.goal.kind for o in prove(src)[-1].open] == ["no LookupError"]
 

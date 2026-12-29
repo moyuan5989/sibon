@@ -24,7 +24,7 @@
 - A `raise` statement needs no `raises` clause any more. `sibon check` and `sibon contracts` list the exceptions that leave a function without one.
   They may leave a rule, a function that returns nothing and has an `assert`, between two changes.
   Operations such as `d[k]` still need a proof, a handler or a clause.
-- Callers know what a function without `ensures` and without loops does to its arguments. Rules about several operations, such as
+- Callers know what a function does from its body, also if it has loops or a contract that says less. Rules about several operations, such as
   "cancelling undoes a reservation", need no contracts: write them as functions with `assert`.
 - `sibon test` shows other outcomes that a contract allows only when no run fails, for three functions at a time, and not for functions without `ensures` or
   whose names start with `_`, except special methods. `--fn NAME` and `--json` still show them.
