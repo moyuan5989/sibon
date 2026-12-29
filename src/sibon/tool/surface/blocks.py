@@ -27,10 +27,11 @@ def parse_program(src: SourceFile, objects: bool = True) -> tuple[ast.Module, li
     own, so that everything that reads the tree sees one form. Some other forms become simpler ones with the same meaning.
     The second result is what is wrong with the base classes of the whole program. `objects`: `__init__` methods return the object.
     """
-    from sibon.tool.surface import plain
+    from sibon.tool.surface import aliases, plain
     from sibon.tool.surface.inherit import flatten                 # it uses this module
 
     tree = parse_and_check(src)[0]
+    aliases.expand(tree)
     problems = flatten(tree, lambda node: src.order(node)[0])
     simpler = _Simpler()
     simpler.visit(tree)

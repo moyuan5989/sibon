@@ -33,7 +33,6 @@ INSTEAD = {
     "type parameters of an exception class or a capability": "write the class for one type",
     "`@trusted` async functions": "take a capability with an `async` method",
     "`with`": "open and close resources in an ordinary Python module, or in the body of a `@trusted` function",
-    "generic type aliases": "write the type out",
     "generic methods": "write a function",
     "`@trusted` methods": "write a `@trusted` function that takes the object",
     "a lemma without a proof": "write the claim with `assume(...)`, which is reported",
@@ -724,7 +723,8 @@ class Collector:
 
     # --- signatures ---------------------------------------------------------------------------------
 
-    def _type_parameters(self, node: FunctionNode | ast.ClassDef) -> tuple[Var, ...]:
+    def _type_parameters(self, node: FunctionNode | ast.ClassDef | ast.TypeAlias) -> tuple[Var, ...]:
+        owner = node.name.id if isinstance(node, ast.TypeAlias) else node.name
         found: list[Var] = []
         for param in node.type_params:
             if not isinstance(param, ast.TypeVar) or getattr(param, "default_value", None) is not None \
@@ -733,7 +733,7 @@ class Collector:
             elif param.name in BUILTIN_NAMES or param.name in self.defined:
                 self.report("S403", param, f"the type parameter `{param.name}` hides another `{param.name}`")
             if isinstance(param, ast.TypeVar):
-                found.append(Var(node.name, param.name))
+                found.append(Var(owner, param.name))
         return tuple(found)
 
     def instance(self, fn: Function, name: str, types: tuple[Ty, ...]) -> Function:
@@ -991,12 +991,15 @@ class Collector:
         if name in self.type_names:
             return self.type_names[name], False
         if name in self._alias_nodes:
+            params = self._alias_nodes[name].type_params
+            if params and name not in self._resolving:
+                self._needs_arguments(ann, name, len(params))
+                return UNKNOWN, False
             return self._alias(name, ann)
         if name in module.records:
             info = module.records[name]
             if info.params:
-                example = ", ".join(["int", "str", "bool"][i % 3] for i in range(len(info.params)))
-                self.report("S404", ann, f"`{name}` needs type arguments, such as `{name}[{example}]`")
+                self._needs_arguments(ann, name, len(info.params))
                 return UNKNOWN, False
             return info.ty, False
         if name in module.enums:
@@ -1026,6 +1029,10 @@ class Collector:
             self.report("S404", ann, f"`{name}` is not a type")
         return UNKNOWN, False
 
+    def _needs_arguments(self, ann: ast.expr, name: str, count: int) -> None:
+        example = ", ".join(["int", "str", "bool"][i % 3] for i in range(count))
+        self.report("S404", ann, f"`{name}` needs {'one type argument' if count == 1 else f'{count} type arguments'}, such as `{name}[{example}]`")
+
     def _alias(self, name: str, use: ast.AST | None = None) -> tuple[Ty, bool]:
         if name in self._aliases:
             return self._aliases[name]
@@ -1034,12 +1041,9 @@ class Collector:
             self.report("S404", use or node, f"the type alias `{name}` refers to itself; use a frozen dataclass for "
                                              f"recursive data")
             return UNKNOWN, False
-        if node.type_params:
-            self.reporter.later(node, "generic type aliases")
-            self._aliases[name] = (UNKNOWN, False)
-            return self._aliases[name]
         self._resolving.append(name)
-        self._aliases[name] = self._resolve(node.value)
+        with self.naming({v.name: v for v in self._type_parameters(node)}):
+            self._aliases[name] = self._resolve(node.value)
         self._resolving.pop()
         return self._aliases[name]
 
@@ -1064,7 +1068,18 @@ class Collector:
             return UNKNOWN, False
         if head == "tuple":
             return self._tuple(ann, parts)
-        info = self.module.records.get(ann.value.id) if isinstance(ann.value, ast.Name) else None
+        name = ann.value.id if isinstance(ann.value, ast.Name) else ""
+        if name in self._alias_nodes and name not in self.type_names:   # the ones that fit are written out by now
+            alias = self._alias_nodes[name]
+            if name in self._resolving:
+                return self._alias(name, ann)
+            count = len(ann.slice.elts) if isinstance(ann.slice, ast.Tuple) else 1
+            if alias.type_params and count != len(alias.type_params):
+                self._needs_arguments(ann, name, len(alias.type_params))
+            else:
+                self.report("S404", ann, f"`{ast.unparse(ann)}` leads back to itself; use a frozen dataclass for recursive data" if alias.type_params else f"`{name}` takes no type arguments")
+            return UNKNOWN, False
+        info = self.module.records.get(name)
         if info is not None and info.params:
             return self._class_arguments(ann, info, parts)
         filling = head == "defaultdict"

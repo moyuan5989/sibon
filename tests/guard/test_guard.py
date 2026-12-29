@@ -863,3 +863,50 @@ def test_a_call_needs_conditions_that_a_run_can_decide(tmp_path: Path) -> None:
             guarded(module.least)(-5)
     finally:
         del sys.modules[path.stem]
+
+
+ALIASES = """\
+# sibon: 2027
+from dataclasses import dataclass
+from typing import Annotated
+
+from annotated_types import Ge
+
+from sibon import SPEC, requires
+
+
+@dataclass(frozen=True)
+class Some[T]:
+    value: T
+
+
+type Maybe[T] = Some[T] | None
+type Swapped[A, B] = tuple[B, A]
+type Twice[T] = Swapped[T, T]
+type Count = Annotated[int, Ge(0)]
+
+
+def sizes(first: Maybe[int], second: Swapped[int, str], third: Twice[Count]) -> int:
+    if SPEC:
+        requires(third[0] > 0)
+    return second[1] + third[0]
+"""
+
+
+def test_the_arguments_of_a_generic_alias_are_checked(tmp_path: Path) -> None:
+    path = tmp_path / "alias_example.py"
+    path.write_text(ALIASES)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module: Any = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    try:
+        spec.loader.exec_module(module)
+        sizes, some = guarded(module.sizes), module.Some
+        assert sizes(some(1), ("a", 2), (3, 4)) == 5
+        assert sizes(None, ("a", 2), (3, 4)) == 5
+        for wrong in ((some("a"), ("a", 2), (3, 4)), (some(1), (2, "a"), (3, 4)), (some(1), ("a", 2), (3, "b")), (some(1), ("a", 2), (3, -4))):
+            with pytest.raises(BrokenContract, match="does not have the type"):
+                sizes(*wrong)
+    finally:
+        del sys.modules[path.stem]

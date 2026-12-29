@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import annotated_types
 
+from sibon import Mut, Own
 from sibon.tool.surface.plain import NEW
 
 if TYPE_CHECKING:
@@ -67,6 +68,14 @@ class Table:
         return self.shown(repr)
 
 
+def _applied(value: Any, given: dict[Any, Any]) -> Any:
+    """The value of a generic alias with arguments for its parameters."""
+    if value in given:
+        return given[value]
+    params = getattr(value, "__parameters__", ())
+    return value[tuple(given[p] for p in params)] if params else value
+
+
 def _resolved(hint: Any) -> Any:
     """Without aliases, `Mut`, `Own` and the read-only names of the containers."""
     while True:
@@ -75,8 +84,10 @@ def _resolved(hint: Any) -> Any:
             hint = hint.__value__
         elif isinstance(hint, typing.NewType):
             hint = hint.__supertype__
-        elif isinstance(origin, typing.TypeAliasType):
+        elif origin in (Mut, Own):
             hint = args[0]
+        elif isinstance(origin, typing.TypeAliasType):
+            hint = _applied(origin.__value__, dict(zip(origin.__type_params__, args, strict=True)))
         elif origin is Sequence:
             return types.GenericAlias(list, (args[0],)) | types.GenericAlias(tuple, (args[0], ...))
         elif origin is Mapping:
