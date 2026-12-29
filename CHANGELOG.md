@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0a3 (2026-12-29)
 
 - `sibon check` finds invariants of classes with an `__init__`, such as `all(t.room in self.rooms for t in self.talks.values())`, and proves that
   all methods keep them. So `self.rooms[self.talks[title].room]` needs no `@invariant` and no check. `--suggest` lists them.
