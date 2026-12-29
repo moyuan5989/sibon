@@ -123,6 +123,48 @@ def test_lemmas_are_enough_when_unfolding_a_definition_is_too_much() -> None:
     assert {r.verdict for r in reports(COMMON_SUBSEQUENCE).values()} == {"proved"}
 
 
+def test_induction_needs_a_smaller_case_in_which_the_lemma_holds() -> None:
+    found = reports("""\
+# sibon: 2027
+from sibon import SPEC, decreases, ensures, lemma, requires
+
+
+def depth(n: int) -> int:
+    if SPEC:
+        requires(n >= 0)
+    return 0 if n == 0 else depth(n - 1) + 1
+
+
+@lemma
+def wrong_from_the_start(n: int) -> None:
+    if SPEC:
+        requires(n >= 0)
+        ensures(depth(n) == n + 1)
+
+
+@lemma
+def below_every_measure(n: int) -> None:
+    if SPEC:
+        decreases(n)
+        ensures(n >= -1000000)
+
+
+@lemma
+def the_measure_stays(n: int, m: int) -> None:
+    if SPEC:
+        decreases(m)
+        ensures(n != 1234567)
+
+
+@lemma
+def outside_the_precondition(n: int) -> None:
+    if SPEC:
+        requires(n >= 1000)
+        ensures(depth(n) != 1000)
+""")
+    assert [n for n, r in found.items() if n in ("depth", "<module>") or r.verdict == "proved"] == ["<module>", "depth"]
+
+
 PLANTED = {
     "lower_bound_off_by_one": ["postcondition: all(x >= target for x in xs[r:])"],
     "lower_bound_stuck": ["termination: the loop ends: `decreases(...)` gets smaller"],

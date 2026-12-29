@@ -42,6 +42,7 @@ class Axiom:
     needs: tuple[frozenset[str], ...]
     unfolds: bool = False                       # the definition of a recursive function
     late: bool = False                          # costly, so only for a goal that has no proof without it
+    extra: bool = False                         # left out in one more attempt if the solver runs out of resources
 
 
 UNFOLDINGS = 2                                  # of the definition of a recursive function, from each call in a goal

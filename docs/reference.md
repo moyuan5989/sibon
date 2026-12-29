@@ -656,8 +656,6 @@ def closed_form(n: int) -> None:
     if SPEC:
         requires(n >= 0)
         ensures(2 * triangle(n) == n * (n + 1))
-    if n > 0:
-        closed_form(n - 1)
 
 
 def sum_to(n: int) -> int:
@@ -669,7 +667,8 @@ def sum_to(n: int) -> int:
 ```
 
 A `@ghost` function exists only for specifications. A `@lemma` is a function whose contract is a theorem and whose body is
-the proof; calling itself is the induction step.
+the proof. The checker does the induction by itself: it knows the theorem for all arguments with a smaller `decreases`. If that is
+not enough, the lemma can call itself for the arguments that matter, such as `closed_form(n - 1)`.
 
 ## Contracts that say too little
 

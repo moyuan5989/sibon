@@ -10,7 +10,7 @@ from sibon.tool.source import SourceFile, Span
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import INT as INTEGER
-from sibon.tool.types.ty import ListOf, Ty
+from sibon.tool.types.ty import ListOf, Record, Ty
 from sibon.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from sibon.tool.vc.execute import Executor
 from sibon.tool.vc.history import History, histories
@@ -18,12 +18,14 @@ from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
 from sibon.tool.vc.state import State
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, substitute, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, value_of,
+    var, variables,
 )
 from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, fits, lexicographic
 from sibon.tool.vc.values import Val, Values
 
 MODULE = "<module>"
+PATTERNS = 4                                    # for the induction hypothesis of a lemma
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,11 +230,11 @@ class Context:
                 waiting.extend(self.typed.calls.get(name, ()))
         return found
 
-    def axioms_for(self, function: str, measure: tuple[Term, ...] | None) -> list[Axiom]:
+    def axioms_for(self, function: str, measure: tuple[Term, ...] | None, given: Mapping[str, Val] | None = None) -> list[Axiom]:
         """Contracts and definitions of everything that `function` can reach.
 
         A function that can call `function` back is known only where its measure is smaller than `measure`:
-        there, induction gives its contract, and its definition terminates.
+        there, induction gives its contract, and its definition terminates. A lemma has arguments (`given`) and also holds there.
         """
         found: list[Axiom] = []
         for name in sorted(self.reached(function)):
@@ -242,7 +244,61 @@ class Context:
                 if name not in self._axioms:
                     self._axioms[name] = tuple(self._describe(name, None))
                 found += self._axioms[name]
+        if given is not None and measure is not None and not self.recursive(function, function):
+            found += self._hypothesis(self.functions[function], measure, given)
         return found
+
+    def _hypothesis(self, fn: Function, below: tuple[Term, ...], given: Mapping[str, Val]) -> list[Axiom]:
+        """A lemma holds for all arguments with a smaller measure. This spares its author the calls of the lemma itself.
+
+        The solver uses it for the arguments that occur in the proof, and for `n - 1` and the parts of a tree in any case.
+        """
+        bound = {p.name: Val(var(f"p.{p.name}", self.theory.sort(p.ty)), p.ty) for p in fn.params}
+        executor = Executor(self, fn.name, pure=True)
+        executor.entry = bound
+        try:
+            guard = self._normal(executor, fn, bound)
+            measure = self.measure(executor, fn.name, bound)
+            assert measure is not None
+            executor.state = State(bound)
+            promised = and_(executor.formula(c, bound, bound) for c in self.contract(fn.name).ensures)
+        except Unsupported:
+            return []
+        params = [v.term for v in bound.values()]
+        known = implies(and_((guard, lexicographic(measure, below))), promised)
+        if known == TRUE:
+            return []
+        found: list[Axiom] = []
+        for name, value in given.items():
+            for test, part in self._parts(value):
+                others = {bound[n].term: v.term for n, v in given.items()} | {bound[name].term: part}
+                found.append(Axiom(f"induction {fn.name}", implies(test, substitute(known, others)), (frozenset(),)))
+        free = frozenset(variables(known))                              # not the variables of quantifiers inside
+        patterns = [p for body in (promised, known) for p in executor.triggers(params, body)
+                    if free.issuperset(v for t in p for v in variables(t))][:PATTERNS]
+        patterns += [p for p in [tuple(rewrite(t, self._unfolded) for t in p) for p in patterns] if p not in patterns]
+        if patterns:
+            formula = quantify("forall", params, known, patterns)
+            found.append(Axiom(f"induction {fn.name}", formula, tuple(frozenset(t.op for t in p) for p in patterns), extra=True))
+        return found
+
+    def _parts(self, value: Val) -> list[tuple[Term, Term]]:
+        """What an induction usually goes back to, each with the condition for it."""
+        if value.ty == INTEGER:
+            return [(TRUE, value.term - 1)]
+        found: list[tuple[Term, Term]] = []
+        for test, case in self.values.cases(value):
+            if isinstance(case.ty, Record):
+                fields = [f.name for f in self.module.records[case.ty.name].fields if f.ty == value.ty]
+                found += [(test, self.values.field(case, f).term) for f in fields]
+        return found
+
+    def _unfolded(self, term: Term) -> Term | None:
+        """An application of a recursive function, as it occurs in a definition that has been unfolded once."""
+        name = term.op.removeprefix("fn.")
+        if name != term.op and name in self.functions and self.recursive(name, name):
+            return self.apply(name, term.args, UNFOLDINGS - 1)
+        return None
 
     def _describe(self, name: str, below: tuple[Term, ...] | None) -> list[Axiom]:
         fn = self.functions[name]
@@ -278,10 +334,10 @@ class Context:
         recursive = self.recursive(name, name)
         for depth in range(UNFOLDINGS, 0, -1) if recursive else (UNFOLDINGS,):
             applied = Val(self.apply(name, args, depth), fn.result)
-            value = self._definition(fn, bound, guard, depth)
-            if value is None:
+            body = self._definition(fn, bound, guard, depth)
+            if body is None:
                 break
-            add("definition", implies(guard, eq(applied.term, value)), recursive)
+            add("definition", implies(guard, eq(applied.term, body)), recursive)
             if recursive:
                 add("folding", eq(applied.term, self.apply(name, args, depth - 1)), recursive)
         return found

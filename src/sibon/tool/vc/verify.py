@@ -117,7 +117,8 @@ def _function_obligations(context: Context, fn: Function) -> Obligations:
             exits.append(Exit("return", executor.state, context.values.constant(None)))
         for exit_ in exits:
             _leave(context, executor, fn, exit_, span)
-        axioms = context.axioms_for(fn.name, executor.measure)
+        given = {n: v for n, v in executor.entry.items() if isinstance(v, Val)} if fn.lemma else None
+        axioms = context.axioms_for(fn.name, executor.measure, given)
         return Obligations(fn.name, span, tuple(executor.goals), tuple(axioms), consistent, tuple(executor.assumed))
     except Unsupported as error:
         return Obligations(fn.name, span, unsupported=str(error))
@@ -246,7 +247,8 @@ def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) ->
 def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
     out of resources, it also gets one with only the facts that are related to the claim, and one without the
-    definitions of recursive functions, whose unfolding can grow exponentially.
+    definitions of recursive functions, whose unfolding can grow exponentially. A lemma can also do with the hypothesis
+    for `n - 1` and the parts of a tree, instead of for all smaller arguments.
     """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
@@ -258,6 +260,8 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
             again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
             if exhausted and any(a.unfolds for a in axioms):
                 again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
+            if exhausted and any(a.extra for a in axioms):
+                again.append((i, query(theory, facts, claim, [a for a in axioms if not a.extra], answers[i])))
     for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
         if answer == "proved":
             answers[i] = answer

@@ -32,7 +32,8 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
 
 - **Loops.** The checker finds the invariants of common loops: sums, filters, searches, counters, and grouping by a key. Others
   need an `invariant`.
-- **Induction.** A claim about all lists of a recursive function often needs a lemma that calls itself.
+- **Induction.** A claim about all lists of a recursive function often needs a lemma. The checker proves it by
+  induction over `n - 1` and the parts of a tree; a lemma that needs another step has to call itself.
 - **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.
 - **Texts.** Little is known about the results of `upper`, `title`, `isdigit` and the like, of `strip()`, `split()` and
   `splitlines()`, and of f-string fields with a format. The checker knows the length after `ljust` or `zfill`, and that the
