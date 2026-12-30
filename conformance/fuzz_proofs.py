@@ -298,14 +298,15 @@ class Timeout(BaseException):
 
 @contextmanager
 def limit(seconds: float) -> Generator[None]:
+    """Of processor time: a busy machine can stop a process for longer than any function needs."""
     def stop(*_: object) -> None:
         raise Timeout
-    signal.signal(signal.SIGALRM, stop)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
+    signal.signal(signal.SIGVTALRM, stop)
+    signal.setitimer(signal.ITIMER_VIRTUAL, seconds)
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
 
 
 def functions_of(tree: ast.Module) -> list[tuple[str, Function]]:
