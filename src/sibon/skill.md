@@ -42,8 +42,11 @@ does not have; the message says what to write instead.
 prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
 minute, and "goals are still open" means that you have to find the rest.
 
-A rule that is `unproved` and holds in thousands of runs is good evidence. Prove it if that is cheap or if the request asks for proofs. An error
-that is `refuted` always has to be fixed.
+Errors come first in the output: calls that you can paste into a test and that fail. Fix all of them. While there are any, the open goals are only named.
+
+You are done when `sibon test rules.py` reports no error, `sibon check` says that no calls were found that fail, and your tests pass. `unproved`
+and `unknown` are not errors: a rule that holds in thousands of runs is good evidence. Prove it if that is cheap or if the request asks for
+proofs, and otherwise say in your answer which rules are tested and not proved.
 
 ## Rules
 

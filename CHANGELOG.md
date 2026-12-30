@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `sibon check` and `sibon test` show errors that calls lead to before everything else, and only name the functions with other open goals until
+  these errors are fixed. `sibon test` prints one line for all functions whose runs have nothing special.
 - `sibon check` takes much less time for large files. Queries for the solver are the same as before, but common parts are kept; the search for
   invariants of classes and of loops leaves out what cannot change its result.
 - A function without parameters is run before anything is proved, and its run is its proof, also if a proof would have been possible.

@@ -837,6 +837,9 @@ rota.py:42:13: refuted Rota.assign/raises#2: SkillError is not declared by `rais
 If only an object with other values in its fields fails, the output shows this object and says that no calls were found that lead to
 it. Methods have to work for every object that satisfies the invariants of its class, so an `@invariant` that excludes the object is missing.
 
+`sibon check` and `sibon test` show the counterexamples first that calls lead to. As long as there are any, they only name the functions with
+other open goals; `--fn NAME` shows everything about one function.
+
 The checker finds common invariants of classes with an `__init__` by itself: that a key which a field stores is a key of another field, and that numbers are
 positive or below a counter. It guesses them from the types of the fields, drops the ones that are false after some calls, and proves that the constructor
 and all methods keep the rest. `sibon check --suggest` lists the ones that the proofs of a file use:

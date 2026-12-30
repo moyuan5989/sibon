@@ -216,3 +216,28 @@ class Box:
 """)
     outcome = run_contracts(src, ["Box.size"])["Box.size"]
     assert outcome.reason is None and not outcome.failures and outcome.raised == 0
+
+
+def test_errors_that_calls_lead_to_come_first(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "store.py"
+    file.write_text(source(promise="ensures(sum(self.free.values()) > 0)").text + """
+    def lend(self, sku: str) -> int:
+        return 10 // self.free[sku] if sku in self.free else 0
+""")
+    for command in ("check", "test"):
+        assert main([command, str(file)]) == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert "store = Store(); store.receive(" in lines[1] and "ZeroDivisionError" in lines[1]
+        assert not any("no calls were found that lead" in line for line in lines)
+    assert lines[-1].startswith("fix these errors first; ") and lines[-1].endswith(": Store.cancel")          # `check` proves it
+
+
+def test_open_goals_are_no_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "sums.py"
+    file.write_text("# sibon: 2027\nfrom sibon import SPEC, ensures\n\n\ndef f(xs: list[int]) -> int:\n    if SPEC:\n"
+                    "        ensures(lambda r: r == sum(xs) * 3)\n    total = 0\n    for i in range(len(xs)):\n"
+                    "        total += xs[-1 - i] * 3\n    return total\n")
+    assert main(["check", str(file)]) in (1, 3)
+    assert capsys.readouterr().err.rstrip().endswith("; no calls were found that fail")
+    assert main(["test", str(file)]) == 0
+    assert capsys.readouterr().err.startswith("1 function: ")

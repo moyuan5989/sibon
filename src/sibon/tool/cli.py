@@ -29,9 +29,10 @@ from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.solver import SolverMissing, remembering
-from sibon.tool.vc.verify import ACCEPTED, Report
+from sibon.tool.vc.verify import ACCEPTED, Open, Report
 
 MAX_FIX_ROUNDS = 200
+MOST_DOUBTFUL = 5                               # functions that fail only for objects that no calls were found for, in one answer
 MOST_LOOSE = 3                                  # contracts that allow another outcome, in one answer
 
 
@@ -128,12 +129,20 @@ def _check(args: argparse.Namespace) -> int:
     else:
         for diag in all_diags:
             print(diag.render())
+        whole = bool(args.fn) or args.suggest
+        wrong = [] if whole else [r for _, r in reports if errors(r)]
+        for report in wrong:
+            print(proof_text(replace(report, open=errors(report), fails=None, tried=0)), end="")
         for path, report in reports:
-            print(proof_text(report, whole=bool(args.fn) or args.suggest), end="")
+            if not (wrong and report.open):
+                print(proof_text(report, whole), end="")
             if (each := advice.get((path, report.function))) is not None:
                 print(advice_text(path, report, each), end="")
             if report.verdict == "trusted":
                 print(trust_text(report, [r for p, r in reports if p == path]))
+        waiting = [r.function for r in (r for _, r in reports) if len(errors(r)) < len(r.open)] if wrong else []
+        if waiting:
+            print(f"fix these errors first; there are other open goals, which `--fn NAME` shows, in {', '.join(waiting)}")
         files = "file" if len(sources) == 1 else "files"
         summary = f"{len(all_diags)} diagnostic{'s' if len(all_diags) != 1 else ''} in {len(sources)} {files}"
         if args.proofs:
@@ -148,8 +157,10 @@ def _check(args: argparse.Namespace) -> int:
                 raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
                 if raised:
                     print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)
+            searched = any(r.open and r.tried for _, r in reports) and not any(errors(r) or r.fails for _, r in reports)
             print(f"{summary}; functions: {counted(reports[:named])}"
-                  + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else ""), file=sys.stderr)
+                  + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else "")
+                  + ("; no calls were found that fail" if searched and not all_diags else ""), file=sys.stderr)
         else:
             rest = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
             print(f"{summary} ({rest} not checked)", file=sys.stderr)
@@ -267,6 +278,11 @@ def proof_text(report: Report, whole: bool = True) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
+def errors(report: Report) -> tuple[Open, ...]:
+    """The open goals that are certainly wrong: calls lead to the counterexample, or it needs no object."""
+    return tuple(o for o in report.open if o.example is not None and o.example.reached is not False)
+
+
 def example_lines(example: Counterexample) -> list[str]:
     lines = [f"    {example.call}: {example.what}"]
     if example.reached is False:
@@ -316,14 +332,12 @@ def cmd_test(args: argparse.Namespace) -> int:
         return 2
     if diags:
         print(to_json_lines(diags) if args.json else "\n".join(d.render() for d in diags))
-    for path, name, outcome in outcomes:
-        if args.json:
+    if args.json:
+        for path, name, outcome in outcomes:
             print(json.dumps(test_record(path, name, outcome), ensure_ascii=False))
-            continue
-        for claim, example in outcome.failures:
-            print(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
-            print("\n".join(example_lines(example)))
-        print(f"{name}: {summary(outcome)}", file=sys.stderr)
+    else:
+        print(failures_text([(n, o) for _, n, o in outcomes], bool(args.fn)), end="")
+        print(runs_text([(n, o) for _, n, o in outcomes], bool(args.fn)), end="", file=sys.stderr)
     if not args.json and not any(o.failures for _, _, o in outcomes):
         print(loose_text([(n, o) for _, n, o in outcomes if args.fn or o.promises and not internal(n)]), end="")
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
@@ -341,6 +355,31 @@ def loose_text(outcomes: Sequence[tuple[str, Outcome]]) -> str:
              for name, at, loose in found[:MOST_LOOSE]]
     if len(found) > MOST_LOOSE:
         lines.append(f"other contracts that allow another outcome: {', '.join(name for name, _, _ in found[MOST_LOOSE:])}; `--fn NAME` shows it")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def failures_text(outcomes: Sequence[tuple[str, Outcome]], whole: bool) -> str:
+    """What calls lead to comes first. An object that no calls were found for says little as long as there are such errors."""
+    found = [(name, claim, example) for name, o in outcomes for claim, example in o.failures]
+    certain = [f for f in found if f[2].reached is not False]
+    first = {name: (name, claim, example) for name, claim, example in reversed(found)}      # one of each function
+    shown = found if whole else certain or [first[name] for name, _ in outcomes if name in first][:MOST_DOUBTFUL]
+    lines: list[str] = []
+    for _, claim, example in shown:
+        lines.append(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
+        lines += example_lines(example)
+    hidden = dict.fromkeys(name for name, claim, example in found if (name, claim, example) not in shown)
+    if hidden:
+        lines.append(f"{'fix these errors first; ' if certain else ''}`--fn NAME` shows more, with objects that no calls were found for: {', '.join(hidden)}")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def runs_text(outcomes: Sequence[tuple[str, Outcome]], whole: bool) -> str:
+    """The runs of each function if something is special about them, and how many the others had together."""
+    usual = [] if whole else [o for _, o in outcomes if o.runs and o.raised < o.runs and o.unfinished is None and not o.unreached and o.uncompared is None]
+    lines = [f"{name}: {summary(outcome)}" for name, outcome in outcomes if not any(outcome is o for o in usual)]
+    if usual:
+        lines.append(f"{len(usual)} {'other ' if lines else ''}function{'s' if len(usual) > 1 else ''}: {sum(o.runs or 0 for o in usual)} runs")
     return "".join(f"{line}\n" for line in lines)
 
 
