@@ -26,7 +26,7 @@ does not have; the message says what to write instead.
 | verdict | meaning | what to do |
 |---|---|---|
 | `proved` | holds for all arguments, if the functions it names are proved too | nothing |
-| `refuted` | the call that is shown fails when it is run | change the code or the contract that is wrong; if no calls lead to the object that is shown, add an `@invariant` that excludes it |
+| `refuted` | the call that is shown fails when it is run | change the code or the contract that is wrong; if no calls lead to the object that is shown, add an `@invariant` that excludes it; if the function is private, add a `requires` |
 | `unproved` | not proved, and no call was found that fails | run again with `--suggest`; then strengthen an invariant or a callee's contract, or add a lemma |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
@@ -44,7 +44,7 @@ minute, and "goals are still open" means that you have to find the rest.
 
 Errors come first in the output: calls that you can paste into a test and that fail. Fix all of them. While there are any, the open goals are only named.
 
-You are done when `sibon test rules.py` reports no error, `sibon check` says that no calls were found that fail, and your tests pass. `unproved`
+You are done when `sibon test rules.py` reports no error, `sibon check` says that no calls of public functions were found that fail, and your tests pass. `unproved`
 and `unknown` are not errors: a rule that holds in thousands of runs is good evidence. Prove it if that is cheap or if the request asks for
 proofs, and otherwise say in your answer which rules are tested and not proved.
 

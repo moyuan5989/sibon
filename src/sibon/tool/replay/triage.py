@@ -77,6 +77,21 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
             if _settles(known[r.function], outcomes[r.function]) else _with_outcome(r, outcomes[r.function]) for r in reports]
 
 
+def is_private(function: str) -> bool:
+    name = function.rpartition(".")[2]
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def run_callers(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
+    """The proof of a public function can rely on a private one that fails for some arguments. Its runs show whether they can occur."""
+    broken = {r.function for r in reports if r.verdict == "refuted" and is_private(r.function)}
+    waiting = [r for r in reports if r.verdict == "proved" and not is_private(r.function) and broken & {*r.relies_on}]
+    outcomes = search_all(src, typed, [Task(r.function, recursive_callees(typed, r.function)) for r in waiting])
+    failed = {r.function: replace(r, verdict="unproved", tried=o.runs or 0, raised=o.raised, fails=o.failures[0][1])
+              for r, o in zip(waiting, outcomes, strict=True) if o.failures}
+    return [failed.get(r.function, r) for r in reports]
+
+
 def proved_by_running(src: SourceFile, typed: TypedModule) -> frozenset[str]:
     """The functions of a module that have only one run, in which nothing is wrong. For a solver they can be the hardest."""
     names = [n for n, fn in typed.module.written.items() if fn.origin is None and src.owns(fn.node) and not fn.trusted and _has_one_run(fn)]

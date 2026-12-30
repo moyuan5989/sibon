@@ -14,7 +14,7 @@ from sibon.tool.bir.lower import lower_module
 from sibon.tool.diag import Diagnostic, Fix
 from sibon.tool.invariants import guesses, strongest, weakened
 from sibon.tool.replay.failure import Counterexample
-from sibon.tool.replay.triage import Outcome, Task, proved_by_running, recursive_callees, refute, screened, search_all
+from sibon.tool.replay.triage import Outcome, Task, proved_by_running, recursive_callees, refute, run_callers, screened, search_all
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
 from sibon.tool.surface.blocks import contract_block, is_spec_block
@@ -109,6 +109,7 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
     reports = look_inside(linked, typed, refute(linked, typed, first), _waiting)
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
+    reports = run_callers(linked, typed, reports)
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}

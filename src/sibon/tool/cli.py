@@ -22,7 +22,7 @@ from sibon.tool.diag import Diagnostic, to_json_lines
 from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.program import RUN_STEPS
-from sibon.tool.replay.triage import Outcome
+from sibon.tool.replay.triage import Outcome, is_private
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.stages import advise, check, deep_recursion, effects, imported, invariants, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
@@ -130,11 +130,11 @@ def _check(args: argparse.Namespace) -> int:
         for diag in all_diags:
             print(diag.render())
         whole = bool(args.fn) or args.suggest
-        wrong = [] if whole else [r for _, r in reports if errors(r)]
+        wrong = [] if whole else [r for _, r in reports if errors(r) or fails(r)]
         for report in wrong:
-            print(proof_text(replace(report, open=errors(report), fails=None, tried=0)), end="")
+            print(proof_text(replace(report, open=errors(report), fails=report.fails if fails(report) else None, tried=0)), end="")
         for path, report in reports:
-            if not (wrong and report.open):
+            if not (wrong and (report.open or fails(report))):
                 print(proof_text(report, whole), end="")
             if (each := advice.get((path, report.function))) is not None:
                 print(advice_text(path, report, each), end="")
@@ -157,10 +157,10 @@ def _check(args: argparse.Namespace) -> int:
                 raised = [f"{r.function} ({', '.join(r.escapes)})" for p, r in reports[:named] if str(p) == src.path and r.escapes]
                 if raised:
                     print(f"{src.path}: these raise exceptions that no `raises` declares: {', '.join(raised)}", file=sys.stderr)
-            searched = any(r.open and r.tried for _, r in reports) and not any(errors(r) or r.fails for _, r in reports)
+            searched = any(r.open and r.tried for _, r in reports) and not args.fn and not any(errors(r) or fails(r) for _, r in reports)
             print(f"{summary}; functions: {counted(reports[:named])}"
                   + (f"; in imported modules: {counted(reports[named:])}" if reports[named:] else "")
-                  + ("; no calls were found that fail" if searched and not all_diags else ""), file=sys.stderr)
+                  + ("; no calls of public functions were found that fail" if searched and not all_diags else ""), file=sys.stderr)
         else:
             rest = "types, ownership and proofs" if args.syntax_only else "contracts and proofs"
             print(f"{summary} ({rest} not checked)", file=sys.stderr)
@@ -186,6 +186,8 @@ def end_record(args: argparse.Namespace, sources: Sequence[SourceFile], skipped:
 
 def counted(reports: Sequence[tuple[Path, Report]]) -> str:
     def label(report: Report) -> str:
+        if report.verdict == "refuted" and not errors(report):
+            return "refuted, but not by calls of public functions"
         return "only free of errors" if report.bare and report.verdict == "proved" else report.verdict
 
     found = Counter(label(r) for _, r in reports if r.inferred and not r.open)
@@ -256,7 +258,7 @@ def proof_text(report: Report, whole: bool = True) -> str:
         said.add((goal.span, goal.text))
         lines.append(f"{goal.span.file}:{goal.span.line}:{goal.span.col}: {item.status} {report.function}/{item.name}: {goal.text}")
         if example is not None:
-            lines += example_lines(example)
+            lines += example_lines(report.function, example)
     if report.unfinished is not None and any(o.goal.kind == "termination" for o in report.open):
         lines.append(f"{at}: {report.unfinished} did not end within {RUN_STEPS} steps")
     if report.fails is not None:
@@ -279,14 +281,28 @@ def proof_text(report: Report, whole: bool = True) -> str:
 
 
 def errors(report: Report) -> tuple[Open, ...]:
-    """The open goals that are certainly wrong: calls lead to the counterexample, or it needs no object."""
-    return tuple(o for o in report.open if o.example is not None and o.example.reached is not False)
+    """The open goals that are certainly wrong."""
+    return tuple(o for o in report.open if o.example is not None and certain(report.function, o.example))
 
 
-def example_lines(example: Counterexample) -> list[str]:
+def fails(report: Report) -> bool:
+    """Whether a call fails for another reason than an open goal of the function."""
+    return report.fails is not None and certain(report.function, report.fails)
+
+
+def certain(function: str, example: Counterexample) -> bool:
+    """Whether a program can get there: calls lead to the object, if there is one, and the function is public. A private
+    function can rely on what its callers do, and if they are wrong, their own runs show it.
+    """
+    return example.reached is not False and not is_private(function)
+
+
+def example_lines(function: str, example: Counterexample) -> list[str]:
     lines = [f"    {example.call}: {example.what}"]
     if example.reached is False:
         lines.append("    no calls were found that lead to such an object; if it cannot exist, say so in an `@invariant`")
+    elif is_private(function):
+        lines.append(f"    `{function}` is private: if its callers exclude this, `requires` can say so")
     return lines
 
 
@@ -339,13 +355,8 @@ def cmd_test(args: argparse.Namespace) -> int:
         print(failures_text([(n, o) for _, n, o in outcomes], bool(args.fn)), end="")
         print(runs_text([(n, o) for _, n, o in outcomes], bool(args.fn)), end="", file=sys.stderr)
     if not args.json and not any(o.failures for _, _, o in outcomes):
-        print(loose_text([(n, o) for _, n, o in outcomes if args.fn or o.promises and not internal(n)]), end="")
+        print(loose_text([(n, o) for _, n, o in outcomes if args.fn or o.promises and not is_private(n)]), end="")
     return int(bool(diags) or any(o.failures or o.runs is None for _, _, o in outcomes))
-
-
-def internal(function: str) -> bool:
-    name = function.rpartition(".")[2]
-    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
 def loose_text(outcomes: Sequence[tuple[str, Outcome]]) -> str:
@@ -361,16 +372,16 @@ def loose_text(outcomes: Sequence[tuple[str, Outcome]]) -> str:
 def failures_text(outcomes: Sequence[tuple[str, Outcome]], whole: bool) -> str:
     """What calls lead to comes first. An object that no calls were found for says little as long as there are such errors."""
     found = [(name, claim, example) for name, o in outcomes for claim, example in o.failures]
-    certain = [f for f in found if f[2].reached is not False]
+    wrong = [f for f in found if certain(f[0], f[2])]
     first = {name: (name, claim, example) for name, claim, example in reversed(found)}      # one of each function
-    shown = found if whole else certain or [first[name] for name, _ in outcomes if name in first][:MOST_DOUBTFUL]
+    shown = found if whole else wrong or [first[name] for name, _ in outcomes if name in first][:MOST_DOUBTFUL]
     lines: list[str] = []
-    for _, claim, example in shown:
+    for function, claim, example in shown:
         lines.append(f"{claim.span.file}:{claim.span.line}:{claim.span.col}: {claim.kind}{': ' if claim.text else ''}{claim.text}")
-        lines += example_lines(example)
+        lines += example_lines(function, example)
     hidden = dict.fromkeys(name for name, claim, example in found if (name, claim, example) not in shown)
     if hidden:
-        lines.append(f"{'fix these errors first; ' if certain else ''}`--fn NAME` shows more, with objects that no calls were found for: {', '.join(hidden)}")
+        lines.append(f"{'fix these errors first; ' if wrong else ''}`--fn NAME` shows more, which no calls of public functions were found for: {', '.join(hidden)}")
     return "".join(f"{line}\n" for line in lines)
 
 

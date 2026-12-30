@@ -238,6 +238,35 @@ def test_open_goals_are_no_errors(tmp_path: Path, capsys: pytest.CaptureFixture[
                     "        ensures(lambda r: r == sum(xs) * 3)\n    total = 0\n    for i in range(len(xs)):\n"
                     "        total += xs[-1 - i] * 3\n    return total\n")
     assert main(["check", str(file)]) in (1, 3)
-    assert capsys.readouterr().err.rstrip().endswith("; no calls were found that fail")
+    assert capsys.readouterr().err.rstrip().endswith("; no calls of public functions were found that fail")
     assert main(["test", str(file)]) == 0
     assert capsys.readouterr().err.startswith("1 function: ")
+
+
+def test_private_functions_can_rely_on_their_callers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = """# sibon: 2027
+def _part(xs: list[int], n: int) -> int:
+    return xs[n] // n
+
+
+def part(xs: list[int], n: int) -> int:
+    return _part(xs, n) if 0 < n < len(xs) else 0
+"""
+    file = tmp_path / "parts.py"
+    file.write_text(text)
+    assert main(["check", str(file)]) == 1
+    shown = capsys.readouterr()
+    assert "`_part` is private" in shown.out and "fix these errors first" not in shown.out
+    assert "1 refuted, but not by calls of public functions" in shown.err
+    file.write_text(text.replace("0 < n", "0 <= n"))
+    assert main(["check", str(file)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert "part relies on something that is not true" in lines[0] and "part([0], 0): raises ZeroDivisionError" in lines[1]
+    assert len(lines) == 3 and lines[-1].endswith("shows, in _part")
+    file.write_text(text.replace("0 < n", "0 <= n").replace("_part(xs, n) if", "_middle(xs, n) if") + """
+
+def _middle(xs: list[int], n: int) -> int:
+    return _part(xs, n)
+""")
+    assert main(["check", str(file)]) == 1
+    assert "    part([0], 0): raises ZeroDivisionError" in capsys.readouterr().out
