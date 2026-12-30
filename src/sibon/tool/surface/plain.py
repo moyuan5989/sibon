@@ -20,6 +20,8 @@ from typing import cast
 
 NEW = "%new"
 _FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
+_COMPREHENSIONS = ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp
+_SCOPES = (*_FUNCTIONS, ast.Lambda, *_COMPREHENSIONS)
 
 type Problem = tuple[ast.AST, str]
 
@@ -134,6 +136,18 @@ def _bound(node: ast.AST) -> set[str]:
             return {name}
         case _:
             return set()
+
+
+def _variables(scope: ast.AST) -> set[str]:
+    """The names that belong to a function, a lambda or a comprehension, without those of the scopes inside it."""
+    names = set[str]()
+    waiting = [*ast.iter_child_nodes(scope)]
+    while waiting:
+        node = waiting.pop()
+        names |= _bound(node)
+        if not isinstance(node, _SCOPES):
+            waiting += ast.iter_child_nodes(node)
+    return names
 
 
 def _uses(cls: str, init: ast.FunctionDef, itself: str, fields: set[str], methods: set[str]) -> Iterator[Problem]:
@@ -261,14 +275,20 @@ def convert(tree: ast.Module) -> None:
 
     def rename(node: ast.AST, hidden: set[str]) -> None:
         """Calls of the classes, except where `hidden` names mean something else."""
-        if isinstance(node, (*_FUNCTIONS, ast.Lambda)):
-            hidden = hidden | {name for n in ast.walk(node) for name in _bound(n)}
+        outside = hidden
+        if isinstance(node, _SCOPES):
+            hidden = hidden | _variables(node)
         if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in hidden):
             node.func = function(node.func)
         elif isinstance(node, ast.keyword) and node.arg == "default_factory":
             node.value = function(node.value)
+        first = node.generators[0].iter if isinstance(node, _COMPREHENSIONS) else None          # Python evaluates it outside
         for child in ast.iter_child_nodes(node):
-            rename(child, hidden)
+            if isinstance(child, ast.comprehension):
+                for part in ast.iter_child_nodes(child):
+                    rename(part, outside if part is first else hidden)
+            else:
+                rename(child, hidden)
 
     if found:
         rename(tree, set())

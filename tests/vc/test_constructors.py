@@ -103,6 +103,17 @@ def test_the_new_object_keeps_its_name(block: str) -> None:
     assert "S129" in [d.code for d in check(source(text))]
 
 
+@pytest.mark.parametrize("body", [
+    "if SPEC:\n        requires(n > 0)\n        ensures(lambda Box: Box == n)\n    return Box(n, []).n",
+    "if SPEC:\n        requires(n > 0)\n    ns = [Box for Box in range(n)]\n    return Box(n, []).n + len(ns) - n",
+    "if SPEC:\n        requires(n > 0)\n    return n + sum(Box * 0 for Box in Box(n, []).xs)",
+])
+def test_a_variable_hides_the_class_only_where_it_is_known(body: str) -> None:
+    src = source(f"def f(n: int) -> int:\n    {body}")
+    assert check(src) == []
+    assert {r.function: r.verdict for r in prove(src)}["f"] == "proved"
+
+
 def test_an_init_can_end_in_branches_that_all_return() -> None:
     text = """\
 class A:
