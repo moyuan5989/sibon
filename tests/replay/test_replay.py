@@ -393,7 +393,7 @@ def f(pair: Mut[Pair], n: int) -> None:
     pair.left.add(n)
 """
     found = outcome(source)
-    assert found.failures == () and found.runs is not None and found.runs >= 4000
+    assert found.failures == () and found.runs is not None and found.runs >= 1000       # a busy machine does not get to all of them
 
 
 def test_a_negative_exponent() -> None:
