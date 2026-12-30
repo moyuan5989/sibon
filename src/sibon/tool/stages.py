@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
@@ -304,11 +304,17 @@ def _all_verified(src: SourceFile) -> list[Report]:
     return [*_verified_once(src.path, _hashable(packed(linked)))]
 
 
-@cache
+@lru_cache(maxsize=2)                           # reports hold on to all facts of their goals
 def _verified_once(path: str, key: _Key) -> tuple[Report, ...]:
     linked = unpacked(key)
     typed = check_types(linked)
     return tuple(verify(linked, typed, None, proved_by_running(linked, typed)))
+
+
+def forget() -> None:
+    """Drop what this process knows about programs that it has checked."""
+    for known in (_needed, _screened, _verified_once):
+        known.cache_clear()
 
 
 def _verified(src: SourceFile, only: Collection[str], wanted: Callable[[Goal], bool]) -> list[Report]:

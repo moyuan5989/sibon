@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from sibon.tool.cli import main
+from sibon.tool.stages import forget
 from sibon.tool.vc import cache, solver
 
 PROGRAM = '''\
@@ -43,6 +44,7 @@ def program(tmp_path: Path) -> Path:
 
 
 def checked(path: Path, *options: str) -> int:
+    forget()                                    # as in another process
     return main(["check", *options, str(path)])
 
 
