@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from sibon.tool.types import ty as types
 from sibon.tool.types.ty import Fn, Ty
-from sibon.tool.vc.terms import INT, Term, and_, captures, eq, implies, not_, num, or_, quantify, substitute, var
+from sibon.tool.vc.terms import BOOL, INT, Term, and_, captures, eq, implies, ite, not_, num, or_, quantify, substitute, var
 from sibon.tool.vc.theory import TEXT, Theory
 from sibon.tool.vc.values import Val, Values
 
@@ -131,6 +131,95 @@ class Functions:
                 put = theory.concat(theory.append(theory.take(rest, at), y.term), theory.drop(rest, at))
                 theory.axiom(f"insert_{name}", [s, y.term], eq(longer, put), (longer, at))
         return theory.call(name, row.term, x.term)
+
+    def is_heap(self, row: Val) -> Term:
+        return self._heap("is_heap", row)
+
+    def pushed(self, row: Val, x: Val) -> Val:
+        elem = types.element(row.ty)
+        assert elem is not None
+        return Val(self._heap("heappush", row, self.values.coerce(x, elem).term), row.ty)
+
+    def popped(self, row: Val) -> Val:
+        """The rest of a list that is not empty. The first element is taken, also if the list is not a heap."""
+        return Val(self._heap("heappop", row), row.ty)
+
+    def heapified(self, row: Val) -> Val:
+        return Val(self._heap("heapify", row), row.ty)
+
+    def _heap(self, function: str, row: Val, *others: Term) -> Term:
+        """What the functions of `heapq` leave in a list. Only the first place of a heap is known; the others are up to Python."""
+        theory, values, elem, sort = self.theory, self.values, types.element(row.ty), row.term.sort
+        assert elem is not None
+        name = f"is_heap.{sort}"
+        if name not in theory.functions:
+            theory.declare(name, (sort,), BOOL)
+            theory.declare(f"heappush.{sort}", (sort, theory.elements[sort]), sort)
+            theory.declare(f"heappop.{sort}", (sort,), sort)
+            theory.declare(f"heapify.{sort}", (sort,), sort)
+            s, x, y, i, j = var("s", sort), var("x", theory.elements[sort]), var("y", theory.elements[sort]), var("i", INT), var("j", INT)
+            more, rest, made = theory.call(f"heappush.{sort}", s, x), theory.call(f"heappop.{sort}", s), theory.call(f"heapify.{sort}", s)
+            size, first = theory.length(s), theory.at(s, num(0))
+
+            def heap(t: Term) -> Term:
+                return theory.call(name, t)
+
+            def count(t: Term, z: Term) -> Term:
+                return theory.on("count", t, z)
+
+            def one(z: Term) -> Term:
+                return ite(eq(z, y), num(1), num(0))
+
+            def less(a: Term, b: Term) -> Term:
+                return values.less(Val(a, elem), Val(b, elem), True)
+
+            def rule(label: str, params: list[Term], claim: Term, *patterns: Term | tuple[Term, ...]) -> None:
+                theory.axiom(f"{label}.{sort}", params, claim, *patterns)
+
+            has, inside, there = theory.contains, and_((num(0) <= i, i < size)), theory.at(s, i)
+            rule("heap_first", [s, i], implies(and_((heap(s), inside)), not_(less(there, first))), (heap(s), there))
+            rule("heap_least", [s, y], implies(and_((heap(s), has(s, y))), not_(less(y, first))), (heap(s), has(s, y)))
+            child = or_((eq(i, j + j + 1), eq(i, j + j + 2)))
+            wrong = quantify("exists", [i, j], and_((num(0) <= j, child, i < size, less(there, theory.at(s, j)))), [(there, theory.at(s, j))])
+            rule("heap_made", [s], or_((heap(s), wrong)), heap(s))
+            rule("heap_take", [s, i], implies(and_((heap(s), num(0) <= i, i <= size)), heap(theory.take(s, i))), heap(theory.take(s, i)))
+
+            rule("heappush_len", [s, x], and_((eq(theory.length(more), size + 1), has(more, x))), more)
+            rule("heappush_count", [s, x, y], eq(count(more, y), count(s, y) + one(x)), count(more, y))
+            rule("heappush_contains", [s, x, y], eq(has(more, y), or_((has(s, y), eq(x, y)))), has(more, y), (has(s, y), more))
+            rule("heappush_heap", [s, x], implies(heap(s), heap(more)), heap(more), (heap(s), more))
+            rule("heappush_element", [s, x, i], implies(and_((num(0) <= i, i <= size)), or_((has(s, theory.at(more, i)), eq(theory.at(more, i), x)))),
+                 theory.at(more, i))
+            rule("heappush_origin", [s, x, i], implies(inside, has(more, there)), (there, more))
+
+            filled = num(0) < size
+            rule("heappop_len", [s], implies(filled, eq(theory.length(rest), size - 1)), rest)
+            rule("heappop_count", [s, y], implies(filled, eq(count(rest, y), count(s, y) - one(first))), count(rest, y))
+            rule("heappop_contains", [s, y], implies(and_((filled, has(rest, y))), has(s, y)), has(rest, y))
+            rule("heappop_left", [s, y], implies(and_((filled, has(s, y))), or_((eq(y, first), has(rest, y)))), (has(s, y), rest))
+            rule("heappop_heap", [s], implies(and_((filled, heap(s))), heap(rest)), heap(rest), (heap(s), rest))
+            rule("heappop_element", [s, i], implies(and_((num(0) <= i, i < size - 1)), has(s, theory.at(rest, i))), theory.at(rest, i))
+            rule("heappop_origin", [s, i], implies(inside, or_((eq(there, first), has(rest, there)))), (there, rest))
+
+            theory.permuted(f"heapify.{sort}", [], s, made, y)
+            rule("heapify_heap", [s], heap(made), made)
+            if theory.elements[sort] == INT:
+                def total(t: Term) -> Term:
+                    return theory.on("sum", t)
+
+                rule("heappush_sum", [s, x], eq(total(more), total(s) + x), total(more))
+                rule("heappop_sum", [s], implies(filled, eq(total(rest), total(s) - first)), total(rest))
+                rule("heapify_sum", [s], eq(total(made), total(s)), total(made))
+
+            def arranged(t: Term) -> Term:
+                return self.arranged(t, elem)
+
+            rule("heappush_sorted", [s, x], eq(arranged(more), arranged(theory.append(s, x))), arranged(more))
+            rule("heappop_sorted", [s], implies(and_((filled, heap(s))), and_((eq(theory.at(arranged(s), num(0)), first),
+                                                                               eq(arranged(rest), theory.drop(arranged(s), num(1)))))),
+                 (arranged(s), rest), arranged(rest))
+            rule("heapify_sorted", [s], eq(arranged(made), arranged(s)), arranged(made))
+        return theory.call(f"{function}.{sort}", row.term, *others)
 
     def identity(self, ty: Ty) -> Val:
         x = var("a.0", self.theory.sort(ty))

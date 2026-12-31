@@ -8,13 +8,13 @@ import sys
 EDITION = "2027"
 
 # Modules a Sibon module may import, besides other Sibon modules.
-IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "bisect", "collections", "collections.abc", "abc", "annotated_types"})
+IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "bisect", "heapq", "collections", "collections.abc", "abc", "annotated_types"})
 
 # What the sibon package exports. `None` means "not written yet".
 SIBON_EXPORTS: dict[str, frozenset[str] | None] = {
     "sibon": frozenset({
         "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges",
-        "invariant", "assume", "prove", "reveal", "nonlinear", "compute", "bitvector", "old", "implies", "same",
+        "invariant", "assume", "prove", "reveal", "nonlinear", "compute", "bitvector", "old", "implies", "same", "is_heap",
         "forall", "exists", "done", "calls", "trace", "clone", "mutating", "implements", "ghost", "lemma", "trusted", "opaque",
         "transparent",
     }),
@@ -38,7 +38,8 @@ CONTRACT_CLAUSES = frozenset({"requires", "ensures", "raises", "decreases", "div
 LOOP_CLAUSES = frozenset({"invariant", "decreases"})
 PROOF_STATEMENTS = frozenset({"assume", "prove", "reveal"})
 ALL_CLAUSES = CONTRACT_CLAUSES | LOOP_CLAUSES | PROOF_STATEMENTS
-SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "same", "forall", "exists"})
+SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "same", "is_heap", "forall", "exists"})
+COMMON_WORDS = frozenset({"same", "is_heap"})                      # a program that does not import them can define them
 
 # Where the names that a module most often forgets to import come from.
 VOCABULARY: dict[str, frozenset[str]] = {
@@ -47,6 +48,7 @@ VOCABULARY: dict[str, frozenset[str]] = {
     "typing": frozenset({"Annotated", "Literal", "NewType", "Optional", "Protocol", "Self", "Union", "assert_never", "override"}),
     "collections": frozenset({"defaultdict", "deque"}),
     "bisect": frozenset({"bisect_left", "bisect_right", "insort"}),
+    "heapq": frozenset({"heapify", "heappop", "heappush"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
     "abc": frozenset({"ABC", "abstractmethod"}),
     "annotated_types": frozenset({"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen"}),

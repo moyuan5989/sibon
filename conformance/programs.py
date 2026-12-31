@@ -20,6 +20,7 @@ HEADER = """\
 from bisect import bisect_left, bisect_right, insort
 from collections import defaultdict, deque
 from collections.abc import Callable
+from heapq import heapify, heappop, heappush
 from sibon import Mut, Own, clone
 
 
@@ -227,7 +228,7 @@ class Generator:
         """A number with a call that changes something. The statement must not read anything but variables before it."""
         rng = self.rng
         call = rng.choice((
-            lambda: f"{self.target(ROW)}.pop()", lambda: f"grow({self.target(ROW)}, {self.number(1)})",
+            lambda: f"{self.target(ROW)}.pop()", lambda: f"heappop({self.target(ROW)})", lambda: f"grow({self.target(ROW)}, {self.number(1)})",
             lambda: f"sum({self.target(GRID)}.pop())", lambda: f"{self.target(GRID)}.pop()[{self.index()}]",
             lambda: f"len({self.target(TABLE)}.pop({self.index()}, {self.value(ROW)}))"))()
         return rng.choice((
@@ -342,7 +343,9 @@ class Generator:
             case 5 | 6:
                 if rng.random() < 0.2:
                     row = rng.choice((self.target(ROW), f"{self.target(TABLE)}.setdefault({self.number(1)}, [])"))
-                    return [f"insort({row}, {self.number(1)})"]
+                    return [f"{rng.choice(('insort', 'heappush'))}({row}, {self.number(1)})"]
+                if rng.random() < 0.15:
+                    return [f"heapify({self.target(ROW)})"]
                 method = rng.choice(("append({})", "insert(0, {})")).format(self.number(1))
                 if rng.random() < 0.2:
                     row, x = self.target(ROW), self.number(1)
@@ -394,7 +397,7 @@ class Generator:
                     lambda: self.assign(INT, change), lambda: [f"{self.target(ROW)}[{self.index()}] = {change}"],
                     lambda: [f"{rng.choice(names)} += {change}"] if names else [f"_ = {change}"],
                     lambda: [f"if {change} > {self.number(1)}:", *self.block(2)],
-                    lambda: [f"{self.target(ROW)}.append({change})"], lambda: [f"insort({self.target(ROW)}, {change})"]))()
+                    lambda: [f"{self.target(ROW)}.append({change})"], lambda: [f"{rng.choice(('insort', 'heappush'))}({self.target(ROW)}, {change})"]))()
             case _:
                 fn = rng.choice(self.functions)
                 call = self.call(fn)

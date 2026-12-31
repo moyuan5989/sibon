@@ -565,9 +565,17 @@ class Checker(Expressions):
         return None
 
     def _by_default(self, stmt: ast.stmt) -> ast.stmt | None:
-        """`d.setdefault(k, []).append(x)` is `if k not in d: d[k] = []` and `d[k].append(x)`: the reference is used at once."""
+        """`d.setdefault(k, []).append(x)` is `if k not in d: d[k] = []` and `d[k].append(x)`: the reference is used at once.
+
+        The same holds for `heappush(d.setdefault(k, []), x)`.
+        """
+        function: ast.expr | None = None
+        method = ""
         match stmt:
             case ast.Expr(ast.Call(ast.Attribute(ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), method), args, keywords)):
+                pass
+            case ast.Expr(ast.Call(ast.Name(name) as function, [ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), *args], keywords)) \
+                    if self.module.vocabulary.get(name) in table.HEAP_FUNCTIONS:
                 pass
             case _:
                 return None
@@ -577,7 +585,8 @@ class Checker(Expressions):
             return None
         first, again = self._once(key)
         entry = ast.Subscript(place, again, ast.Load())
-        call = ast.Call(ast.Attribute(copy.deepcopy(entry), method, ast.Load()), args, keywords)
+        call = ast.Call(ast.Attribute(copy.deepcopy(entry), method, ast.Load()), args, keywords) if function is None else \
+            ast.Call(function, [copy.deepcopy(entry), *args], keywords)
         made = ast.If(ast.Compare(first, [ast.NotIn()], [place]), [ast.Assign([ast.Subscript(place, again, ast.Store())], new)], [])
         both = ast.If(ast.Constant(True), [made, ast.Expr(call)], [])
         placed(both, stmt)
@@ -719,7 +728,7 @@ class Checker(Expressions):
     def _is_pure_builtin(self, expr: ast.Call) -> bool:
         if isinstance(expr.func, ast.Name):
             name = expr.func.id
-            return self.is_builtin(name) and not self.module.vocabulary.get(name, name).startswith("insort")
+            return self.is_builtin(name) and not self.module.vocabulary.get(name, name).startswith(("insort", "heap"))
         if not isinstance(expr.func, ast.Attribute):
             return False
         method = table.methods(self.expr_types.get(expr.func.value, UNKNOWN)).get(expr.func.attr)

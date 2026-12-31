@@ -9,6 +9,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from heapq import heapify, heappop, heappush
 from typing import Any, cast
 
 from sibon.tool.bir import ir
@@ -446,6 +447,18 @@ class Interpreter:
                 return None, ListValue(xs[::-1])
             case "list.sort":
                 return None, ListValue(self.sort(xs, keywords))
+            case "list.%heappush" | "list.%heappop" | "list.%heapify":
+                heap: list[Any] = [*xs]
+                taken = None
+                if name == "list.%heappush":
+                    heappush(heap, args[0])
+                elif name == "list.%heapify":
+                    heapify(heap)
+                elif heap:
+                    taken = heappop(heap)
+                else:
+                    raise fail("IndexError")
+                return taken, ListValue(tuple(heap))
             case _:
                 raise NotImplementedError(name)
 

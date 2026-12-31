@@ -37,8 +37,9 @@ class Method:
 FUNCTIONS = frozenset({
     "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "deque", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
-    "replace", "bisect", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right",
+    "replace", "bisect", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right", "heapify", "heappop", "heappush",
 })
+HEAP_FUNCTIONS = frozenset({"heapify", "heappop", "heappush"})        # for the later stages, methods of a list
 ITERATOR_FUNCTIONS = frozenset({"range", "enumerate", "zip", "reversed"})
 ITERATOR_METHODS = frozenset({"keys", "values", "items"})
 
@@ -46,6 +47,11 @@ ITERATOR_METHODS = frozenset({"keys", "values", "items"})
 UNARY = frozenset({"len", "abs", "int", "str"})
 
 _REVERSE = Param(BOOL, name="reverse", optional=True)
+
+
+def heap_method(name: str) -> str:
+    """The method that stands for `heappush` and the like. No program can write its name."""
+    return f"%{name}"
 
 
 def _count_index(elem: Ty) -> dict[str, Method]:
@@ -65,11 +71,14 @@ def _list_methods(ty: ListOf | DequeOf) -> dict[str, Method]:
         "reverse": Method((), NONE, procedure=True),
         "sort": Method((Param(elem, "key", name="key", optional=True), _REVERSE), NONE, procedure=True),
         "copy": Method((), ty, copies=True),
+        heap_method("heappush"): Method((Param(elem),), NONE, procedure=True),
+        heap_method("heappop"): Method((), elem, procedure=True),
+        heap_method("heapify"): Method((), NONE, procedure=True),
     }
 
 
 def _deque_methods(ty: DequeOf) -> dict[str, Method]:
-    same = {name: method for name, method in _list_methods(ty).items() if name != "sort"}
+    same = {name: method for name, method in _list_methods(ty).items() if name != "sort" and not name.startswith("%")}
     return same | {"pop": Method((), ty.elem, procedure=True), "popleft": Method((), ty.elem, procedure=True),
                    "appendleft": Method((Param(ty.elem),), NONE, procedure=True)}
 

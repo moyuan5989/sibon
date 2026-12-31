@@ -10,8 +10,10 @@ import operator
 import random
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
+from heapq import heapify, heappop, heappush
 from typing import Any, cast
 
+from sibon.tool.replay.values import heap_ordered
 from sibon.tool.vc.module import Context
 from sibon.tool.vc.sizes import varies
 from sibon.tool.vc.terms import BOOL, INT, Term, value_of
@@ -350,6 +352,15 @@ class Model:
                 return s[::-1]
             case "sorted", [tuple(s)]:
                 return tuple(sorted(s, key=lambda x: (0, x) if isinstance(x, int) else (1, x)))
+            case "is_heap", [tuple(s)]:
+                return heap_ordered(s)
+            case "heappush" | "heappop" | "heapify", [tuple(s), *others] if s or name != "heappop":
+                heap: list[Any] = [*s]
+                if name == "heappush":
+                    heappush(heap, others[0])
+                else:
+                    (heappop if name == "heappop" else heapify)(heap)
+                return tuple(heap)
             case "bisect_left" | "bisect_right", [tuple(s), x]:
                 return (bisect_left if name == "bisect_left" else bisect_right)(cast(Sequence[Any], s), x)
             case "sum", [tuple(s)]:

@@ -267,6 +267,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   an invariant. To prove `all(P(k) for k in range(n))`, write `for k in range(n):` in `if SPEC:`, with a lemma call or
   `assert P(k)` as its body.
 - `same(a, b)` is `a == b` with the keys of dictionaries in the same order.
+- `is_heap(xs)`: `xs[0]` is the least element, and `heappush` and `heappop` keep it so. The checker finds this for fields and loops by itself; write it for a
+  parameter. About the order of a heap say only `sorted(heap)`.
 - `forall(int, lambda n: P)` and `exists(int, lambda n: P)` go over all values of a type, only in specifications. Runs can refute a
   `forall` but not confirm it, so prefer `all` and `any` where a range or a collection will do.
 - A recursive function needs `decreases` only if its arguments do not get smaller: subtrees, `xs[1:]` and `n - 1` are recognized. `decreases(x)` also takes a tree, a list or a text, and then counts its parts.
@@ -330,7 +332,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
-  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `clone` and `trace` from `sibon`.
+  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index, and there are no slices: `list(d)[1:]`. No `maxlen`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.

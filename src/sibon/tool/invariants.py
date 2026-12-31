@@ -6,12 +6,14 @@ ones that are false for some object that calls make, and then the ones that some
 """
 from __future__ import annotations
 
+import ast
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import islice
 
 from sibon.tool.source import Found, SourceFile
 from sibon.tool.types.symbols import Module, RecordInfo
+from sibon.tool.types.table import HEAP_FUNCTIONS, heap_method
 from sibon.tool.types.ty import INT, NONE, STR, Choice, DictOf, ListOf, New, Record, SetOf, TupleFix, TupleOf, Ty, Union
 
 DEEPEST = 2                                     # collections inside each other
@@ -50,8 +52,9 @@ def _inside(part: _Part, records: dict[str, RecordInfo]) -> Iterator[_Part]:
             pass
 
 
-def _guesses(info: RecordInfo, records: dict[str, RecordInfo]) -> Iterator[str]:
+def _guesses(info: RecordInfo, records: dict[str, RecordInfo], heaps: Collection[str]) -> Iterator[str]:
     fields = [_Part(f"self.{f.name}", f.ty) for f in info.fields]
+    yield from (f"is_heap({f.text})" for f in fields if f.text in heaps)
     known = [(f.text, f.ty.key if isinstance(f.ty, DictOf) else f.ty.elem) for f in fields if isinstance(f.ty, (DictOf, SetOf, ListOf))]
     numbers = [f.text for f in fields if f.ty == INT]
     for part in (p for f in fields for p in _inside(f, records)):
@@ -68,10 +71,16 @@ def _guesses(info: RecordInfo, records: dict[str, RecordInfo]) -> Iterator[str]:
             yield from (f"all(x0 == x1.{f.name} for x0, x1 in {field}.items())" for f in records[ty.value.name].fields if f.ty == ty.key)
 
 
+def _heaps(info: RecordInfo) -> set[str]:
+    """What the methods of a class pass to the functions of `heapq`, which the types have made methods of the list."""
+    names = {*map(heap_method, HEAP_FUNCTIONS)}
+    return {ast.unparse(n.value) for n in ast.walk(info.node) if isinstance(n, ast.Attribute) and n.attr in names}
+
+
 def guesses(src: SourceFile, module: Module) -> list[Found]:
     """What may hold for the objects of the classes of a module. Trusted code, which can do anything, never gets or makes such objects."""
     return [Found(src.path, name, claim) for name, info in module.records.items()
-            if info.plain and not info.params and not info.abstract and src.owns(info.node) for claim in islice(_guesses(info, module.records), MOST)]
+            if info.plain and not info.params and not info.abstract and src.owns(info.node) for claim in islice(_guesses(info, module.records, _heaps(info)), MOST)]
 
 
 def strongest(found: Sequence[Found]) -> tuple[Found, ...]:

@@ -185,7 +185,10 @@ class Effects:
                     note(target, "-", value)
                 case ast.Expr(ast.Call(ast.Attribute(target, "append" | "add" as method), [value])):
                     note(target, method, value)
-                case ast.Expr(ast.Call(ast.Attribute(target, "pop"))) | ast.Assign(_, ast.Call(ast.Attribute(target, "pop"))):
+                case ast.Expr(ast.Call(ast.Name("heappush"), [target, _])):
+                    note(ast.Call(ast.Name("len"), [target], []), "+", ast.Constant(1))
+                case ast.Expr(ast.Call(ast.Attribute(target, "pop" | "popleft"))) | ast.Assign(_, ast.Call(ast.Attribute(target, "pop" | "popleft"))) \
+                        | ast.Expr(ast.Call(ast.Name("heappop"), [target])) | ast.Assign(_, ast.Call(ast.Name("heappop"), [target])):
                     note(ast.Call(ast.Name("len"), [target], []), "-", ast.Constant(1))
                 case ast.If(test, then, otherwise):
                     known = meant(test)
@@ -405,8 +408,8 @@ def measure(loop: Loop) -> str | None:
 def _distance(test: ast.expr, loop: Loop, holds: bool) -> str | None:
     """How far a comparison is from ending a loop. `holds`: the loop goes on while it holds, and not until it does."""
     match test:
-        case ast.Name(name):
-            return f"len({name})" if holds else None
+        case ast.Name() | ast.Attribute(ast.Name()):
+            return f"len({ast.unparse(test)})" if holds else None
         case ast.Compare(ast.Call(ast.Name("len"), [ast.Name(name)]), [ast.Gt()], [ast.Constant(0)]) if holds and any(
                 isinstance(n, ast.Attribute) and n.attr in ("append", "extend") and root(n) == name for n in ast.walk(loop)):
             return name                         # a worklist: its elements have parts

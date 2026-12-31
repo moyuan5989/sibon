@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import annotated_types
 
-from sibon import Mut, Own
+from sibon import Mut, Own, is_heap, same
 from sibon.tool.surface.plain import NEW
 
 if TYPE_CHECKING:
@@ -108,6 +108,16 @@ def item(container: Any, key: Any) -> Any:
     if type(container) is defaultdict and key not in container:
         raise KeyError(key)
     return typing.cast(Any, container[key])
+
+
+def heap_ordered(items: Any) -> bool:
+    """`is_heap(items)`."""
+    return all(not items[i] < items[(i - 1) // 2] for i in range(1, len(items)))
+
+
+def meaning(value: object) -> object:
+    """What a function of `sibon` that only specifications use does. Anything else is itself."""
+    return alike if value is same else heap_ordered if value is is_heap else value
 
 
 def alike(one: Any, other: Any) -> bool:

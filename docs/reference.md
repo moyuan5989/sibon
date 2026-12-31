@@ -20,7 +20,7 @@ parts are immutable. Write `frozenset({...})` for a set.
 A Sibon module can import:
 
 - names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
-- `sibon`, `sibon.aio`, `annotated_types`, `bisect`, `collections` (only `defaultdict` and `deque`), `collections.abc`, `dataclasses`, `enum`, `typing`.
+- `sibon`, `sibon.aio`, `annotated_types`, `bisect`, `collections` (only `defaultdict` and `deque`), `collections.abc`, `dataclasses`, `enum`, `heapq`, `typing`.
 
 All other libraries are imported inside the body of a `@trusted` function.
 
@@ -354,7 +354,7 @@ There is no other builtin function or method.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
-  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`; `clone` and `trace` from `sibon`.
+  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index.
@@ -399,6 +399,39 @@ class Prices:
         i = bisect_right(self.days, day)
         return self.prices[self.days[i - 1]] if i > 0 else None
 ```
+
+`heappush(heap, x)`, `heappop(heap)` and `heapify(xs)` work on a list of `int`, `str` or fixed tuples of them. `is_heap(xs)` from `sibon` says in a
+specification that a list is a heap, so that its first element is the least. In most programs nobody has to write it: a list that a loop changes only
+with these functions stays a heap, and for a field of a class the checker finds the invariant.
+
+```python
+# sibon: 2027
+from heapq import heappop, heappush
+
+from sibon import SPEC, ensures, mutating, old, raises
+
+
+class Kitchen:
+    """Orders by the time at which they have to be ready."""
+
+    def __init__(self) -> None:
+        self.orders: list[tuple[int, str]] = []
+
+    @mutating
+    def order(self, time: int, dish: str) -> None:
+        heappush(self.orders, (time, dish))
+
+    @mutating
+    def most_urgent(self) -> tuple[int, str]:
+        if SPEC:
+            raises(LookupError, len(self.orders) == 0)
+            ensures(lambda r: r in old(self.orders) and all(r <= other for other in old(self.orders)))
+        if not self.orders:
+            raise LookupError
+        return heappop(self.orders)
+```
+
+Where the other elements are in the list is not part of what is known about a heap. Compare heaps as `sorted(a) == sorted(b)`.
 
 The other searches take an optional start and end. `splitlines` takes no argument. The fill of `ljust`, `rjust` and `center` has to
 be one character, and that needs a proof.

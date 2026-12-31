@@ -526,7 +526,7 @@ class Expressions:
         else:
             known = sorted({*self.module.records[base.name].methods} - {"__init__"}) + [f.name for f in self.module.records[base.name].fields] \
                 if isinstance(base, Record) else [*sorted(self.module.enums[base.name].methods), "name", "value"] \
-                if isinstance(base, Choice) else [*table.methods(base)]
+                if isinstance(base, Choice) else [n for n in table.methods(base) if not n.startswith("%")]
             listed = f"; it has {', '.join(known)}" if known else ""
             self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}`{listed}")
 
@@ -1346,11 +1346,13 @@ class Expressions:
             self.report("S406", expr, f"the host makes a `{name}` and passes it in; take it as a parameter")
         elif name in self.module.exceptions:
             self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
+        elif self.is_builtin(name) and self.module.vocabulary.get(name) in table.HEAP_FUNCTIONS:
+            return self._heap(expr, self.module.vocabulary[name], statement)
         elif self.is_builtin(name):
             handler: Any = getattr(self, f"_call_{self.module.vocabulary.get(name, name)}")
             result: Ty = handler(expr)
             return result
-        elif (word := self.module.vocabulary.get(name)) in ("old", "done", "calls", "implies", "same"):
+        elif (word := self.module.vocabulary.get(name)) in ("old", "done", "calls", "implies", "same", "is_heap"):
             return self._specification_call(expr, word)
         elif self.module.vocabulary.get(name) in ("forall", "exists"):
             return self._everything(expr)
@@ -1999,6 +2001,35 @@ class Expressions:
                                                 f"write the test in a generator expression")
         return BOOL
 
+    def _heap_elements(self, expr: ast.Call, name: str) -> Ty:
+        ty = plain(self.infer(expr.args[0]))
+        if isinstance(ty, ListOf):
+            if not is_ordered(ty.elem):
+                self.report("S412", expr, f"`{show(ty.elem)}` has no order; put `int`, `str` or fixed tuples of them into a heap, such as `(priority, number)`")
+            return ty.elem
+        if not isinstance(ty, Unknown):
+            self.report("S410", expr.args[0], f"`{name}` needs a list, not `{show(ty)}`")
+        return UNKNOWN
+
+    def _heap(self, expr: ast.Call, name: str, statement: bool) -> Ty:
+        """`heappush(heap, x)`, `heappop(heap)` and `heapify(heap)`."""
+        count = 2 if name == "heappush" else 1
+        if not self.arguments(expr, count, count):
+            return UNKNOWN
+        heap, *given = expr.args
+        elem = self._heap_elements(expr, name)
+        self.procedure_position(expr, name, statement, builtin=True)
+        if not self.ghost and not self.is_place(heap):
+            self.report("S415", heap, f"`{name}` changes its first argument, which must be a variable, a field or an element of one")
+        for x in given:
+            self.check(x, elem)
+        result = elem if name == "heappop" else NONE
+        made = ast.Call(ast.Attribute(heap, table.heap_method(name), ast.Load()), given, [])
+        placed(made, expr)
+        self.meant[expr] = made
+        self.expr_types[made] = result
+        return result
+
     def _call_sorted(self, expr: ast.Call) -> Ty:
         if not self.arguments(expr, 1, 1, ("key", "reverse")):
             return UNKNOWN
@@ -2172,6 +2203,10 @@ class Expressions:
         if name == "same":
             if self.arguments(expr, 2, 2):
                 self._equality(expr, expr.args[0], expr.args[1], parts=True)
+            return BOOL
+        if name == "is_heap":
+            if self.arguments(expr, 1, 1):
+                self._heap_elements(expr, name)
             return BOOL
         if not self.arguments(expr, 1, 1):
             return UNKNOWN

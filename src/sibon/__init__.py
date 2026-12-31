@@ -19,7 +19,7 @@ from typing import Annotated, Any, NoReturn, Protocol, cast, overload
 __all__ = [
     "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
     "prove", "reveal", "nonlinear", "compute", "bitvector",
-    "old", "implies", "same", "forall", "exists", "done", "calls", "Call", "trace", "clone",
+    "old", "implies", "same", "is_heap", "forall", "exists", "done", "calls", "Call", "trace", "clone",
     "mutating", "implements", "ghost", "lemma", "trusted", "opaque", "transparent",
 ]
 
@@ -140,6 +140,11 @@ def implies(antecedent: bool, consequent: bool, /) -> bool:
 def same[T](left: T, right: T, /) -> bool:
     """Whether two values are equal, and all dictionaries in them have their keys in the same order. ``==`` ignores that order."""
     _spec_only("same")
+
+
+def is_heap(items: list[Any], /) -> bool:
+    """Whether ``heapq`` can work with the list: ``items[k] <= items[2*k+1]`` and ``items[k] <= items[2*k+2]`` for all ``k``."""
+    _spec_only("is_heap")
 
 
 def forall[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:

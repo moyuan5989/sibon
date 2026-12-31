@@ -21,7 +21,7 @@ from sibon.tool.replay.contract import Contract
 from sibon.tool.replay.failure import Failure
 from sibon.tool.replay.instrument import decorated
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped, Stop, finished
-from sibon.tool.replay.values import Values, capability_of, conforms, record_of, resolved
+from sibon.tool.replay.values import Values, capability_of, conforms, heap_ordered, record_of, resolved
 
 OBJECTS = 50                                    # the last ones after each method are kept, to go on from
 CALLS = 6                                       # to get from one object to the next
@@ -159,7 +159,8 @@ class Histories:
 
     def screened(self, claims: Sequence[str]) -> list[int]:
         """The positions of the claims about `self`, the first argument, that hold for every object that calls made. None hold without an object."""
-        tests = {i: eval(f"lambda self: {claim}", self.program.namespace) for i, claim in enumerate(claims)}
+        names = self.program.namespace | {"is_heap": heap_ordered}      # the program can have another function of that name
+        tests = {i: eval(f"lambda self: {claim}", names) for i, claim in enumerate(claims)}
         seen = 0
         for _ in islice(self.arguments(), SCREENED):
             made = self.made.get(0)

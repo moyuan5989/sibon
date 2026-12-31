@@ -20,7 +20,7 @@ from sibon.tool.surface.plain import init_of, problems_of
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
 from sibon.tool.surface.inherit import classes_of
 from sibon.tool.surface.names import (
-    SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, CONTRACT_CLAUSES,
+    SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, COMMON_WORDS, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
     IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
@@ -158,8 +158,8 @@ class SubsetChecker:
         self.async_functions: set[str] = set()
         self.enum_members: dict[str, list[str]] = {}     # member name -> enum classes that define it
         self.trusted: set[ast.AST] = set()
-        self.words = SPEC_ONLY_FUNCTIONS - {"same"} | {a.name for s in tree.body if isinstance(s, ast.ImportFrom) and s.module == "sibon"
-                                                       for a in s.names if a.name == "same"}         # others may define a function `same`
+        self.words = SPEC_ONLY_FUNCTIONS - COMMON_WORDS | {a.name for s in tree.body if isinstance(s, ast.ImportFrom) and s.module == "sibon"
+                                                           for a in s.names if a.name in COMMON_WORDS}
         self._collect_module()
 
     # --- infrastructure ---------------------------------------------------------------------------

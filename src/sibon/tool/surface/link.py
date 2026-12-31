@@ -15,7 +15,7 @@ from pathlib import Path
 from sibon.tool.diag import Diagnostic
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.surface.blocks import bound_names, parse
-from sibon.tool.surface.names import IMPORT_WHITELIST
+from sibon.tool.surface.names import COMMON_WORDS, IMPORT_WHITELIST
 
 _WORD = re.compile(r"[^\W\d]\w*")
 FOUND = "_found_"                                # the names of invariants that are not in the source start like this
@@ -123,6 +123,11 @@ def _extend(body: list[ast.stmt], addition: ast.ClassDef) -> None:
         assert isinstance(method, ast.FunctionDef) and isinstance(method.decorator_list[0], ast.Name)
         method.decorator_list[0].id = name
         cls.body.append(method)
+        for word in (n for n in ast.walk(method) if isinstance(n, ast.Name) and n.id in COMMON_WORDS):
+            here = f"%{word.id}"                                # the program can use the name for something else
+            if all(a.asname != here for s in body if isinstance(s, ast.ImportFrom) for a in s.names):
+                body.insert(0, ast.fix_missing_locations(ast.copy_location(ast.ImportFrom("sibon", [ast.alias(word.id, here)], 0), body[0])))
+            word.id = here
 
 
 type Packed = tuple[Sequence[tuple[str, str]], Sequence[tuple[int, str, int, int]], Sequence[tuple[str, str, str]]]

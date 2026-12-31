@@ -130,11 +130,13 @@ def path_condition(state: State) -> Term:
 class Write:
     """A variable that gets another value. `field`: in an object, only this field. `call`: only what a function does to its parameter.
     `inside`: only an element of the collection that the variable or the field holds; a dictionary can get a new key.
+    `heap`: only by a function of `heapq`, for which the variable or the field is the heap.
     """
     name: str
     field: str | None = None
     call: tuple[str, int] | None = None
     inside: bool = False
+    heap: bool = False
 
 
 def assigned(block: ir.Block) -> set[str]:
@@ -190,8 +192,10 @@ def _write(place: ir.Place, call: tuple[str, int] | None = None) -> Write:
 
 def _changed(value: ir.Value) -> Iterator[Write]:
     match value:
-        case ir.Op(args=args):
-            yield from (_write(a.place) for a in args if isinstance(a, ir.Use) and a.mode == "mut")
+        case ir.Op(name, args):
+            for place in (a.place for a in args if isinstance(a, ir.Use) and a.mode == "mut"):
+                whole = not place.path or len(place.path) == 1 and isinstance(place.path[0], ir.Field)
+                yield replace(_write(place), heap=whole and name.startswith("list.%"))
         case ir.Call(function, args):
             yield from (_write(a.place, (function, i)) for i, a in enumerate(args) if isinstance(a, ir.Use) and a.mode == "mut")
         case ir.Gather(children):

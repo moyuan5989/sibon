@@ -25,7 +25,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
 from sibon.tool.vc.history import History, handed_on, mentions
-from sibon.tool.vc.state import Exit, Known, Order, State, assigned, path_condition, writes
+from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, path_condition, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
     FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
@@ -1462,6 +1462,8 @@ class Executor:
             return Val(self.is_instance(args[0], op.names), BOOL)
         if op.name == "same":
             return Val(self.values.equal(args[0], args[1], ordered=True), BOOL)
+        if op.name == "is_heap":
+            return Val(self.context.arrows.is_heap(self.indexable(args[0])), BOOL)
         if op.name == "clone":
             self.intact(args[0], span)
         count = len(args) - len(op.names)
@@ -1895,6 +1897,13 @@ class Executor:
                 where = self.position(index, size)
                 rest = theory.without(xs, where) if args else theory.take(xs, where)
                 return Val(theory.at(xs, where), elem) if op.name == "list.pop" else done, Val(rest, base.ty)
+            case "list.%heappush":
+                return done, self.context.arrows.pushed(base, args[0])
+            case "list.%heappop":
+                self.succeeds(num(0) < size, "IndexError", op.asserts, span, text)
+                return Val(theory.at(xs, num(0)), elem), self.context.arrows.popped(base)
+            case "list.%heapify":
+                return done, self.context.arrows.heapified(base)
             case "list.remove":
                 x = self.equal_to(base, args[0])
                 self.succeeds(theory.contains(xs, x), "ValueError", op.asserts, span, text)
@@ -2072,22 +2081,29 @@ class Executor:
                 found[name] = value, names
         return found
 
-    def filled(self, loop: ir.While | ir.For, changed: Iterable[str]) -> list[tuple[Val, Callable[[], Val]]]:
-        """The collections of which a loop changes only elements: what they are before it, and how to find them later."""
-        found: list[tuple[Val, Callable[[], Val]]] = []
+    def filled(self, loop: ir.While | ir.For, changed: Iterable[str]) -> list[Callable[[], Term]]:
+        """What still holds after some rounds for a collection of which a loop changes only elements, or that only functions of `heapq` change."""
+        found: list[Callable[[], Term]] = []
+
+        def note(old: Val, now: Callable[[], Val], own: Sequence[Write]) -> None:
+            if isinstance(old.ty, (DictOf, ListOf)) and all(w.inside for w in own):
+                found.append(lambda: self.still_there(old, now()))
+            elif isinstance(old.ty, ListOf) and all(w.heap for w in own):
+                found.append(lambda: implies(self.context.arrows.is_heap(old), self.context.arrows.is_heap(now())))
+
         done = [w for w in writes((loop,)) if w.name in changed]
         for name in sorted(changed):
             value = self.now.env.get(name)
             mine = [w for w in done if w.name == name]
             if not isinstance(value, Val):
                 continue
-            if isinstance(value.ty, (DictOf, ListOf)) and all(w.inside for w in mine):
-                found.append((value, partial(self.root, name)))
+            if isinstance(value.ty, (DictOf, ListOf)):
+                note(value, partial(self.root, name), mine)
             elif isinstance(value.ty, Record) and all(w.field is not None for w in mine):
                 for field in self.context.module.records[value.ty.name].fields:
                     own = [w for w in mine if w.field == field.name]
-                    if own and isinstance(field.ty, (DictOf, ListOf)) and all(w.inside for w in own):
-                        found.append((self.values.field(value, field.name), partial(self._field_of, name, field.name)))
+                    if own:
+                        note(self.values.field(value, field.name), partial(self._field_of, name, field.name), own)
         return found
 
     def _field_of(self, name: str, field: str) -> Val:
@@ -2135,7 +2151,7 @@ class Executor:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
         self.forget(changed)
         self.assume(*(self.same(old, self.root(n), names) for n, (old, names) in kept.items()))
-        self.assume(*(self.still_there(old, now()) for old, now in filled))
+        self.assume(*(claim() for claim in filled))
         self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
         self.state = at(self.now, "head")
         for invariant in invariants:

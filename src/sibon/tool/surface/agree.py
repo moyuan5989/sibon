@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from sibon.tool.surface.blocks import FunctionNode, contract_block, has_docstring, is_spec_block
+from sibon.tool.surface.names import VOCABULARY
 
 type Problem = tuple[ast.AST, str]
 
@@ -313,6 +314,8 @@ class _Model:
                 direct = isinstance(node.func.value, ast.Name) and method in self.cls.methods
                 if self.changes(method) if direct else method in _MUTATORS:
                     return True
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in VOCABULARY["heapq"] and any(_root(a) == itself for a in node.args[:1]):
+                return True
         return False
 
     # --- what a call returns and changes ------------------------------------------------------------------------
