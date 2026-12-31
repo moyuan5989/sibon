@@ -568,10 +568,10 @@ def _defects() -> dict[str, Callable[[], None]]:
         code.lexicographic = _always
 
     def procedures_change_nothing() -> None:
-        def call(self: Any, *args: Any) -> Any:
+        def call(self: Any, *args: Any, **options: Any) -> Any:
             update, self.update = self.update, _nothing
             try:
-                return original_call(self, *args)
+                return original_call(self, *args, **options)
             finally:
                 self.update = update
         executor.call = call

@@ -8,6 +8,8 @@
 - `sibon check` takes much less time for large files. Queries for the solver are the same as before, but common parts are kept; the search for
   invariants of classes and of loops leaves out what cannot change its result.
 - A function without parameters is run before anything is proved, and its run is its proof, also if a proof would have been possible.
+- A call whose result is not used, such as `gauss(n)` for `def gauss(n: int) -> None`, gives the caller the postconditions of the function. Until now
+  they were ignored unless the function was a `@lemma`, so inductions written without it failed.
 - Fixed a crash for a lambda or a comprehension with a variable that has the name of a class with an `__init__`.
 
 ## 0.2.0a3 (2026-12-29)

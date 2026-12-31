@@ -1022,14 +1022,18 @@ class Executor:
 
     # --- calls --------------------------------------------------------------------------------------------------------------
 
-    def call(self, name: str, args: Sequence[ir.Arg], asserts: bool, span: Span) -> Val:
+    def call(self, name: str, args: Sequence[ir.Arg], asserts: bool, span: Span, unused: bool = False) -> Val:
         fn = self.context.functions[name]
         if self.pure and (fn.procedure or fn.lemma):
             raise Unsupported(f"a call of `{name}` in a definition")
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
         self.admit(fn, given, span)
-        return self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span, follow=self.follows(fn))
+        result = self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span, follow=self.follows(fn))
+        if unused and not fn.procedure and not fn.lemma:            # its axioms need a term with the result
+            for clause in self.context.contract(name).ensures:
+                self.rely(clause, {**given, RESULT: result}, given)
+        return result
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
         """What a caller owes for these arguments."""
@@ -1937,6 +1941,8 @@ class Executor:
 
     def _statement(self, stmt: ir.Statement) -> None:
         match stmt:
+            case ir.Let(None, ir.Call(function, args, asserts), span):
+                self.call(function, args, asserts, span, unused=True)
             case ir.Let(target, value, span, ty):
                 result = self.evaluate(value, ty, span)
                 if target is None:
