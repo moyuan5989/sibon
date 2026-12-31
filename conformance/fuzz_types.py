@@ -289,7 +289,11 @@ def in_child(work: Callable[[], Report]) -> Report:
             signal.setitimer(signal.ITIMER_PROF, PROGRAM_SECONDS)
             sys.stdout = sys.stderr = open(os.devnull, "w")
             warnings.simplefilter("ignore")
-            os.write(writer, json.dumps(work()).encode())
+            try:
+                found = work()
+            except TooSlow:                                         # the alarm came after the call, before it was turned off
+                found = 0, None
+            os.write(writer, json.dumps(found).encode())
             status = 0
         finally:
             os._exit(status)
