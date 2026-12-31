@@ -35,7 +35,7 @@ _GENERATED = re.compile(r"(\w+)%(\w+)%[\w%]+")
 _FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 _LOOPS = ast.For, ast.AsyncFor, ast.While
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "add", "discard", "update", "setdefault",
-                       "popitem", "__delitem__", "difference_update", "intersection_update", "symmetric_difference_update"})
+                       "popitem", "__delitem__", "__setitem__", "difference_update", "intersection_update", "symmetric_difference_update"})
 _OLD, _SAME, _CLONE = "%old", "%same", "%clone"          # words of `sibon`, also where a program uses their names for something else
 
 

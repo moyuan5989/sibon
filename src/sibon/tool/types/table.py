@@ -46,6 +46,7 @@ ITERATOR_METHODS = frozenset({"keys", "values", "items"})
 # Builtin functions of one argument that can be passed as a function value, for arguments on which they cannot fail.
 UNARY = frozenset({"len", "abs", "int", "str"})
 
+_BOUND = Param(union((INT, NONE)))              # of a slice
 _REVERSE = Param(BOOL, name="reverse", optional=True)
 
 
@@ -66,6 +67,8 @@ def _list_methods(ty: ListOf | DequeOf) -> dict[str, Method]:
         "reverse": Method((), NONE, procedure=True),
         "sort": Method((Param(elem, "key", name="key", optional=True), _REVERSE), NONE, procedure=True),
         "copy": Method((), ty, copies=True),
+        "%cut": Method((_BOUND, _BOUND), NONE, procedure=True),                                                         # del xs[a:b]
+        "%paste": Method((Param(elem, "iterable"), _BOUND, _BOUND), NONE, procedure=True, copies=True),                 # xs[a:b] = ys
         "%insort_left": Method((Param(elem),), NONE, procedure=True),
         "%insort_right": Method((Param(elem),), NONE, procedure=True),
         "%heappush": Method((Param(elem),), NONE, procedure=True),

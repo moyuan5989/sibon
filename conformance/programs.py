@@ -346,6 +346,9 @@ class Generator:
                     return [f"{rng.choice(('insort', 'heappush'))}({row}, {self.number(1)})"]
                 if rng.random() < 0.15:
                     return [f"heapify({self.target(ROW)})"]
+                if rng.random() < 0.2:
+                    row, a, b = self.target(ROW), rng.choice(("", "1", "-1", "n")), rng.choice(("", "2", "-1", "n"))
+                    return [f"del {row}[{a}:{b}]" if rng.random() < 0.5 else f"{row}[{a}:{b}] = [{self.number(1)}, {self.number(1)}]"]
                 method = rng.choice(("append({})", "insert(0, {})")).format(self.number(1))
                 if rng.random() < 0.2:
                     row, x = self.target(ROW), self.number(1)

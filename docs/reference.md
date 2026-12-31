@@ -356,7 +356,8 @@ There is no other builtin function or method.
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
   `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
-- `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
+- `list`: `append clear copy count extend index insert pop remove reverse sort`, `del xs[i]`, `del xs[a:b]`, and `xs[a:b] = ys` with immutable elements.
+  `tuple`: `count index`.
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset

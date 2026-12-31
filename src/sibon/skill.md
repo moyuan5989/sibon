@@ -333,7 +333,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
   `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
-- `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
+- `list`: `append clear copy count extend index insert pop remove reverse sort`, `del xs[i]`, `del xs[a:b]`, and `xs[a:b] = ys` with immutable elements. `tuple`: `count index`.
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index, and there are no slices: `list(d)[1:]`. No `maxlen`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
@@ -401,7 +401,6 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | C202 | C | `zip` without `strict=True` | `zip(a, b, strict=True)` | yes |
 | C203 | C | `for`/`while` with `else` | use a flag variable or a helper function |  |
 | C204 | C | chained assignment `a = b = x` | assign each name separately |  |
-| C205 | C | slice assignment | build a new list, or use explicit index writes |  |
 | C206 | C | comparison chain in mixed directions | chain only < and <=, only > and >=, or only ==; split the rest with `and` |  |
 | C207 | C | assignment expression `:=` | assign in a separate statement |  |
 | U001 | U | in the language, but not in this version of the checker | write it as the message says, or keep this part in an ordinary Python module |  |

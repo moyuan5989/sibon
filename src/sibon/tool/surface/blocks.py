@@ -56,7 +56,7 @@ class _Names(ast.NodeTransformer):
 
 
 class _Simpler(ast.NodeTransformer):
-    """`del d[k]` becomes the call that Python makes.
+    """`del d[k]` and `xs[a:b] = ys` become the calls that Python makes.
     A `@classmethod` becomes a `@staticmethod` that names its class, and so does `Self`: no class has subclasses.
     """
 
@@ -64,6 +64,7 @@ class _Simpler(ast.NodeTransformer):
         self.itself = _Names({})                                   # replaces `Self`
         self.has_self = False
         self.lengths: list[FunctionNode] = []                      # `__len__` methods
+        self.items = 0                                             # new elements of a slice that have a name
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
         self.has_self |= node.module == "typing" and any(a.name == "Self" and a.asname is None for a in node.names)
@@ -100,6 +101,27 @@ class _Simpler(ast.NodeTransformer):
                 and owner.id not in names:
             marks[0].id = "staticmethod"
             _Names({params.pop(0).arg: owner}).generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> ast.stmt | list[ast.stmt]:
+        self.generic_visit(node)
+        match node:
+            case ast.Assign([ast.Subscript(row, ast.Slice() as part) as target], value):
+                pass
+            case _:
+                return node
+        before: list[ast.stmt] = []
+        if not isinstance(value, (ast.Name, ast.Constant)) and not isinstance(row, ast.Name):       # Python evaluates it before the list
+            self.items += 1
+            name, x = f"%items{self.items}", "%item"
+            each = ast.comprehension(ast.Name(x, ast.Store()), value, [], 0)
+            before = [ast.Assign([ast.Name(name, ast.Store())], ast.ListComp(ast.Name(x, ast.Load()), [each]))]
+            value = ast.Name(name, ast.Load())
+        change = ast.Expr(ast.Call(ast.Attribute(row, "__setitem__", ast.Load()), [part, value], []))
+        for new in (*before, change):
+            for n in ast.walk(new):
+                if isinstance(n, (ast.expr, ast.stmt)) and not hasattr(n, "lineno"):
+                    ast.copy_location(n, target)
+        return [*before, change]
 
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []

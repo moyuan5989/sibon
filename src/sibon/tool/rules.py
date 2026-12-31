@@ -115,7 +115,6 @@ _ALL: tuple[Rule, ...] = (
     Rule("C202", "C", "`zip` without `strict=True`", "`zip(a, b, strict=True)`", autofix=True),
     Rule("C203", "C", "`for`/`while` with `else`", "use a flag variable or a helper function"),
     Rule("C204", "C", "chained assignment `a = b = x`", "assign each name separately"),
-    Rule("C205", "C", "slice assignment", "build a new list, or use explicit index writes"),
     Rule("C206", "C", "comparison chain in mixed directions",
          "chain only < and <=, only > and >=, or only ==; split the rest with `and`"),
     Rule("C207", "C", "assignment expression `:=`", "assign in a separate statement"),

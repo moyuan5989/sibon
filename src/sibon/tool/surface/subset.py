@@ -511,15 +511,10 @@ class SubsetChecker:
         for target in node.targets:
             if not isinstance(target, ast.Subscript):
                 self.report("S110", target, "`del` breaks definite assignment")
-            elif isinstance(target.slice, ast.Slice):
-                self.report("C205", target, "`del` of a slice")
 
     def visit_Assign(self, node: ast.Assign) -> None:
         if len(node.targets) > 1:
             self.report("C204", node, "chained assignment binds several names to one object")
-        for target in node.targets:
-            if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Slice):
-                self.report("C205", target, "slice assignment")
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         if isinstance(node.op, ast.Div):
@@ -1102,6 +1097,8 @@ class SubsetChecker:
 
     def _check_view_use(self, node: ast.Call) -> None:
         parent = self.parent.get(node)
+        if isinstance(parent, ast.Assign) and isinstance(parent.targets[0], ast.Subscript) and isinstance(parent.targets[0].slice, ast.Slice):
+            return                                                 # `xs[a:b] = reversed(ys)` uses it up
         if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return, ast.NamedExpr,
                                ast.Tuple, ast.List, ast.Set, ast.Dict, ast.arguments)):
             what = self.src.segment(node.func) if isinstance(node.func, ast.Name) else f".{getattr(node.func, 'attr')}()"

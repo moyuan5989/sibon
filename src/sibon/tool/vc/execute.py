@@ -1775,10 +1775,9 @@ class Executor:
         base = self.indexable(sequence) if sequence.ty != STR else sequence
         return Val(self.theory.repeated(base.term, times.term), base.ty)
 
-    def sliced(self, args: Sequence[Val]) -> Val:
-        base = self.indexable(args[0])
-        theory = self.theory
-        length = theory.length(base.term)
+    def bounds(self, xs: Term, start: Val, end: Val) -> tuple[Term, Term]:
+        """Where `xs[start:end]` begins and ends."""
+        length = self.theory.length(xs)
         order = Order(self.now.facts)
 
         def clamp(bound: Val) -> Term:
@@ -1788,17 +1787,17 @@ class Executor:
                 low = ite(compare("<", low, num(0)), num(0), low)
             return low if order.at_most(low, length) else ite(compare("<", length, low), length, low)
 
-        result = base.term
-        high = length
-        if args[2].ty != NONE:
-            high = clamp(args[2])
-            result = theory.take(result, high)
-        if args[1].ty != NONE:
-            low = clamp(args[1])
-            if high != length and not order.at_most(low, high):
-                low = ite(compare("<", high, low), high, low)
-            result = theory.drop(result, low)
-        return Val(result, base.ty)
+        high = length if end.ty == NONE else clamp(end)
+        low = num(0) if start.ty == NONE else clamp(start)
+        if low != num(0) and high != length and not order.at_most(low, high):
+            low = ite(compare("<", high, low), high, low)
+        return low, high
+
+    def sliced(self, args: Sequence[Val]) -> Val:
+        base, theory = self.indexable(args[0]), self.theory
+        low, high = self.bounds(base.term, args[1], args[2])
+        result = base.term if args[2].ty == NONE else theory.take(base.term, high)
+        return Val(result if args[1].ty == NONE else theory.drop(result, low), base.ty)
 
     def shown(self, args: Sequence[Val], asserts: bool, span: Span, text: str, spec: str) -> Val:
         """`str(x)` and f-string fields."""
@@ -1885,7 +1884,7 @@ class Executor:
             case "list.append":
                 return done, Val(theory.append(xs, values.coerce(args[0], elem).term), base.ty)
             case "list.extend" | "iadd":
-                return done, Val(theory.concat(xs, values.coerce(self.indexable(args[0]), base.ty).term), base.ty)
+                return done, Val(theory.concat(xs, values.coerce(self.converted("list", args, base.ty), base.ty).term), base.ty)
             case "list.clear":
                 return done, values.sequence((), base.ty)
             case "list.reverse":
@@ -1908,6 +1907,16 @@ class Executor:
                 x = self.equal_to(base, args[0])
                 self.succeeds(theory.contains(xs, x), "ValueError", op.asserts, span, text)
                 return done, Val(theory.without(xs, theory.first(xs, x)), base.ty)
+            case "list.%cut" | "list.%paste":
+                *given, start, end = args
+                low, high = self.bounds(xs, start, end)
+                front = theory.nil(xs.sort) if start.ty == NONE else theory.take(xs, low)
+                for ys in given:
+                    front = theory.concat(front, values.coerce(self.converted("list", [ys], base.ty), base.ty).term)
+                if end.ty == NONE:
+                    return done, Val(front, base.ty)
+                rest = theory.drop(xs, high)
+                return done, Val(rest if start.ty == NONE and not given else theory.concat(front, rest), base.ty)
             case "list.%insort_left" | "list.%insort_right":
                 where = self.context.arrows.place(base, args[0], op.name == "list.%insort_right")
                 self.assume(num(0) <= where, where <= size)

@@ -447,6 +447,14 @@ class Interpreter:
                 return None, ListValue(xs[::-1])
             case "list.sort":
                 return None, ListValue(self.sort(xs, keywords))
+            case "list.%cut":
+                items = [*xs]
+                del items[args[0]:args[1]]
+                return None, ListValue(tuple(items))
+            case "list.%paste":
+                items = [*xs]
+                items[args[1]:args[2]] = self.sequence(args[0])
+                return None, ListValue(tuple(items))
             case "list.%insort_left" | "list.%insort_right":
                 where = (bisect_left if name == "list.%insort_left" else bisect_right)(cast(Sequence[Any], xs), args[0])
                 return None, ListValue((*xs[:where], args[0], *xs[where:]))

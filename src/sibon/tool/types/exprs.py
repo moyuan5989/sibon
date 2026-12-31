@@ -530,12 +530,39 @@ class Expressions:
             listed = f"; it has {', '.join(known)}" if known else ""
             self.report("S414", expr, f"`{show(base)}` has no operation `{expr.attr}`{listed}")
 
+    def _bounds(self, part: ast.Slice) -> None:
+        for bound in (part.lower, part.upper):
+            if bound is not None:
+                self.check(bound, INT)
+
+    def _change_slice(self, expr: ast.Call, row: ast.expr, part: ast.Slice, base: Ty, statement: bool) -> Ty:
+        """`del xs[a:b]` and `xs[a:b] = ys`: for the later stages, methods of the list."""
+        given, base = expr.args[1:], plain(base)
+        if not isinstance(base, ListOf):
+            if not isinstance(base, Unknown):
+                self.report("S419", row, f"slices of `{show(base)}` cannot change; this is for lists")
+            return NONE
+        self.procedure_position(expr, "a new slice" if given else "del", statement, builtin=True)
+        if not self.is_place(row) and not self.ghost:
+            self.report("S415", row, "a slice can change only in a variable, a field or an element of one")
+        self._bounds(part)
+        name = "%paste" if given else "%cut"
+        if given:
+            self.require_copyable(expr, base)
+            method = table.methods(base)[name]
+            self._method_arguments(ast.copy_location(ast.Call(row, given, []), expr), replace(method, params=method.params[:1]))
+        bounds = [b if b is not None else ast.Constant(None) for b in (part.lower, part.upper)]
+        self.expr_types |= {b: NONE for b in bounds if is_none(b)}
+        made = ast.Call(ast.Attribute(row, name, ast.Load()), [*given, *bounds], [])
+        placed(made, expr)
+        self.meant[expr] = made
+        self.expr_types[made] = NONE
+        return NONE
+
     def _subscript(self, expr: ast.Subscript) -> Ty:
         base = plain(self.infer(expr.value))
         if isinstance(expr.slice, ast.Slice):
-            for bound in (expr.slice.lower, expr.slice.upper):
-                if bound is not None:
-                    self.check(bound, INT)
+            self._bounds(expr.slice)
             if isinstance(base, (DictOf, MapView, TupleFix)) or not (isinstance(base, SeqView) or base == STR
                                                                      or isinstance(base, (ListOf, TupleOf, Unknown))):
                 advice = "; annotate the variable as `tuple[T, ...]` to have a sequence" if isinstance(base, TupleFix) else \
@@ -1749,6 +1776,8 @@ class Expressions:
         base = self.infer(func.value)
         if (own := self.methods_of(base).get(func.attr)) is not None:
             return self._own_method(expr, func, own, statement)
+        if expr.args and isinstance(expr.args[0], ast.Slice):
+            return self._change_slice(expr, func.value, expr.args[0], base, statement)
         if isinstance(base, Cap) and func.attr in self.module.capabilities[base.name].methods:
             return self.call_function(expr, self.module.capabilities[base.name].methods[func.attr], statement, receiver=func.value)
         if self.each_has(base, func.attr):
