@@ -30,6 +30,8 @@
   a dictionary with one value changed in place, can be compared with a comprehension that builds the same.
 - `[x for x in xs if x not in done]` is the same list for the checker as with `ys[:n]` in place of `done`, if the two are known to be equal. Proofs about code
   that filters by a slice are much faster.
+- `x in (2, True)` for an `int`, and other searches among values that are equal only for Python, are error S411, and `set[int] | frozenset[int]` is S405.
+  Proofs told `1` from `True`, so they could say that such a value was not found.
 - Fixed a crash for a lambda or a comprehension with a variable that has the name of a class with an `__init__`.
 - Fixed the key of `d.setdefault(self.size, []).append(x)`: if it was a property that the new row changes, proofs evaluated it a second time.
 

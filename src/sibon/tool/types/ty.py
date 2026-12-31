@@ -216,6 +216,18 @@ def runtime_class(ty: Ty) -> str:
             return "?"
 
 
+_EQUAL_ACROSS = ({"int", "bool"}, {"set", "frozenset"}, {"list", "deque"})
+
+
+def confusable(a: Ty, b: Ty) -> bool:
+    """Whether a value of one type can equal one of the other for Python and not for a proof, or the other way round, as `1 == True` and `[] == deque()`."""
+    a, b = plain(a), plain(b)
+    if same(a, b) or NONE in (a, b) or isinstance(a, TupleFix) and isinstance(b, TupleFix) and len(a.items) != len(b.items):
+        return False
+    one, other = runtime_class(a), runtime_class(b)
+    return one == other or {one, other} in _EQUAL_ACROSS or Var in (type(a), type(b))
+
+
 def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
     """Two members that `isinstance` cannot tell apart, if there are any (S405)."""
     seen: dict[str, Ty] = {}
@@ -226,7 +238,7 @@ def indistinguishable(parts: Iterable[Ty]) -> tuple[Ty, Ty] | None:
         other = next((t for t in seen.values() if t != NONE and (isinstance(t, Var) or isinstance(part, Var))), None)
         if other is not None and part != NONE:
             return other, part
-        clash = seen.get(name) or seen.get({"int": "bool", "bool": "int"}.get(name, ""))
+        clash = seen.get(name) or next((seen[n] for n in seen if {n, name} in _EQUAL_ACROSS), None)
         if clash is not None:
             return clash, part
         seen[name] = part

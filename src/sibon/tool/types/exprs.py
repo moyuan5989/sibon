@@ -23,7 +23,7 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DequeOf, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
-    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, element, factory, fits_argument, has_equality, instance_name, is_ordered,
+    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, confusable, element, factory, fits_argument, has_equality, instance_name, is_ordered,
     is_subtype, is_value, members, parameters, plain, runtime_class, same, show, substitute, unfilled, union, without,
 )
 
@@ -1001,6 +1001,8 @@ class Expressions:
             self.report("S411", node, f"`{name}` has an `__init__` and no equality, so `in` would look for the same object")
         elif not has_equality(left) or (not is_subtype(left, elem) and not is_subtype(elem, left)):
             self.report("S411", node, f"`{show(left)}` can never be an element of a container of `{show(elem)}`")
+        elif (pair := next(((a, b) for a in members(left) for b in members(elem) if confusable(a, b)), None)) is not None:
+            self.report("S411", node, f"`in` would also compare `{show(pair[0])}` with `{show(pair[1])}`; test for elements of one type")
         elif hashed and not is_value(left):
             self.report("S411", node, f"a `{show(left)}` may be mutable, and looking up a mutable value as a key fails")
 

@@ -961,7 +961,8 @@ class Collector:
             return UNKNOWN, False
         if clash is not None:
             first, second = clash
-            reason = "bool is a subclass of int" if {runtime_class(first), runtime_class(second)} == {"int", "bool"} \
+            classes = {runtime_class(first), runtime_class(second)}
+            reason = "bool is a subclass of int" if classes == {"int", "bool"} else "`{1} == frozenset({1})`" if classes == {"set", "frozenset"} \
                 else f"`{show(first if isinstance(first, Var) else second)}` can stand for any type" if Var in (type(first), type(second)) \
                 else f"both are `{runtime_class(first)}` objects"
             self.report("S405", ann, f"`{show(first)}` and `{show(second)}` cannot be told apart at run time: {reason}")
