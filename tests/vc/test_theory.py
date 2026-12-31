@@ -1,5 +1,6 @@
 """Every axiom holds for Python values, whatever the operations return outside their domain."""
 import random
+from collections import Counter
 
 import pytest
 
@@ -149,9 +150,25 @@ def everyday(rows: tuple[tuple[int, ...], ...], s: str, words: list[str], a: int
     return sum(c) + d + e if f else sum(x * y * z for x, y, z in zip(range(0, a, 2), range(0, a, 2), range(0, a, 2), strict=True))
 '''
 
+# Each search brings axioms about each comprehension, so these are on their own.
+CHOICES = '''\
+# sibon: 2027
+from bisect import bisect_left, bisect_right
 
-def axioms() -> tuple[Context, list[Axiom]]:
-    src = SourceFile("program.py", PROGRAM)
+
+def chosen(xs: list[int], pairs: list[tuple[int, str]], d: dict[str, int], s: str, x: int, y: int) -> int:
+    a = [v for v in xs if x < v <= y]
+    b = [name for t, name in pairs if t < x] + [name for t, name in pairs if t != y]
+    c = sorted([(-v, name) for name, v in d.items()])
+    e = sorted([v + x for v in xs if v != y])
+    rows = bisect_left(c, (x,)) + bisect_right(c, (x,)) + bisect_left(pairs, (y, s)) + bisect_right(pairs, (x,))
+    f = [c for c in s if c != "a"] + [c for c in s if c < "b"]
+    return len(a) + len(b) + rows + bisect_left(e, x) + bisect_right(xs, x) + len(f) + sum(v * 2 for v in xs)
+'''
+
+
+def axioms(program: str) -> tuple[Context, list[Axiom]]:
+    src = SourceFile("program.py", program)
     typed = check_types(src)
     assert not typed.diagnostics
     context = Context(src, typed)
@@ -161,11 +178,27 @@ def axioms() -> tuple[Context, list[Axiom]]:
     return context, context.theory.axioms
 
 
-CONTEXT, AXIOMS = axioms()
+CONTEXT, AXIOMS = axioms(PROGRAM)
+CHOSEN, MORE = axioms(CHOICES)
+
+
+def cases(context: Context, found: list[Axiom], most: int) -> list[tuple[Context, Axiom]]:
+    """The first ones of each kind: a program with many comprehensions has the same rules for each of them."""
+    kinds: Counter[str] = Counter()
+    kept: list[tuple[Context, Axiom]] = []
+    for axiom in found:
+        kind = axiom.label.partition(" ")[0]
+        kinds[kind] += 1
+        if kinds[kind] <= most:
+            kept.append((context, axiom))
+    return kept
+
+
+CASES = cases(CONTEXT, AXIOMS, 45) + cases(CHOSEN, MORE, 25)
 
 
 def test_the_program_uses_every_kind_of_axiom() -> None:
-    labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
+    labels = {a.label.partition(".")[0].partition(" ")[0] for _, a in CASES}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
             "at_filled", "sum_filled", "count_filled", "sum_repeated", "order_sorted", "in_order", "bisect_left", "bisect_right", "insert_bisect_right", "heap_first", "heappush_count", "heappop_left", "heapify_heap", "heappop_sorted", "sorted", "permutation_sorted_up", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
@@ -173,16 +206,16 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
             "find_end", "rfind_start", "rfind_end", "count_missing", "rsplit_some", "rsplit_missing", "split_count", "partition_whole", "rpartition_whole",
             "ljust_length", "rjust_length", "center_length", "zfill_length", "isascii_empty", "isdecimal_empty", "isnumeric_empty", "isidentifier_empty",
-            "join_append", "isdigit_empty", "none", "update", "sum_update", "there_first", "before_first", "append_first", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
+            "join_append", "isdigit_empty", "none", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 
-@pytest.mark.parametrize("axiom", AXIOMS, ids=lambda a: a.label)
-def test_axiom(axiom: Axiom) -> None:
+@pytest.mark.parametrize(("context", "axiom"), CASES, ids=[a.label for _, a in CASES])
+def test_axiom(context: Context, axiom: Axiom) -> None:
     formula = axiom.formula
     body = formula.args[0] if formula.kind == "forall" else formula
     relevant = 0
     for seed in range(2000):
-        model = Model(CONTEXT, random.Random(seed))
+        model = Model(context, random.Random(seed))
         for _ in range(20 if formula.kind == "forall" else 1):
             env = {v: model.rng.choice(INTEGERS) if v.sort == "Int" else model.sample(v.sort) for v in formula.bound}
             assert model.run(body, env), f"{axiom.label}: {body} with {env}"

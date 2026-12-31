@@ -16,6 +16,10 @@
   to be sorted to the same list, as before for numbers and texts.
 - The checker knows what becomes of `[(-points, name) for name, points in scores.items()]`, also with an `if` and also sorted, when a key goes or gets another
   value. So it proves that a sorted list kept beside a dictionary still agrees with it.
+- Comprehensions with conditions are compared element by element, without a lemma: `[x for x in xs if not x < 1]` with `[x for x in xs if x > 0]`,
+  `sum(0 if x.paid else x.price for x in xs)` with `sum(x.price for x in xs if not x.paid)`, and what a condition chooses plus what it leaves out with the whole.
+- In a sorted list `[x for x in xs if low <= x < high]` is `xs[bisect_left(xs, low):bisect_left(xs, high)]`, and `bisect_left(sorted(xs), low)` is how many
+  elements of `xs` are less than `low`.
 - `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.
 - `out.append(xs.pop())`, `n - xs.pop()`: a statement can read variables before a call that changes something. This was error S416.
 - `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a

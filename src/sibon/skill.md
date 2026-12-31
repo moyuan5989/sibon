@@ -133,7 +133,6 @@ When a goal stays open, look for these first:
 - Write what does not change in terms of `old(...)`, also inside comprehensions, and not in terms of the new value.
 - After a change of an object, its invariants are proved in the order of the text, and each can use the ones above it. But each
   has to be defined for every object: write `0 <= self.i < len(self.xs) and self.xs[self.i] == 0` in one method.
-- A sum over something that does not occur is 0 only by induction: use a lemma that takes one element off the end.
 
 ## Contracts
 

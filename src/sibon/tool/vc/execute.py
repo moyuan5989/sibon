@@ -1669,7 +1669,7 @@ class Executor:
                 return Val(theory.length(self.indexable(args[0]).term), INT)
             case "bisect_left" | "bisect_right":
                 base = self.indexable(args[0])
-                place = self.context.arrows.place(base, args[1], op.name == "bisect_right")
+                place = self.context.place(base, args[1], op.name == "bisect_right")
                 self.assume(num(0) <= place, place <= theory.length(base.term))
                 return Val(place, INT)
             case "sum":
@@ -1922,7 +1922,7 @@ class Executor:
                 rest = theory.drop(xs, high)
                 return done, Val(rest if start.ty == NONE and not given else theory.concat(front, rest), base.ty)
             case "list.%insort_left" | "list.%insort_right":
-                where = self.context.arrows.place(base, args[0], op.name == "list.%insort_right")
+                where = self.context.place(base, args[0], op.name == "list.%insort_right")
                 self.assume(num(0) <= where, where <= size)
                 front = theory.append(theory.take(xs, where), values.coerce(args[0], elem).term)
                 return done, Val(theory.concat(front, theory.drop(xs, where)), base.ty)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Literal
 
 from sibon.tool.bir import ir
@@ -13,7 +12,8 @@ from sibon.tool.surface.blocks import body_after_docstring
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import INT as INTEGER
-from sibon.tool.types.ty import ListOf, Record, Ty
+from sibon.tool.types.ty import ListOf, Record, Ty, begins, element
+from sibon.tool.vc.choices import Choices, Image, Search
 from sibon.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from sibon.tool.vc.execute import Executor
 from sibon.tool.vc.history import History, histories
@@ -29,15 +29,6 @@ from sibon.tool.vc.values import Val, Values
 
 MODULE = "<module>"
 PATTERNS = 4                                    # for the induction hypothesis of a lemma
-
-
-@dataclass(frozen=True, slots=True)
-class Image:
-    """The function `[part for x in source if condition]` or `{part: part for ...}` of the source and the captured values."""
-    x: Term
-    condition: Term
-    parts: tuple[Term, ...]
-    captured: tuple[Term, ...]
 
 
 def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
@@ -75,6 +66,7 @@ class Context:
         self._ordered: set[tuple[str, str]] = set()
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
+        self.choices = Choices(self.arrows, self.images, self.image)
 
     def restart(self) -> None:
         """Number the constants of the next function from 1, so that its queries do not depend on the ones before it.
@@ -466,7 +458,17 @@ class Context:
             define(name, source.sort, sort, self.images[name])
             if parts == [element] and condition != TRUE and source.sort == sort:
                 theory.commute(name, tuple(captured.values()), sort, sorts=False)
+        if len(parts) == 1:
+            self.choices.comprehension(name)
         return theory.call(name, source, *captured)
+
+    def place(self, row: Val, x: Val, after: bool) -> Term:
+        """`bisect_right(row, x)` if `after`, and `bisect_left(row, x)`."""
+        found, elem = self.arrows.place(row, x, after), element(row.ty)
+        assert elem is not None
+        wanted = Val(var("wanted", found.args[1].sort), x.ty if begins(x.ty, elem) else elem)
+        self.choices.search(Search(found.op, row.term.sort, elem, wanted, after))
+        return found
 
     def keeps_order(self, name: str, table: str, pairs: bool) -> None:
         """`{k: e for k, v in d.items() if p}` has its keys in the order of `d`, so its columns are comprehensions over those of `d`."""

@@ -346,6 +346,12 @@ class Model:
                 return s.index(x)
             case "cut", [tuple(s), int(i)] if 0 <= i < len(s):
                 return s[:i] + s[i + 1:]
+            case "origin", _:                       # says which lists to compare, and nothing about them
+                return 0
+            case "chosen", [tuple(marks), tuple(s), _]:
+                return tuple(x for m, x in zip(marks, s, strict=False) if m)
+            case "marked", [tuple(marks), _]:
+                return sum(m is True for m in marks)
             case "count", [tuple(s), x]:
                 return s.count(x)
             case "reversed", [tuple(s)]:
@@ -365,7 +371,7 @@ class Model:
                 if isinstance(x, tuple) and x and isinstance(x[0], str) and s and isinstance(s[0], tuple) and x[0] != s[0][0]:               # the first elements of a longer tuple
                     s, x = tuple(y[1:] for y in s if isinstance(y, tuple)), x[1:]
                 return (bisect_left if name == "bisect_left" else bisect_right)(cast(Sequence[Any], s), x)
-            case "sum", [tuple(s)]:
+            case "sum" | "total", [tuple(s), *_]:
                 return sum(x for x in s if isinstance(x, int))
             case "min" | "max", [tuple(s)] if s:
                 numbers = [x for x in s if isinstance(x, int)]
