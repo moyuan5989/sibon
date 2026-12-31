@@ -16,7 +16,8 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, uses, value_of, var,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, substitute, uses, value_of,
+    var, variables,
 )
 
 TEXT = "Str"
@@ -557,6 +558,35 @@ class Theory:
         table = first.args[0]
         keys, values = self.on("keys", table), self.on("values", table)
         return (table, keys, values) if s in (keys, values) or s.op.startswith("zip<") and s.args == (keys, values) else None
+
+    def columns_at(self, columns: tuple[Term, Term, Term], raw: Term, x: Term) -> tuple[Term, Term]:
+        """The key and the value that belong to an element of the keys or of the items of a dictionary."""
+        return (x, self.on("get", columns[0], x)) if raw == columns[1] else (self.part(x, 0), self.part(x, 1))
+
+    def by_columns(self, raw: Term, x: Term, terms: Sequence[Term]) -> tuple[Term, Term, Sequence[Term]]:
+        """The same comprehension over the columns of a dictionary that it uses: the keys, the values, or both.
+
+        `[v for k, v in d.items() if k]` and `[d[k] for k in d if k]` become one term, and `sum(d[k] for k in d)` is `sum(d.values())`.
+        """
+        whole, *length = raw.args if raw.op.startswith("take.") else (raw,)
+        columns = self.columns_of(whole)
+        if columns is None or whole == columns[2]:
+            return raw, x, terms
+        _, keys, values = columns
+        paired = self.paired(keys, values)
+        key, value = self.columns_at(columns, whole, x)
+        one, other = var(f"{x.op}.key", key.sort), var(f"{x.op}.value", value.sort)
+        found = [substitute(t, {value: other, key: one}) for t in terms]
+        used = {v for t in found for v in variables(t)}
+        if x in used:                                           # the pair as a whole
+            return raw, x, terms
+        if one not in used or other not in used:
+            source, element_ = (keys, one) if other not in used else (values, other)
+        else:
+            source, element_ = paired, var(x.op, self.elements[paired.sort])
+            parts = {one: self.part(element_, 0), other: self.part(element_, 1)}
+            found = [substitute(t, parts) for t in found]
+        return self.take(source, *length) if length else source, element_, found
 
     def paired(self, first: Term, second: Term) -> Term:
         """`zip(first, second)` for sequences of equal length."""

@@ -71,6 +71,7 @@ class Context:
         self._changes: dict[str, tuple[frozenset[str], ...]] = {}
         self._histories: dict[str, Mapping[str, History]] = {}
         self.images: dict[str, Image] = {}
+        self._ordered: set[tuple[str, str]] = set()
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
 
@@ -463,6 +464,21 @@ class Context:
             define = self._list_axioms if len(parts) == 1 else self._dict_axioms
             define(name, source.sort, sort, self.images[name])
         return theory.call(name, source, *captured)
+
+    def keeps_order(self, name: str, table: str, pairs: bool) -> None:
+        """`{k: e for k, v in d.items() if p}` has its keys in the order of `d`, so its columns are comprehensions over those of `d`."""
+        if (name, table) in self._ordered:
+            return
+        self._ordered.add((name, table))
+        theory, function, d = self.theory, self.images[name], var("d", table)
+        keys, values = theory.on("keys", d), theory.on("values", d)
+        source = theory.paired(keys, values) if pairs else keys
+        whole = theory.call(name, source, *function.captured)
+        for column, part in zip(("keys", "values"), function.parts, strict=True):
+            term = theory.on(column, whole)
+            raw, x, (condition, item) = theory.by_columns(source, function.x, (function.condition, part))
+            listed = raw if condition == TRUE and item == x else self.image(raw, x, condition, (item,), term.sort)
+            theory.axiom(f"{column}_in_order {name} {table}", [d, *function.captured], eq(term, listed), term)
 
     def _list_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
         theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured
