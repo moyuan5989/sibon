@@ -7,7 +7,7 @@ from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
-from sibon.tool.diag import Diagnostic, Edit, Fix
+from sibon.tool.diag import Diagnostic, Fix
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.agree import complete
 from sibon.tool.surface.inherit import is_family
@@ -21,6 +21,7 @@ from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
 from sibon.tool.types.escapes import Exits, Handlers, escapes
+from sibon.tool.types.starts import ROUNDS, Starts, empty_variables
 from sibon.tool.types.symbols import (
     Collector, EnumInfo, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
 )
@@ -182,8 +183,10 @@ def _declared(fn: Function) -> Iterator[str]:
 
 
 class Checker(Expressions):
-    def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter) -> None:
+    def __init__(self, src: SourceFile, collector: Collector, reporter: Reporter, trial: Starts | None = None) -> None:
         super().__init__(src, collector, reporter)
+        self.trial = trial
+        self.starts = trial or self.starts
         self.loops: list[_Loop] = []
         self.local_types: dict[str, dict[str, Ty]] = {}
         self.with_defaults: set[ast.stmt] = set()               # statements that follow the steps which add their defaults
@@ -322,11 +325,34 @@ class Checker(Expressions):
             return
         self.ghost = fn.ghost or fn.invariant
         self.old_allowed = fn.lemma
+        if self.trial is None:
+            self.starts = self._start_types(fn, body)
         falls_through = self.block(body)
         self._check_capabilities(fn)
         if falls_through and fn.result not in (NONE, UNKNOWN):
             last = body[-1] if body else fn.node
             self.report("S421", last, f"`{fn.node.name}` can reach its end without returning a `{show(fn.result)}`")
+
+    def _start_types(self, fn: Function, body: Sequence[ast.stmt]) -> Starts:
+        """The types of the variables that start empty, by trials that report nothing and leave nothing behind."""
+        shapes = empty_variables(body, lambda value: is_none(value) or is_empty(value))
+        known: dict[str, Ty] = {}
+        module, made = self.module, len(self.annotations.made)
+        for _ in range(ROUNDS):
+            if len(known) == len(shapes):
+                break
+            functions, records = dict(module.functions), dict(module.records)
+            trial = Checker(self.src, self.annotations, self.reporter, Starts(shapes, known))
+            with self.reporter.captured():
+                trial._check_function(replace(fn, node=copy.deepcopy(fn.node)))
+            for now, before in ((module.functions, functions), (module.records, records)):
+                for name in now.keys() - before.keys():
+                    del now[name]
+            del self.annotations.made[made:]
+            if not (found := trial.starts.found()):
+                break
+            known |= found
+        return Starts({}, known)
 
     def _check_capabilities(self, fn: Function) -> None:
         """A capability is always the parameter that it came in with, so every call says which one it goes to."""
@@ -775,6 +801,8 @@ class Checker(Expressions):
         elif isinstance(target, ast.Name):
             self._assign_name(target, value)
         else:
+            if self.starts.shapes:
+                self.starts.holds(target, self.infer(value), self.infer)
             with self.reporter.captured(), self.under(self.state):
                 want = self._store_type(target)
             self.check(value, want)
@@ -816,30 +844,21 @@ class Checker(Expressions):
         if name == "_":
             self._value(value, None)
             return
-        declared = self.declared.get(name)
-        if declared is None and _is_empty_display(value):
-            self._bind_empty(target, value)
-            return
+        declared = self._declared_type(name)
+        if self.starts.is_open(target):
+            if not is_empty(value):
+                self.starts.holds(target, self.infer(value), self.infer)
+            declared = self.declared[name] = UNKNOWN
         ty = self._value(value, declared)
         if declared is None:
             self._declare(target, ty, value)
         self._bind(name, ty if declared is None else self._assigned_type(value, declared))
 
-    def _bind_empty(self, target: ast.Name, value: ast.expr) -> None:
-        """`out = []` needs an annotation. If the function returns `out`, that is its return annotation."""
-        returned = any(isinstance(n, ast.Return) and isinstance(n.value, ast.Name) and n.value.id == target.id
-                       for n in ast.walk(self.node))
-        fix = None
-        ty: Ty = UNKNOWN
-        shape = {"List": ListOf, "Dict": DictOf, "Tuple": TupleOf}[type(value).__name__]
-        if returned and self.node.returns is not None and isinstance(self.result, shape):
-            _, end = self.src.node_range(target)
-            annotation = self.text(self.node.returns)
-            fix = Fix(f"annotate `{target.id}` with the return type", (Edit(end, end, f": {annotation}"),))
-            ty = self.result
-        self._empty(value, fix)
-        self.declared[target.id] = ty
-        self._bind(target.id, ty)
+    def _declared_type(self, name: str) -> Ty | None:
+        """The type of a variable, and None before its first assignment."""
+        if name not in self.declared and name in self.starts.known:
+            self.declared[name] = self.starts.known[name]
+        return self.declared.get(name)
 
     def _assigned_type(self, value: ast.expr, declared: Ty) -> Ty:
         """What is known about a union variable right after an assignment."""
@@ -911,7 +930,9 @@ class Checker(Expressions):
             types: list[Ty] = []
             for t, v in zip(targets, value.elts, strict=True):
                 with self.reporter.captured(), self.under(self.state):
-                    want = self.declared.get(t.id) if isinstance(t, ast.Name) else self._store_type(t)
+                    want = self._declared_type(t.id) if isinstance(t, ast.Name) else self._store_type(t)
+                    if self.starts.shapes and not is_empty(v):
+                        self.starts.holds(t, self.infer(v), self.infer)
                 if want is None:
                     types.append(self.infer(v))
                 else:
@@ -947,6 +968,8 @@ class Checker(Expressions):
                 if t.id == "_":
                     continue
                 self.expr_types[t] = part
+                if self.starts.is_open(t):
+                    self.starts.holds(t, part, self.infer)
                 want = self.declared.setdefault(t.id, part)
                 self._bind(t.id, want)
             else:
@@ -973,6 +996,8 @@ class Checker(Expressions):
 
     def _augmented_assign(self, stmt: ast.AugAssign) -> None:
         target, value = stmt.target, stmt.value
+        if self.starts.shapes:
+            self.starts.grows(target, value, self.infer, self.iterable)
         accepted = self._store_type(target) if not isinstance(target, ast.Name) else UNKNOWN
         current = accepted if isinstance(target, ast.Subscript) else self.infer(target)
         if isinstance(target, ast.Subscript) and isinstance(base := plain(self.infer(target.value)), DictOf) and base.filling:
@@ -1333,10 +1358,6 @@ class Checker(Expressions):
                 continue
             parts[name] = self.pattern(part, types[name], names)
         return Built(("record", ty.name), tuple(parts.get(f.name, WILD) for f in fields))
-
-
-def _is_empty_display(expr: ast.expr) -> bool:
-    return (isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts) or (isinstance(expr, ast.Dict) and not expr.keys)
 
 
 def _may_match(pattern: Pattern, member: Ty, subject: Ty) -> bool:

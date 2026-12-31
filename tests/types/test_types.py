@@ -637,7 +637,6 @@ FIXES: list[tuple[str, str, str]] = [
     ("optional record", "def f(c: Circle | None) -> int:\n    if SPEC:\n        requires(c)\n    return 0", "requires(c is not None)"),
     ("bool as a number", "def f(a: int, b: int) -> int:\n    return (a > b) - (a < b)", "return (int(a > b)) - (int(a < b))"),
     ("count", "def f(xs: list[int]) -> int:\n    return sum(x > 0 for x in xs)", "return sum(int(x > 0) for x in xs)"),
-    ("returned list", "def f() -> list[int]:\n    out = []\n    out.append(1)\n    return out", "out: list[int] = []"),
 ]
 
 

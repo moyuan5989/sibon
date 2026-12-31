@@ -56,8 +56,10 @@ These are for parameters only:
 | `Sequence[T]`, `Mapping[K, V]` | reads a list or tuple, or a dict |
 | `Callable[[A, B], R]` | calls the argument |
 
-Every parameter, result and field has an annotation. A local variable needs one only if its first value does not
-determine the type: `xs: list[int] = []`. A name keeps one type.
+Every parameter and result has an annotation, and so has a field of a data class. A local variable gets its type from its
+first value. If that is `[]`, `{}`, `set()` or `None`, the type is what the function does with the variable: `out = []` with
+`out.append(1)` is a `list[int]`, and `best = None` with `best = x` an `int | None`. If the uses do not show one type, the
+variable needs an annotation: `xs: list[int] = []`. A name keeps one type.
 
 `defaultdict` from `collections` needs an annotation, and its default is `0`, `""`, `False` or an empty container:
 
@@ -152,7 +154,7 @@ class Account:
 
 - Every way through `__init__` has to give every field a value. The invariants have to hold at its end.
 - A field needs an annotation, there or in the body of the class, unless its value shows the type: a parameter, a literal, a
-  comparison, `len(...)`, `int(...)`, `str(...)`, `Account(...)`, or a `clone(...)` of a parameter.
+  comparison, `len(...)`, `Account(...)`, arithmetic, or a list, tuple, set, `sorted(...)` or copy of such values: `[0] * size`.
 - Until `__init__` ends there is no object: it can use the fields that have a value, but not call a method or pass `self` on.
 - Callers know only the contract. Its `ensures` is about `self`, and `old(self.x)` has no meaning.
 - Python would compare such objects by identity, so `==`, `in`, `list.index` and `replace` are rejected for them and for

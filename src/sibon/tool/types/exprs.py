@@ -17,6 +17,7 @@ from sibon.tool.surface.names import BUILTIN_NAMES, CHANGING, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.escapes import Caught, Exits, Tries
+from sibon.tool.types.starts import Starts
 from sibon.tool.types.symbols import (
     LONGEST_INSTANCE, UNSUPPORTED_TYPES, Collector, Function, Message, ParamInfo, RecordInfo, Reporter, calls_info, defaults_of,
     field_defaults, int_literal, record_of_calls, unfit,
@@ -99,6 +100,7 @@ class Expressions:
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
         self.instances: list[tuple[ast.AST, Function, list[Message]]] = []      # calls, and instances to check
         self.misfits: list[tuple[ast.AST, str, str]] = []                       # calls, and what is wrong with the instance
+        self.starts = Starts({}, {})                                # variables that start empty
         self.enter_function("<module>", ())
 
     def enter_function(self, name: str, params: Sequence[ParamInfo], local_names: frozenset[str] = frozenset()) -> None:
@@ -321,12 +323,12 @@ class Expressions:
                 self.report("S410", expr, f"`{self.text(expr)}` is not a value of the subset")
         return UNKNOWN
 
-    def _empty(self, expr: ast.expr, fix: Fix | None = None) -> Ty:
+    def _empty(self, expr: ast.expr) -> Ty:
         text = self.text(expr)
         example = {"[]": "list[int]", "{}": "dict[str, int]", "set()": "set[int]", "frozenset()": "frozenset[int]", "deque()": "deque[int]"}.get(
             text, "tuple[int, ...]")
         self.report("C408", expr, f"the element type of `{text}` is not known here; annotate the variable, such as "
-                                  f"`xs: {example} = {text}`", fix)
+                                  f"`xs: {example} = {text}`")
         return UNKNOWN
 
     def _conditional(self, expr: ast.IfExp) -> Ty:
@@ -1095,6 +1097,8 @@ class Expressions:
 
     def check(self, expr: ast.expr, want: Ty) -> None:
         """`expr` must have type `want`. Displays and conditionals take their type from `want`."""
+        if isinstance(expr, ast.Name) and self.starts.is_open(expr):
+            self.starts.wants(expr.id, want)
         if self._check_shape(expr, want):
             self.expr_types[expr] = want
         else:
@@ -1297,8 +1301,6 @@ class Expressions:
             if isinstance(source.func, ast.Name) and source.func.id != "range":
                 self.report("S410", source, f"`{source.func.id}(...)` cannot be reversed; reverse a list")
             return self.iterable(source)
-        if plain(self.infer(source)) == STR:
-            self.report("S410", source, "`reversed` on `str` is not in the subset; use a loop over indices")
         return self.iterable(source)
 
     def elements(self, expr: ast.expr, want: Ty | None = None, ordered: bool = True) -> Ty:
@@ -1583,6 +1585,8 @@ class Expressions:
 
     def _argument(self, arg: ast.expr, param: ParamInfo) -> None:
         want = param.ty
+        if isinstance(arg, ast.Name) and self.starts.is_open(arg):
+            self.starts.wants(arg.id, want)
         if param.mode == "mut":
             self._mutable_argument(arg, want)
         elif isinstance(want, Fn):
@@ -1773,6 +1777,8 @@ class Expressions:
             if ty != UNKNOWN:
                 self._iterator_as_value(expr)
             return UNKNOWN
+        if self.starts.shapes:
+            self.starts.called(func.value, func.attr, expr.args, self.infer, self.iterable)
         base = self.infer(func.value)
         if (own := self.methods_of(base).get(func.attr)) is not None:
             return self._own_method(expr, func, own, statement)
@@ -2041,6 +2047,8 @@ class Expressions:
         if not self.arguments(expr, count, count):
             return UNKNOWN
         row, *given = expr.args
+        if self.starts.shapes:
+            self.starts.called(row, CHANGING[name], given, self.infer, self.iterable)
         elem = self._ordered_elements(expr, name, "put `int`, `str` or fixed tuples of them into the list, such as `(priority, number)`")
         self.procedure_position(expr, name, statement, builtin=True)
         if not self.ghost and not self.is_place(row):

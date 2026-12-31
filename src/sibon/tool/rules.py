@@ -138,7 +138,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("S408", "S", "annotation uses a name before it has a value",
          "add `from __future__ import annotations` before the other imports", autofix=True),
     Rule("C408", "C", "the type of an empty or None value is not known", "annotate the variable: "
-         "`xs: list[int] = []`", autofix=True, stage="types"),
+         "`xs: list[int] = []`", stage="types"),
     Rule("C409", "C", "value computed and not used", "remove it, or assign it to `_`", stage="types"),
     Rule("S410", "S", "type mismatch", "convert the value explicitly, or narrow it with `is not None`, "
          "`isinstance` or `match`", autofix=True, stage="types"),

@@ -62,14 +62,78 @@ def _types(node: ast.ClassDef, init: ast.FunctionDef, itself: str) -> dict[str, 
         found[name] = found[name] or stmt.annotation
     for assigned in (s for s in ast.walk(init) if isinstance(s, ast.Assign) and _is_field(s.targets[0], itself)):
         name = cast(ast.Attribute, assigned.targets[0]).attr
-        found[name] = found[name] or _type_of(assigned.value, params)
+        found[name] = found[name] or _type_of(assigned.value, {**params, **{f"{itself}.{n}": t for n, t in found.items()}})
     return found
 
 
+def _one(types: Sequence[ast.expr | None]) -> ast.expr | None:
+    """The type that all of some have."""
+    return types[0] if types and types[0] is not None and len({t and ast.dump(t) for t in types}) == 1 else None
+
+
+def _generic(name: str, *args: ast.expr | None) -> ast.expr | None:
+    known = [a for a in args if a is not None]
+    if len(known) < len(args):
+        return None
+    return ast.Subscript(ast.Name(name, ast.Load()), known[0] if len(known) == 1 else ast.Tuple(known, ast.Load()), ast.Load())
+
+
+def _elements(values: ast.expr, known: dict[str, ast.expr | None]) -> ast.expr | None:
+    """The type of the elements of `values`."""
+    match values:
+        case ast.Call(ast.Name("range")):
+            return ast.Name("int", ast.Load())
+        case ast.Call(ast.Name("reversed"), [of]):
+            return _elements(of, known)
+        case ast.List(items) | ast.Set(items):
+            return _one([_type_of(v, known) for v in items])
+        case _:
+            pass
+    match _type_of(values, known):
+        case ast.Name("str") as text:
+            return text
+        case ast.Subscript(ast.Name(cls), elem) if cls not in ("tuple", "dict", "Mapping", "defaultdict"):
+            return elem
+        case ast.Subscript(ast.Name("tuple"), ast.Tuple([elem, ast.Constant(value)])) if value is ...:
+            return elem
+        case _:
+            return None
+
+
 def _type_of(value: ast.expr, params: dict[str, ast.expr | None]) -> ast.expr | None:
-    """The type of a value that shows it: a parameter, a literal, a test, `len(...)`, an object of a class, or a copy."""
+    """The type of a value that shows it, such as a parameter, a literal, a test, `len(...)`, an object of a class, or a copy. `params`: known names."""
+    found = _shown(value, params)
+    if found is not None:
+        for node in ast.walk(found := copy.deepcopy(found)):
+            if isinstance(node, ast.expr) and not hasattr(node, "lineno"):
+                ast.copy_location(node, value)
+    return found
+
+
+def _shown(value: ast.expr, params: dict[str, ast.expr | None]) -> ast.expr | None:
     name: str | None = None
     match value:
+        case ast.Attribute(ast.Name(itself), field) if f"{itself}.{field}" in params:
+            return params[f"{itself}.{field}"]
+        case ast.List([_, *_]) | ast.Set([_, *_]):
+            return _generic("list" if isinstance(value, ast.List) else "set", _elements(value, params))
+        case ast.Tuple([_, _, *_] as items):
+            return _generic("tuple", *(_type_of(v, params) for v in items))
+        case ast.Dict([_, *_] as keys, values):
+            return _generic("dict", _one([k and _type_of(k, params) for k in keys]), _one([_type_of(v, params) for v in values]))
+        case ast.BinOp(ast.List() as items, ast.Mult(), _) | ast.BinOp(_, ast.Mult(), ast.List() as items):
+            return _type_of(items, params)
+        case ast.BinOp(left, ast.Add() | ast.Sub() | ast.Mult() | ast.FloorDiv() | ast.Mod(), right):
+            both = _one([_type_of(left, params), _type_of(right, params)])
+            return both if isinstance(both, ast.Name) and both.id in ("int", "str") else None
+        case ast.IfExp(_, one, other):
+            return _one([_type_of(one, params), _type_of(other, params)])
+        case ast.Call(ast.Name("list" | "sorted" | "set" | "frozenset" | "deque" as cls), [of, *_]):
+            return _generic("list" if cls == "sorted" else cls, _elements(of, params))
+        case ast.Call(ast.Name("tuple"), [of]) if (elem := _elements(of, params)) is not None:
+            return _generic("tuple", elem, ast.Constant(...))
+        case ast.Call(ast.Attribute(original, "copy"), []):
+            return _type_of(original, params)
         case ast.Name(param) if param in params:
             known = params[param]
             owned = isinstance(known, ast.Subscript) and isinstance(known.value, ast.Name) and known.value.id == "Own"

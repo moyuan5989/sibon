@@ -291,7 +291,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 ## Types in short
 
 - Values: `int`, `bool`, `str`, `None`, `tuple[T, ...]`, `tuple[A, B]`, `list[T]`, `dict[K, V]`, data
-  classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field.
+  classes, enums, and unions whose members differ at run time. Annotate every parameter, result and field. A variable that starts
+  as `[]`, `{}`, `set()` or `None` gets its type from what the function does with it.
 - `counts: defaultdict[str, int] = defaultdict(int)`: always annotated. `d[k]` adds a missing key, so it stands only where Python
   evaluates it first (`n += d[k]`, `d[k].append(x)`); elsewhere `d.get(k, 0)`. Return `dict(d)`.
 - `@dataclass(frozen=True)` is a value: change it with `replace(p, x=1)`. `@dataclass` can be
@@ -412,7 +413,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S406 | S | parameter-only type used elsewhere | Mut, Own, Sequence, Mapping and Callable belong at the outermost level of a parameter annotation; copy a Sequence with tuple(xs) to keep it |  |
 | S407 | S | dictionary key, set element or field of a frozen class with a mutable type | use a tuple instead of a list, a dict's items as a tuple of pairs, or a class that is not frozen |  |
 | S408 | S | annotation uses a name before it has a value | add `from __future__ import annotations` before the other imports | yes |
-| C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` | yes |
+| C408 | C | the type of an empty or None value is not known | annotate the variable: `xs: list[int] = []` |  |
 | C409 | C | value computed and not used | remove it, or assign it to `_` |  |
 | S410 | S | type mismatch | convert the value explicitly, or narrow it with `is not None`, `isinstance` or `match` | yes |
 | S411 | S | `==` or `in` between values that are not comparable | compare values of one type; compare Sequences with `tuple(a) == tuple(b)` |  |
