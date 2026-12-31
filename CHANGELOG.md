@@ -4,6 +4,8 @@
 
 - `@implements(Queue)` on a class proves that it behaves like `Queue`, a simpler class with the same public methods: the same exceptions, results and
   objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
+- `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a
+  search finds what is there, and that what stands before and after the place fits.
 - `xs == sorted(xs)`, also with a `key`, is now "every two elements are in order" for the checker. Loops and methods that keep a list in order are proved faster,
   and without a second statement of the order with indexes.
 - `same(a, b)` in specifications: equal, with the keys of all dictionaries in the same order.

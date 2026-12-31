@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
+from sibon.tool.types import ty as types
 from sibon.tool.types.ty import Fn, Ty
 from sibon.tool.vc.terms import INT, Term, and_, captures, eq, implies, not_, num, or_, quantify, substitute, var
 from sibon.tool.vc.theory import TEXT, Theory
@@ -97,6 +98,32 @@ class Functions:
             theory.axiom(f"element_{name}", [f, t], or_((eq(theory.length(t), num(0)), first)), best)
             theory.axiom(f"bound_{name}", [f, t, i], implies(inside, not_(better(there, best))), (best, there))
         return theory.call(name, key.term, s)
+
+    def place(self, row: Val, x: Val, after: bool) -> Term:
+        """`bisect_right(row, x)` if `after`, and `bisect_left(row, x)`.
+
+        What is said holds also for a sequence that is not in order. It says where the search ends: between two neighbours that `x` fits between.
+        """
+        theory, values, elem = self.theory, self.values, types.element(row.ty)
+        assert elem is not None
+        x = values.coerce(x, elem)
+        name = f"bisect_{'right' if after else 'left'}.{row.term.sort}"
+        if name not in theory.functions:
+            theory.declare(name, (row.term.sort, x.term.sort), INT)
+            s, y = var("s", row.term.sort), Val(var("x", x.term.sort), elem)
+            found, size = theory.call(name, s, y.term), theory.length(s)
+            before, here = Val(theory.at(s, found - 1), elem), Val(theory.at(s, found), elem)
+            theory.axiom(name, [s, y.term], and_((num(0) <= found, found <= size, implies(num(0) < found, values.less(before, y, not after)),
+                                                 implies(found < size, values.less(y, here, after)))), found)
+            if after:                                           # one more element is sorted into the others behind its equals
+                def arranged(t: Term) -> Term:
+                    return theory.sorted(t) if theory.elements[s.sort] in (INT, TEXT) else self.sorted(t, self.identity(elem), False)
+
+                rest, longer = arranged(s), arranged(theory.append(s, y.term))
+                at = theory.call(name, rest, y.term)
+                put = theory.concat(theory.append(theory.take(rest, at), y.term), theory.drop(rest, at))
+                theory.axiom(f"insert_{name}", [s, y.term], eq(longer, put), (longer, at))
+        return theory.call(name, row.term, x.term)
 
     def identity(self, ty: Ty) -> Val:
         x = var("a.0", self.theory.sort(ty))

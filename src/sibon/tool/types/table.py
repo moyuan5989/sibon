@@ -37,7 +37,7 @@ class Method:
 FUNCTIONS = frozenset({
     "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
-    "replace",
+    "replace", "bisect", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right",
 })
 ITERATOR_FUNCTIONS = frozenset({"range", "enumerate", "zip", "reversed"})
 ITERATOR_METHODS = frozenset({"keys", "values", "items"})

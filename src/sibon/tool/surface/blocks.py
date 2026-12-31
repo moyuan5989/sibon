@@ -13,6 +13,8 @@ from sibon.tool.surface.names import CONTRACT_CLAUSES, LOOP_CLAUSES
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 type LoopNode = ast.For | ast.While
 
+# What finds the place for each function that inserts.
+_PLACES = {"insort": "bisect_right", "insort_right": "bisect_right", "insort_left": "bisect_left"}
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
@@ -56,17 +58,22 @@ class _Names(ast.NodeTransformer):
 
 
 class _Simpler(ast.NodeTransformer):
-    """`del d[k]` becomes the call that Python makes. A `@classmethod` becomes a `@staticmethod` that names its class, and so
-    does `Self`: no class has subclasses.
+    """`del d[k]` becomes the call that Python makes, and `insort(xs, x)` an `insert` at the place that `bisect_right` finds.
+    A `@classmethod` becomes a `@staticmethod` that names its class, and so does `Self`: no class has subclasses.
     """
 
     def __init__(self) -> None:
         self.itself = _Names({})                                   # replaces `Self`
         self.has_self = False
         self.lengths: list[FunctionNode] = []                      # `__len__` methods
+        self.inserting: dict[str, str] = {}                        # the names of `insort` and the like, and what finds the place
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
         self.has_self |= node.module == "typing" and any(a.name == "Self" and a.asname is None for a in node.names)
+        if node.module == "bisect" and node.level == 0:
+            found = {a.asname or a.name: _PLACES[a.name] for a in node.names if a.name in _PLACES}
+            node.names += [ast.copy_location(ast.alias(n, f"%{n}"), node) for n in sorted({*found.values()} - {*self.inserting.values()})]
+            self.inserting |= found
         return node
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
@@ -100,6 +107,27 @@ class _Simpler(ast.NodeTransformer):
                 and owner.id not in names:
             marks[0].id = "staticmethod"
             _Names({params.pop(0).arg: owner}).generic_visit(node)
+
+    def visit_Expr(self, node: ast.Expr) -> ast.stmt:
+        self.generic_visit(node)
+        match node.value:
+            case ast.Call(ast.Name(name), [row, item], []) if name in self.inserting:
+                pass
+            case _:
+                return node
+        match row:
+            case ast.Call(ast.Attribute(table, "setdefault"), [key, _], []):
+                same: ast.expr = ast.copy_location(ast.Subscript(table, key, ast.Load()), row)
+            case _:
+                same = row
+        if any(isinstance(n, ast.Call) for n in ast.walk(same)):
+            return node
+        call = node.value
+        finds = ast.copy_location(ast.Name(f"%{self.inserting[name]}", ast.Load()), call)
+        place = ast.copy_location(ast.Call(finds, [copy.deepcopy(same), copy.deepcopy(item)], []), call)
+        method = ast.copy_location(ast.Attribute(row, "insert", ast.Load()), call)
+        node.value = ast.copy_location(ast.Call(method, [place, item], []), call)
+        return node
 
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []

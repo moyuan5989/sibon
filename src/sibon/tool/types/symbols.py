@@ -445,7 +445,7 @@ class Collector:
         name = stmt.module or ""
         if name == "__future__":
             return ()
-        known = name in ("typing", "dataclasses", "enum", "collections", "collections.abc", "abc", "annotated_types", "sibon", "sibon.aio")
+        known = name in ("typing", "dataclasses", "enum", "bisect", "collections", "collections.abc", "abc", "annotated_types", "sibon", "sibon.aio")
         if not known:
             self.reporter.later(stmt, f"names from the module `{name}`", "import a library in the body of a `@trusted` function")
         for alias in stmt.names:

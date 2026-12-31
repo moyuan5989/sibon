@@ -697,7 +697,8 @@ class Checker(Expressions):
 
     def _is_pure_builtin(self, expr: ast.Call) -> bool:
         if isinstance(expr.func, ast.Name):
-            return self.is_builtin(expr.func.id)
+            name = expr.func.id
+            return self.is_builtin(name) and not self.module.vocabulary.get(name, name).startswith("insort")
         if not isinstance(expr.func, ast.Attribute):
             return False
         method = table.methods(self.expr_types.get(expr.func.value, UNKNOWN)).get(expr.func.attr)

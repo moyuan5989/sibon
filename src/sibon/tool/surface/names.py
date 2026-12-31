@@ -8,7 +8,7 @@ import sys
 EDITION = "2027"
 
 # Modules a Sibon module may import, besides other Sibon modules.
-IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "collections", "collections.abc", "abc", "annotated_types"})
+IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "bisect", "collections", "collections.abc", "abc", "annotated_types"})
 
 # What the sibon package exports. `None` means "not written yet".
 SIBON_EXPORTS: dict[str, frozenset[str] | None] = {
@@ -46,6 +46,7 @@ VOCABULARY: dict[str, frozenset[str]] = {
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
     "typing": frozenset({"Annotated", "Literal", "NewType", "Optional", "Protocol", "Self", "Union", "assert_never", "override"}),
     "collections": frozenset({"defaultdict"}),
+    "bisect": frozenset({"bisect_left", "bisect_right", "insort"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
     "abc": frozenset({"ABC", "abstractmethod"}),
     "annotated_types": frozenset({"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen"}),

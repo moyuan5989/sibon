@@ -14,6 +14,7 @@ from logic import INTEGERS, Model
 PROGRAM = '''\
 # sibon: 2027
 from __future__ import annotations
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -91,6 +92,14 @@ def functions(f: Callable[[int], int], g: Callable[[Item], tuple[int, str]], ite
     return c if a or b else f(k)
 
 
+def places(xs: Mut[list[int]], names: list[str], pairs: Mut[list[tuple[int, str]]], x: int, name: str) -> int:
+    insort(xs, x)
+    insort(pairs, (x, name))
+    if sorted(xs + [x]) == xs or pairs == sorted(pairs) or sorted(pairs + [(x, name)]) == pairs:
+        return bisect_left(names, name)
+    return bisect_right(names, name) + bisect_left(pairs, (x, name))
+
+
 @dataclass(frozen=True, slots=True)
 class Tree:
     names: frozenset[str]
@@ -136,7 +145,7 @@ CONTEXT, AXIOMS = axioms()
 def test_the_program_uses_every_kind_of_axiom() -> None:
     labels = {a.label.partition(".")[0].partition(" ")[0] for a in AXIOMS}
     assert {"at_append", "sum_nonneg", "code_point", "literal", "digits_injective", "number_digits", "at_range", "at_zip<Seq<Int>,Seq<Int>>",
-            "at_filled", "sum_filled", "count_filled", "sum_repeated", "order_sorted", "in_order", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
+            "at_filled", "sum_filled", "count_filled", "sum_repeated", "order_sorted", "in_order", "bisect_left", "bisect_right", "insert_bisect_right", "min", "max", "take", "origin", "kept", "division", "division_near", "count_take_step", "count_drop_step", "keys_set", "sum_same", "merged_set",
             "in_differ", "card_union", "repeated", "distinct", "listed_at", "total_add", "rising", "result", "order_sorted_up", "order_sorted_down", "element_min_by", "element_max_by", "bound_min_by", "size_natural", "size_element", "size_last", "size_first", "size_drop",
             "size_made", "size_parts", "sum_first", "append_flat", "origin_flat", "item_flat", "bits_either_order", "bits_natural", "bits_negative",
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",

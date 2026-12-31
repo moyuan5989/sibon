@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import operator
 import random
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from sibon.tool.vc.module import Context
 from sibon.tool.vc.sizes import varies
@@ -349,6 +350,8 @@ class Model:
                 return s[::-1]
             case "sorted", [tuple(s)]:
                 return tuple(sorted(s, key=lambda x: (0, x) if isinstance(x, int) else (1, x)))
+            case "bisect_left" | "bisect_right", [tuple(s), x]:
+                return (bisect_left if name == "bisect_left" else bisect_right)(cast(Sequence[Any], s), x)
             case "sum", [tuple(s)]:
                 return sum(x for x in s if isinstance(x, int))
             case "min" | "max", [tuple(s)] if s:

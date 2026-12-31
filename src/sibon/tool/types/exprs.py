@@ -1900,6 +1900,31 @@ class Expressions:
                 self.check(arg, INT)
         return TupleFix((INT, INT))
 
+    def _call_bisect(self, expr: ast.Call) -> Ty:
+        """The place of a value in a sequence that is in order. In one that is not, the result still depends only on the arguments."""
+        if self.arguments(expr, 2, 2):
+            row = plain(self.infer(expr.args[0]))
+            elem = element(row) if isinstance(row, (ListOf, TupleOf, SeqView)) else None
+            if elem is None:
+                if not isinstance(row, Unknown):
+                    self.report("S410", expr.args[0], f"`{self.text(expr.func)}` needs a list or a tuple, not `{show(row)}`")
+                self.infer(expr.args[1])
+                return INT
+            self._require_ordered(expr, elem)
+            self.check(expr.args[1], elem)
+        return INT
+
+    _call_bisect_left = _call_bisect_right = _call_bisect
+
+    def _call_insort(self, expr: ast.Call) -> Ty:
+        """As a statement with two arguments, it is an `insert` by now."""
+        if self.arguments(expr, 2, 2):
+            self.report("S416", expr, f"`{self.text(expr.func)}` is a statement of its own, and its first argument a variable, a field or an element "
+                                      f"such as `self.rows[key]`")
+        return NONE
+
+    _call_insort_left = _call_insort_right = _call_insort
+
     def _call_min(self, expr: ast.Call) -> Ty:
         return self._extremum(expr)
 

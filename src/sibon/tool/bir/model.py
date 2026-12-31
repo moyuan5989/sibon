@@ -6,6 +6,7 @@ CPython on a program is evidence that the program has none.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -635,6 +636,10 @@ class Interpreter:
                 return len(a.entries) if isinstance(a, DictValue) else len(self.sequence(a))
             case "min" | "max":
                 return self.extremum(name, args, keywords)
+            case "bisect_left":
+                return bisect_left(cast(Sequence[Any], tuple(self.sequence(a))), b)
+            case "bisect_right":
+                return bisect_right(cast(Sequence[Any], tuple(self.sequence(a))), b)
             case "sum":
                 total = b if b is not None else keywords.get("start", 0)
                 for x in self.sequence(a):

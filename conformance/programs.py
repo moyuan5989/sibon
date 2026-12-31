@@ -16,6 +16,7 @@ MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL, CRATE)
 
 HEADER = """\
 # sibon: 2027
+from bisect import bisect_left, bisect_right, insort
 from collections import defaultdict
 from collections.abc import Callable
 from sibon import Mut, Own, clone
@@ -150,6 +151,7 @@ class Generator:
             options += [
                 lambda: f"{self.number(depth + 1)} + {self.number(depth + 1)}",
                 lambda: f"total({self.place(GRID)})",
+                lambda: f"{rng.choice(('bisect_left', 'bisect_right'))}({self.place(ROW)}, {self.number(depth + 1)})",
                 lambda: f"apply({self.function(depth)}, {self.number(depth + 1)})",
                 lambda: f"sum({self.number(depth + 1)} for _ in {self.place(ROW)})",
             ]
@@ -325,6 +327,9 @@ class Generator:
             case 4:
                 return [f"{self.target(GRID)}.append({self.value(ROW)})"]
             case 5 | 6:
+                if rng.random() < 0.2:
+                    row = rng.choice((self.target(ROW), f"{self.target(TABLE)}.setdefault({self.number(1)}, [])"))
+                    return [f"insort({row}, {self.number(1)})"]
                 method = rng.choice(("append({})", "insert(0, {})")).format(self.number(1))
                 if rng.random() < 0.2:
                     row, x = self.target(ROW), self.number(1)

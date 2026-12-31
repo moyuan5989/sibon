@@ -634,6 +634,8 @@ class Lowerer:
         return self.operation(name, ir.Use(ir.Place(values), "move", self.span(expr)))
 
     def builtin_call(self, expr: ast.Call, name: str) -> ir.Value:
+        if name == "bisect":
+            name = "bisect_right"
         if name == "implies":
             return self.implication(*expr.args)
         if name in ("forall", "exists"):

@@ -1661,6 +1661,11 @@ class Executor:
                 if isinstance(args[0].ty, SetOf):
                     return Val(theory.on("card", args[0].term), INT)
                 return Val(theory.length(self.indexable(args[0]).term), INT)
+            case "bisect_left" | "bisect_right":
+                base = self.indexable(args[0])
+                place = self.context.arrows.place(base, args[1], op.name == "bisect_right")
+                self.assume(num(0) <= place, place <= theory.length(base.term))
+                return Val(place, INT)
             case "sum":
                 total = theory.on("sum", values.coerce(self.indexable(args[0]), TupleOf(INT)).term)
                 start = args[1] if len(args) > 1 else keywords.get("start")

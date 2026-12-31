@@ -330,7 +330,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
-  `clone` and `trace` from `sibon`.
+  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `clone` and `trace` from `sibon`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset

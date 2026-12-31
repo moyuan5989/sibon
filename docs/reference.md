@@ -350,7 +350,7 @@ There is no other builtin function or method.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
-  `clone` and `trace` from `sibon`.
+  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
@@ -360,7 +360,42 @@ There is no other builtin function or method.
   islower isnumeric isspace isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
 
-The searches take an optional start and end. `splitlines` takes no argument. The fill of `ljust`, `rjust` and `center` has to
+`bisect_left(xs, x)` and the others take a list or a tuple and a value, without `lo`, `hi` and `key`. State that the list is in order
+as `xs == sorted(xs)`:
+
+```python
+# sibon: 2027
+from bisect import bisect_right, insort
+
+from sibon import SPEC, ensures, invariant, mutating
+
+
+class Prices:
+    """What something costs, from each day on."""
+
+    def __init__(self) -> None:
+        self.days: list[int] = []
+        self.prices: dict[int, int] = {}
+
+    @invariant
+    def in_order(self) -> bool:
+        return self.days == sorted(self.days) and all(day in self.prices for day in self.days)
+
+    @mutating
+    def change(self, day: int, price: int) -> None:
+        if day not in self.prices:
+            insort(self.days, day)
+        self.prices[day] = price
+
+    def on(self, day: int) -> int | None:
+        """The price that was set last."""
+        if SPEC:
+            ensures(lambda r: r is not None or all(d > day for d in self.days))
+        i = bisect_right(self.days, day)
+        return self.prices[self.days[i - 1]] if i > 0 else None
+```
+
+The other searches take an optional start and end. `splitlines` takes no argument. The fill of `ljust`, `rjust` and `center` has to
 be one character, and that needs a proof.
 
 An f-string field can have a format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:_x}"`, `f"{name:·^10.5}"`. It is literal, with fill,
