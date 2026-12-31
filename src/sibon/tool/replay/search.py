@@ -158,8 +158,9 @@ class Search:
 
     def _small(self) -> Iterator[Sequence[Any]]:
         """Arguments by their total size, so that the first ones that fail are among the smallest."""
-        for size in range(LARGEST if self.hints else 1):
-            yield from self.values.together(self.hints, size)
+        with self.values.patient():
+            for size in range(LARGEST if self.hints else 1):
+                yield from self.values.together(self.hints, size)
 
     def _random(self) -> Iterator[Sequence[Any]]:
         rng = random.Random(SEED)

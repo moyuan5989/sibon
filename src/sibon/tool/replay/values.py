@@ -9,7 +9,8 @@ import random
 import types
 import typing
 from collections import defaultdict, deque
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ MORE_LETTERS = "ab0 éß²İ"                       # `ß` and `İ` become longe
 DEPTH = 6                                       # of random values
 TRIES = 50                                      # to make a random object that satisfies its invariants
 SMALL, KNOWN = 8, 100                           # the sizes that are searched for such objects, and how many are enough
+PATIENCE = 50_000                               # how many small objects can break their invariants before there are no more of them
 ATTEMPTS, ATTEMPTS_INSIDE = 60, 12              # values for a quantifier over a type, and for one inside another
 ALL_ATTEMPTS = 1500                             # for one with all that are inside it
 PARTS = 400                                     # of a random value, with the ones that were given up
@@ -483,6 +485,16 @@ class Values:
         self.parts = 0
         self.present: Mapping[type, Sequence[Any]] | None = None        # what other arguments contain, for values that have to fit them
         self._known: dict[Any, tuple[Any, ...]] = {}
+        self._left: int | None = None                           # of the patience
+
+    @contextmanager
+    def patient(self) -> Generator[None]:
+        """Almost no object can satisfy invariants that relate fields: then the small ones end early, not after minutes."""
+        before, self._left = self._left, PATIENCE
+        try:
+            yield
+        finally:
+            self._left = before
 
     # --- by size ------------------------------------------------------------------------------------------
 
@@ -521,7 +533,7 @@ class Values:
                 record, hints = _record(hint)
                 objects = (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1))
                 own = invariants(record)
-                yield from (v for v in objects if all(_satisfied(i, v) for i in own)) if own else objects
+                yield from self._valid(objects, own) if own else objects
         elif isinstance(hint, enum.EnumType):
             yield from hint if size == 0 else ()
         elif is_capability(hint):
@@ -541,9 +553,18 @@ class Values:
         else:
             raise NoValues(str(hint))
 
+    def _valid(self, objects: Iterator[Any], own: Sequence[Callable[[Any], bool]]) -> Iterator[Any]:
+        while self._left != 0 and (value := next(objects, None)) is not None:
+            if all(_satisfied(i, value) for i in own):
+                yield value
+            elif self._left is not None:
+                self._left -= 1
+
     def _smallest(self, hint: Any) -> tuple[Any, ...]:
         """Some objects that satisfy their invariants, for when chance does not find any."""
-        if hint not in self._known:
+        if hint in self._known:
+            return self._known[hint]
+        with self.patient():
             self._known[hint] = tuple(itertools.islice((v for size in range(SMALL) for v in self.of_size(hint, size)), KNOWN))
         return self._known[hint]
 

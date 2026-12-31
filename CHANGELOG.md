@@ -33,6 +33,7 @@
 - `sibon check` and `sibon test` show errors that calls lead to before everything else, and only name the functions with other open goals until
   these errors are fixed. `sibon test` prints one line for all functions whose runs have nothing special.
 - A counterexample for a private function no longer counts as such an error: its callers may exclude it, and their own runs show if they do not.
+- Counterexamples are found for more classes with invariants that relate their fields. The search could spend all its time on small objects that break them.
 - A function that only computes something from `self` is unfolded without a new proof of the invariants of `self`. Proofs with `@implements` need this for each method.
 - `sibon check` takes much less time for large files. Queries for the solver are the same as before, but common parts are kept; the search for
   invariants of classes and of loops leaves out what cannot change its result.
