@@ -98,7 +98,7 @@ def places(xs: Mut[list[int]], names: list[str], pairs: Mut[list[tuple[int, str]
     insort(pairs, (x, name))
     if sorted(xs + [x]) == xs or pairs == sorted(pairs) or sorted(pairs + [(x, name)]) == pairs:
         return bisect_left(names, name)
-    return bisect_right(names, name) + bisect_left(pairs, (x, name))
+    return bisect_right(names, name) + bisect_left(pairs, (x, name)) + bisect_left(pairs, (x,)) - bisect_right(pairs, (x,))
 
 
 def heaps(xs: Mut[list[int]], jobs: Mut[list[tuple[int, str]]], x: int, name: str) -> int:

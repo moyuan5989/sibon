@@ -66,6 +66,16 @@ def test_search(finds: str, verdict: str) -> None:
     assert verdicts(function("xs: tuple[int, ...], x: int", "xs == tuple(sorted(xs))", ["lambda r: r == (x in xs)"], body, "bool")) == {"f": verdict}
 
 
+@pytest.mark.parametrize(("finds", "low", "high", "verdict"), [("bisect_left", "<", ">=", "proved"), ("bisect_right", "<", ">=", "proved"),
+                                                            ("bisect_right", "<=", ">", "refuted")])
+def test_the_first_elements_of_a_tuple(finds: str, low: str, high: str, verdict: str) -> None:
+    """`(3,)` comes before every `(3, name)`."""
+    claims = [f"lambda r: all(row[0] {low} x for row in rows[:r]) and all(row[0] {high} x for row in rows[r:])"]
+    assert verdicts(function("rows: list[tuple[int, str]], x: int", "rows == sorted(rows)", claims, f"return {finds}(rows, (x,))", "int")) == {"f": verdict}
+    claims = ["lambda r: r == (x <= y)"]
+    assert verdicts(function("x: int, y: int, s: str", "True", claims, "return (x,) < (y, s) and not (y, s) <= (x,)", "bool")) == {"f": "proved"}
+
+
 def test_the_place_in_a_list_that_is_in_no_order() -> None:
     """Python looks at some elements only, and what it finds fits between its neighbours."""
     claims = ["lambda r: 0 <= r <= len(xs)", "lambda r: r == 0 or xs[r - 1] <= x", "lambda r: r == len(xs) or x < xs[r]"]

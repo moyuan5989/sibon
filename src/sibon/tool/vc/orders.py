@@ -116,16 +116,17 @@ class Functions:
         """
         theory, values, elem = self.theory, self.values, types.element(row.ty)
         assert elem is not None
-        x = values.coerce(x, elem)
-        name = f"bisect_{'right' if after else 'left'}.{row.term.sort}"
+        whole = not types.begins(x.ty, elem)                        # and not the first elements of a tuple
+        x = values.coerce(x, elem) if whole else x
+        name = f"bisect_{'right' if after else 'left'}.{row.term.sort}{'' if whole else f'.{x.term.sort}'}"
         if name not in theory.functions:
             theory.declare(name, (row.term.sort, x.term.sort), INT)
-            s, y = var("s", row.term.sort), Val(var("x", x.term.sort), elem)
+            s, y = var("s", row.term.sort), Val(var("x", x.term.sort), x.ty)
             found, size = theory.call(name, s, y.term), theory.length(s)
             before, here = Val(theory.at(s, found - 1), elem), Val(theory.at(s, found), elem)
             theory.axiom(name, [s, y.term], and_((num(0) <= found, found <= size, implies(num(0) < found, values.less(before, y, not after)),
                                                  implies(found < size, values.less(y, here, after)))), found)
-            if after:                                           # one more element is sorted into the others behind its equals
+            if after and whole:                                 # one more element is sorted into the others behind its equals
                 rest, longer = self.arranged(s, elem), self.arranged(theory.append(s, y.term), elem)
                 at = theory.call(name, rest, y.term)
                 put = theory.concat(theory.append(theory.take(rest, at), y.term), theory.drop(rest, at))

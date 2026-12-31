@@ -23,7 +23,7 @@ from sibon.tool.types.symbols import (
 )
 from sibon.tool.types.ty import (
     BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DequeOf, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
-    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, confusable, element, factory, fits_argument, has_equality, instance_name, is_ordered,
+    Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, begins, confusable, element, factory, fits_argument, has_equality, instance_name, is_ordered,
     is_subtype, is_value, members, parameters, plain, runtime_class, same, show, substitute, unfilled, union, without,
 )
 
@@ -1052,7 +1052,7 @@ class Expressions:
             return
         if isinstance(a, SetOf) and same(a, b):                             # subset
             return
-        if not same(a, b) or not is_ordered(a):
+        if not (same(a, b) and is_ordered(a) or begins(a, b) or begins(b, a)):
             advice = "; test `is not None` first" if NONE in (*members(a), *members(b)) else ""
             self.report("S412", node, f"`<` and `>` are not defined on `{show(a)}` and `{show(b)}`; both sides must be "
                                       f"`int`, `str` or the same fixed tuple of them{advice}")
@@ -1955,7 +1955,8 @@ class Expressions:
                 self.infer(expr.args[1])
                 return INT
             self._require_ordered(expr, elem)
-            self.check(expr.args[1], elem)
+            if not (isinstance(elem, TupleFix) and begins(self.infer(expr.args[1]), elem)):
+                self.check(expr.args[1], elem)
         return INT
 
     _call_bisect_left = _call_bisect_right = _call_bisect

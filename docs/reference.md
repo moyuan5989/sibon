@@ -346,6 +346,7 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
 - `assert` is executed by Python, and has to be proved.
 - `zip` needs `strict=True`. Loops have no `else`. The only slice with a step is `[::-1]`, a reversed copy.
   Like other slices it requires immutable elements.
+- `<` compares two tuples of the same types, or a tuple with a longer one that begins with the same types: `(day,) < (day, name)`.
 - The order of a set does not exist: loop over `sorted(s)`.
 
 ## Operations
@@ -366,8 +367,9 @@ There is no other builtin function or method.
   islower isnumeric isspace isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
 
-`bisect_left(xs, x)` and the others take a list or a tuple and a value, without `lo`, `hi` and `key`. State that the list is in order
-as `xs == sorted(xs)`:
+`bisect_left(xs, x)` and the others take a list or a tuple and a value, without `lo`, `hi` and `key`. In a list of
+tuples the value can be the first part of one: `bisect_left(rows, (day,))` is where the rows of `day` begin. State that
+the list is in order as `xs == sorted(xs)`:
 
 ```python
 # sibon: 2027

@@ -271,6 +271,9 @@ class Values:
             raise Unsupported(f"comparing values of type `{show(ty)}`, which contain dictionaries")
 
     def less(self, a: Val, b: Val, strict: bool) -> Term:
+        if isinstance(a.ty, TupleFix) and isinstance(b.ty, TupleFix) and len(a.ty.items) != len(b.ty.items):
+            sizes = len(a.ty.items), len(b.ty.items)
+            return self._before(a, b, min(sizes), truth(sizes[0] < sizes[1]))
         want = joined(a.ty, b.ty)
         left, right = self.coerce(a, want), self.coerce(b, want)
         if isinstance(want, SetOf):
@@ -282,9 +285,12 @@ class Values:
             below = self.theory.on("lt", left.term, right.term)
             return below if strict else or_((below, eq(left.term, right.term)))
         if isinstance(want, TupleFix):
-            result = truth(not strict)
-            for i in reversed(range(len(want.items))):
-                x, y = self.component(left, i), self.component(right, i)
-                result = or_((self.less(x, y, True), and_((self.equal(x, y), result))))
-            return result
+            return self._before(left, right, len(want.items), truth(not strict))
         raise Unsupported(f"the order of `{show(want)}`")
+
+    def _before(self, a: Val, b: Val, count: int, result: Term) -> Term:
+        """The order of two tuples by their first elements. `result`: what holds if these are equal."""
+        for i in reversed(range(count)):
+            x, y = self.component(a, i), self.component(b, i)
+            result = or_((self.less(x, y, True), and_((self.equal(x, y), result))))
+        return result

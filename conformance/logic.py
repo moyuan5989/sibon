@@ -362,6 +362,8 @@ class Model:
                     (heappop if name == "heappop" else heapify)(heap)
                 return tuple(heap)
             case "bisect_left" | "bisect_right", [tuple(s), x]:
+                if isinstance(x, tuple) and x and isinstance(x[0], str) and s and isinstance(s[0], tuple) and x[0] != s[0][0]:               # the first elements of a longer tuple
+                    s, x = tuple(y[1:] for y in s if isinstance(y, tuple)), x[1:]
                 return (bisect_left if name == "bisect_left" else bisect_right)(cast(Sequence[Any], s), x)
             case "sum", [tuple(s)]:
                 return sum(x for x in s if isinstance(x, int))

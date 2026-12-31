@@ -264,6 +264,12 @@ def is_value(ty: Ty) -> bool:
             return False
 
 
+def begins(ty: Ty, whole: Ty) -> bool:
+    """Whether `(a,)` can be compared with `(a, b, c)`: the shorter tuple comes before the longer ones that begin with it."""
+    return isinstance(ty, TupleFix) and isinstance(whole, TupleFix) and len(ty.items) < len(whole.items) \
+        and is_ordered(ty) and is_ordered(whole) and all(map(same, ty.items, whole.items))
+
+
 def is_ordered(ty: Ty) -> bool:
     """`ord`: `<` is defined."""
     match ty:

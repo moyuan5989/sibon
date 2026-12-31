@@ -332,7 +332,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
   sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
-  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
+  `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments, the second also as the first part of a tuple: `bisect_left(rows, (day,))`; `heapify heappop heappush` from `heapq`; `clone` and `trace` from `sibon`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, `del xs[i]`, `del xs[a:b]`, and `xs[a:b] = ys` with immutable elements. `tuple`: `count index`.
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index, and there are no slices: `list(d)[1:]`. No `maxlen`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
