@@ -924,14 +924,14 @@ Callers of `FastQueue` know what they know about `Queue`, so rules are proved fr
 The model is an ordinary class, a data class for example, and can be in another module. Its methods
 
 - refuse with `raise`, and before they change anything. They have no `raises` or `requires`, and no `try`. A method can call others, as long as those
-  refuse nothing after a change;
+  refuse nothing after a change. A call that refuses something runs each time its statement does, so it is not behind `and` or in a `case ... if`;
 - need no loops: a proof cannot follow the loop of a model, and `sibon test` can. Use comprehensions, slices, `sum` and the like.
 
 Both classes have the same public methods, with the same parameters, defaults and results, and the same special methods. What is compared:
 
 | | |
 |---|---|
-| exceptions | the class, and the fields if the program defines the exception; not what `ValueError(...)` and other builtin ones are given |
+| exceptions | exactly the class, and the fields if the program defines the exception; not what `ValueError(...)` and other builtin ones are given |
 | results | also the order of the keys of dictionaries, as `same` does |
 | the object | as the model sees it, after the constructor and after each method that changes something |
 | not compared | fields that callers read without a method, `__repr__`, static methods and class methods, time and memory |

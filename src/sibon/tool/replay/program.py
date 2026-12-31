@@ -631,7 +631,7 @@ class Program:
 
     def _may_leave(self, error: Exception, clauses: Sequence[Raises]) -> list[Raises]:
         """The clauses that allow an exception. Without a declaration, it has to come from a `raise` statement."""
-        return [r for r in clauses if r.covers(error) and not (r.exact and not self._is_raised(error))]
+        return [r for r in clauses if r.covers(error) and not (r.inferred and not self._is_raised(error))]
 
     def _raises_again(self, stmt: ast.Try, error: type[Exception]) -> bool:
         for handler in stmt.handlers:

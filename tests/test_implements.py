@@ -310,6 +310,16 @@ METERS = '''
 '''
 
 
+@pytest.mark.parametrize("raised", ["KeyError", "IndexError"])
+def test_a_subclass_of_the_exception_is_another_one(raised: str) -> None:
+    refusing = "    def __init__(self) -> None:\n        self.last = 0\n\n    def get(self, at: int) -> int:\n        if at > 9:\n            raise LookupError\n        return at\n"
+    assert not open_goals(program(refusing, refusing + METERS))
+    text = program(refusing, changed(refusing, "LookupError", raised) + METERS)
+    assert open_goals(text) == {"Quick.get": [f"{raised} is never raised by `Plain.get`"]}
+    [report] = [r for n, r in reports(text).items() if n == "Quick.get"]
+    assert report.verdict == "refuted"
+
+
 def test_the_fields_of_an_exception_belong_to_the_behaviour() -> None:
     assert not open_goals(program(METER, METER + METERS, before=LATE))
     for old, new in ('Late(at, text="old")', "Late(at)"), ("Late(100)", "Late(at)"):

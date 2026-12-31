@@ -1166,7 +1166,7 @@ class Executor:
         mine = [exit_.kind == "raise" and exit_.exception in self.context.raised_as(c) for c in contract.raises]
         parts: list[Term] = []
         for clause, own in zip(contract.raises, mine, strict=True):
-            if clause.exact or clause.condition is None and (result is not None or self.context.deep):       # then it is a name for this: that the exception is raised
+            if clause.inferred or clause.condition is None and (result is not None or self.context.deep):       # then it is a name for this: that the exception is raised
                 condition = self.context.raise_condition(self, fn.name, clause, given)
                 parts.append(condition if own else not_(condition))
         if exit_.kind == "raise" and exit_.exception in errors and exit_.value is not None:
@@ -1182,7 +1182,7 @@ class Executor:
 
     def allow(self, fn: Function) -> None:
         """The exceptions that may leave a function."""
-        self.catching = [frozenset(e for r in self.context.contract(fn.name).raises if not r.exact for e in self.context.raised_as(r))]
+        self.catching = [frozenset(e for r in self.context.contract(fn.name).raises if not r.inferred for e in self.context.raised_as(r))]
         self.passing = frozenset(fn.escapes)
         self.rule = is_rule(fn.name, fn.node)
 
@@ -1413,7 +1413,7 @@ class Executor:
     def handled(self, clause: Raises, asserts: bool) -> Sequence[str]:
         """What a call can raise because of a clause, if there is a handler for all of it."""
         names = self.context.raised_as(clause)
-        if asserts or not all(any(n in c for c in self.catching) or (clause.exact or self.rule) and n in self.passing for n in names):
+        if asserts or not all(any(n in c for c in self.catching) or (clause.inferred or self.rule) and n in self.passing for n in names):
             return ()
         return names
 

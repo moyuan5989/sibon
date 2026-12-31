@@ -14,6 +14,7 @@ from sibon import Mut
 from sibon.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
 from sibon.tool.replay.values import BARE, Table, is_capability
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface.agree import complete
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_rule
 
 SHOWN = 200                                     # characters of a value in a message
@@ -56,7 +57,8 @@ class Raises:
     exception: type[Exception]
     condition: Clause | None
     then: Clause | None
-    exact: bool = False                         # no clause declares it, but a `raise` statement lets it out
+    exact: bool = False                         # not its subclasses
+    inferred: bool = False                      # no clause declares it, but a `raise` statement lets it out
 
     def covers(self, error: BaseException) -> bool:
         return type(error) is self.exception if self.exact else isinstance(error, self.exception)
@@ -100,9 +102,10 @@ class Contract:
         self.ensures = [self._clause(c.args[0]) for c in clauses(body, "ensures")]
         self.decreases = [self._clause(a) for c in clauses(body, "decreases") for a in c.args]
         self.raises = [Raises(eval(ast.unparse(c.args[0]), self.namespace), self._clause(c.args[1]) if len(c.args) > 1 else None,
-                              self._clause(c.keywords[0].value) if c.keywords else None) for c in clauses(body, "raises")]
+                              self._clause(c.keywords[0].value) if c.keywords else None, exact=complete(node) is not None)
+                       for c in clauses(body, "raises")]
         anything = Clause(src.span(node), "True", lambda *_: True) if is_rule(name, node) else None
-        self.raises += [Raises(self.namespace.get(e) or getattr(builtins, e), None, anything, exact=True) for e in escapes]
+        self.raises += [Raises(self.namespace.get(e) or getattr(builtins, e), None, anything, exact=True, inferred=True) for e in escapes]
 
     def _clause(self, expr: ast.expr) -> Clause:
         result, params = "_sibon_result", self.params
