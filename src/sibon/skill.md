@@ -223,7 +223,7 @@ async def sizes(http: Http, urls: list[str]) -> list[int]:
     return await gather_all((size(http, u) for u in urls), limit=8)
 ```
 
-- A call with an effect is the first thing that its statement evaluates: `t = clock.now()`, then use `t`. Two calls can give two answers.
+- Before a call with an effect, its statement reads only variables and constants: `t = clock.now()`, then use `t`. Two calls can give two answers.
 - A capability is only passed on: no field, no return value, no `Http | None`. A method with `@mutating` needs `Mut[Http]`.
 - `calls(http.get)` in `ensures`, `then=` and invariants is the tuple of calls so far, failed ones too; each has `.args` (a tuple),
   `.ok` and `.result`. Say how often and with what a function calls the outside, and say it in `then=` too. A caller knows only what
@@ -317,8 +317,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - `if xs:`, `while xs:`, `if not name:` and `name or "x"` mean what they mean in Python. Not for `int | None` and `bool | None` (write
   `is not None`; `n or 0` is fine) and classes with `__len__`. Conditions in contracts are `bool`: write `len(xs) > 0`, `x is not None`.
 - `bool` is not a number: write `int(flag)`.
-- A call that changes an argument must be the first thing that its statement evaluates: `return d.pop(k, None) is not None`
-  and `if xs.pop() > n:`, but not `n + xs.pop()`. It cannot be in the test of a `while` or in an `assert`.
+- Before a call that changes something, its statement reads only variables and constants: `out.append(xs.pop())`, `n - xs.pop()` and
+  `return d.pop(k, None) is not None`, but not `xs[0] - xs.pop()`. It cannot be in the test of a `while` or in an `assert`.
 - `ys = xs` hands the list over: `xs` cannot be used afterwards. A second copy is `clone(xs)`.
 - `row = grid[i]` and loop variables are read-only views. Change an element through its full path:
   `grid[i].append(x)`. Do not change a container while you loop over it or hold a view of it.
@@ -418,7 +418,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | C413 | C | condition that is not clear | write `len(xs) > 0`, `n != 0` or `x is not None` | yes |
 | S414 | S | operation not in the subset | use an operation that the type has |  |
 | S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  |
-| S416 | S | a call that changes something, after another part of the statement | give the call a statement of its own, such as `y = xs.pop()`, or let it come first: `xs.pop() + n` |  |
+| S416 | S | a call that changes something, after another part of the statement | give the call a statement of its own, such as `y = xs.pop()`, or let it come first: `xs.pop() + len(ys)` |  |
 | S417 | S | function used as a value | pass it directly as an argument; if it can fail, call it in a lambda |  |
 | S418 | S | recursion through a function value | call the function directly and give it a `decreases` measure |  |
 | S419 | S | operator not defined on these types | convert first; `int(flag)` turns a bool into 0 or 1 | yes |

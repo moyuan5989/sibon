@@ -90,7 +90,7 @@ class Expressions:
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.exits: dict[str, Exits] = {}
         self.quiet: list[tuple[str, ast.expr, str, str]] = []       # functions that must not raise, and what to report if they do
-        self.first: set[ast.Call] = set()                           # calls that can change an object, although in an expression
+        self.first: dict[ast.Call, bool] = {}                       # calls that can change an object, see `_evaluated_first`
         self.lent = frozenset[str]()                                # the parameters that the function can only read
         self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
         self.known_keys: list[tuple[str, Path, int]] = []           # what loops over a dictionary bind, the dictionary, and the scope
@@ -1497,11 +1497,11 @@ class Expressions:
         info = self.module.records.get(name.id) if isinstance(name, ast.Name) and not self.is_variable(name.id) else None
         return info if info is not None and info.generic else None
 
-    def procedure_position(self, expr: ast.Call, name: str, statement: bool, effect: bool = False) -> None:
+    def procedure_position(self, expr: ast.Call, name: str, statement: bool, effect: bool = False, builtin: bool = False) -> None:
         what = "has an effect" if effect else "changes its argument"
         if self.ghost:
             self.report("S424", expr, f"`{name}` {what}; specifications and proofs cannot")
-        elif not statement and expr not in self.first:
+        elif not statement and not (expr in self.first if builtin else self.first.get(expr)):
             self.report("S416", expr, f"`{name}` {what}, but Python evaluates something else of this statement before it; "
                                       f"give the call a statement of its own")
 
@@ -1754,7 +1754,7 @@ class Expressions:
             self._infer_arguments(expr)
             return UNKNOWN
         if method.procedure:
-            self.procedure_position(expr, func.attr, statement)
+            self.procedure_position(expr, func.attr, statement, builtin=True)
             if not self.is_place(func.value) and not self.ghost:
                 self.report("S415", func, f"`{func.attr}` changes its receiver, so the receiver must be a variable or "
                                           f"an element of one")

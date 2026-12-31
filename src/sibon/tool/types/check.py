@@ -31,11 +31,27 @@ from sibon.tool.types.ty import (
 from sibon.tool.types.unread import unread
 
 
-def _evaluated_first(stmt: ast.stmt) -> Iterator[ast.Call]:
-    """The calls before which Python evaluates no other part of the statement, except their own arguments.
+def _evaluated_first(stmt: ast.stmt) -> Iterator[tuple[ast.Call, bool]]:
+    """The calls before which Python evaluates nothing of the statement that matters, except their own arguments.
 
-    They can change an object, because no value of the statement was read before.
+    They can change an object. A variable that Python has read before is the same object afterwards, and so is `x.items` unless the call is
+    one of the program, which can put another object there. The flag says whether only variables and constants were read.
     """
+    alone = True
+
+    def read(parts: Iterable[ast.expr]) -> ast.expr | None:
+        """The first part of some that is more than a variable, a field or a constant."""
+        nonlocal alone
+        for part in parts:
+            if not isinstance(part, (ast.Name, ast.Constant)):
+                place = part
+                while isinstance(place, ast.Attribute):
+                    place = place.value
+                if not isinstance(place, ast.Name):
+                    return part
+                alone = False
+        return None
+
     part: ast.expr | None = None
     match stmt:
         case ast.Expr(value) | ast.Assign(_, value) | ast.Return(value) | ast.If(value) | ast.Match(value):
@@ -47,12 +63,15 @@ def _evaluated_first(stmt: ast.stmt) -> Iterator[ast.Call]:
     while part is not None:
         match part:
             case ast.Call(func, args, keywords):
-                yield part
-                part = func.value if isinstance(func, ast.Attribute) else args[0] if args else keywords[0].value if keywords else None
-            case ast.Attribute(value) | ast.Subscript(value) | ast.Compare(value) | ast.BinOp(value) | ast.UnaryOp(_, value) \
-                    | ast.IfExp(value) | ast.BoolOp(_, [value, *_]) | ast.Tuple([value, *_]) | ast.List([value, *_]) \
+                yield part, alone
+                part = read([*([func.value] if isinstance(func, ast.Attribute) else []), *args, *(k.value for k in keywords)])
+            case ast.BinOp(left, _, right) | ast.Compare(left, [_], [right]) | ast.Subscript(left, right):
+                part = read((left, right))
+            case ast.Attribute(value) | ast.Compare(value) | ast.UnaryOp(_, value) | ast.IfExp(value) | ast.BoolOp(_, [value, *_]) \
                     | ast.FormattedValue(value):
                 part = value
+            case ast.Tuple(parts) | ast.List(parts):
+                part = read(parts)
             case ast.JoinedStr(values):
                 part = next((v for v in values if isinstance(v, ast.FormattedValue)), None)
             case _:
@@ -948,7 +967,8 @@ class Checker(Expressions):
             self.reads_default(target)
         own = SPECIAL_OPERATORS.get(type(stmt.op), "")
         if not is_value(plain(current)) and (isinstance(target, ast.Attribute) or not isinstance(plain(current), (ListOf, DictOf, SetOf))):
-            self.first.difference_update(_evaluated_first(stmt))    # a call can put another object into `x.items`; Python changes the old one
+            for call, _ in _evaluated_first(stmt):
+                self.first.pop(call, None)                          # a call can put another object into `x.items`; Python changes the old one
         if (own in self.methods_of(plain(current)) or self.each_has(current, own)) and self.path(target) is not None:
             if isinstance(target, ast.Name) and self.modes.get(target.id) == "mut":
                 self._rebinds(target)

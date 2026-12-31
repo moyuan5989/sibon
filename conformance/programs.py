@@ -223,7 +223,7 @@ class Generator:
         return f"{fn.name}({', '.join(args)})"
 
     def change(self) -> str:
-        """A number that starts with a call that changes something. The statement must not evaluate anything before it."""
+        """A number with a call that changes something. The statement must not read anything but variables before it."""
         rng = self.rng
         call = rng.choice((
             lambda: f"{self.target(ROW)}.pop()", lambda: f"grow({self.target(ROW)}, {self.number(1)})",
@@ -232,7 +232,9 @@ class Generator:
         return rng.choice((
             lambda: f"{call} + {self.number(1)}", lambda: f"max({call}, {self.number(1)})", lambda: f"abs(-{call})",
             lambda: f"({self.number(1)} if {call} > {self.number(1)} else {self.number(1)})",
-            lambda: f"int({call} > 1 and {self.condition()})", lambda: f"sum([{call}, {self.number(1)}])"))()
+            lambda: f"int({call} > 1 and {self.condition()})", lambda: f"sum([{call}, {self.number(1)}])",
+            lambda: f"{self.rng.choice(self.names(INT) or ['2'])} - {call}", lambda: f"max(1, {call}, {self.number(1)})",
+            lambda: f"({rng.choice(self.names(ROW) or ['0'])}, {call})[1]"))()
 
     # --- statements ---------------------------------------------------------------------------------
 
@@ -380,7 +382,8 @@ class Generator:
                 return rng.choice((
                     lambda: self.assign(INT, change), lambda: [f"{self.target(ROW)}[{self.index()}] = {change}"],
                     lambda: [f"{rng.choice(names)} += {change}"] if names else [f"_ = {change}"],
-                    lambda: [f"if {change} > {self.number(1)}:", *self.block(2)]))()
+                    lambda: [f"if {change} > {self.number(1)}:", *self.block(2)],
+                    lambda: [f"{self.target(ROW)}.append({change})"], lambda: [f"insort({self.target(ROW)}, {change})"]))()
             case _:
                 fn = rng.choice(self.functions)
                 call = self.call(fn)

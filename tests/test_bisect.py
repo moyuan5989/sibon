@@ -115,7 +115,7 @@ def test_order_by_a_key(change: str, verdict: str) -> None:
 
 
 @pytest.mark.parametrize(("body", "code", "message"), [
-    ("insort(xs, xs.pop())", "S416", "`pop` changes its argument, but Python evaluates something else of this statement before it; "
+    ("insort(xs, xs[0] - xs.pop())", "S416", "`pop` changes its argument, but Python evaluates something else of this statement before it; "
                                      "give the call a statement of its own"),
     ("y = insort(xs, 1)", "S416", "`insort` is a statement of its own, and its first argument a variable, a field or an element such as `self.rows[key]`"),
     ("insort(xs, 'a')", "S410", "expected `int`, got `str`"),

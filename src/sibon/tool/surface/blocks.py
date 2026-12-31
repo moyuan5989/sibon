@@ -66,6 +66,7 @@ class _Simpler(ast.NodeTransformer):
         self.itself = _Names({})                                   # replaces `Self`
         self.has_self = False
         self.lengths: list[FunctionNode] = []                      # `__len__` methods
+        self.items = 0                                             # inserted ones that have a name
         self.inserting: dict[str, str] = {}                        # the names of `insort` and the like, and what finds the place
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.stmt:
@@ -108,7 +109,7 @@ class _Simpler(ast.NodeTransformer):
             marks[0].id = "staticmethod"
             _Names({params.pop(0).arg: owner}).generic_visit(node)
 
-    def visit_Expr(self, node: ast.Expr) -> ast.stmt:
+    def visit_Expr(self, node: ast.Expr) -> ast.stmt | list[ast.stmt]:
         self.generic_visit(node)
         match node.value:
             case ast.Call(ast.Name(name), [row, item], []) if name in self.inserting:
@@ -122,12 +123,17 @@ class _Simpler(ast.NodeTransformer):
                 same = row
         if any(isinstance(n, ast.Call) for n in ast.walk(same)):
             return node
-        call = node.value
+        call, before = node.value, list[ast.stmt]()
+        if isinstance(row, ast.Name) and any(isinstance(n, ast.Call) for n in ast.walk(item)):      # it is evaluated once
+            self.items += 1
+            given = f"%item{self.items}"
+            before = [ast.copy_location(ast.Assign([ast.copy_location(ast.Name(given, ast.Store()), item)], item), node)]
+            item = ast.copy_location(ast.Name(given, ast.Load()), item)
         finds = ast.copy_location(ast.Name(f"%{self.inserting[name]}", ast.Load()), call)
         place = ast.copy_location(ast.Call(finds, [copy.deepcopy(same), copy.deepcopy(item)], []), call)
         method = ast.copy_location(ast.Attribute(row, "insert", ast.Load()), call)
         node.value = ast.copy_location(ast.Call(method, [place, item], []), call)
-        return node
+        return [*before, node]
 
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []

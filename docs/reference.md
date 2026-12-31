@@ -331,9 +331,10 @@ condition is a `bool`, so that a reader sees what is meant.
 Assignment, `if`, `while`, `for`, `match`, `try`, `raise`, `return`, `break`, `continue`, `assert`, `pass`; conditional
 expressions, comprehensions, comparison chains in one direction or of `==`, f-strings of `str` and `int`, lambdas as arguments.
 
-- A call that changes an argument must be the first thing that its statement evaluates. `return d.pop(k, None) is not None`,
-  `if xs.pop() > n:` and `total += xs.pop()` are accepted; `n + xs.pop()` is not, and neither is such a call in the test of a
-  `while`, in an `assert`, or after `and`.
+- Before a call that changes an argument, its statement reads only variables and constants. `out.append(xs.pop())`,
+  `return n - xs.pop()` and `total += xs.pop()` are accepted; `xs[0] - xs.pop()` is not, and neither is such a call in the test of a
+  `while`, in an `assert`, or after `and`. Fields such as `self.out` can be read before a method of a list, dictionary or set,
+  but not before a function or method of the program, which could put another object there.
 - `a, b = parts` also unpacks a list, a text or a `tuple[T, ...]` of immutable parts. That there are as many parts as names has to be
   proved, or `ValueError` handled.
 - `d.setdefault(k, []).append(x)` changes the list in the dictionary. In general a method cannot return a reference to
@@ -503,7 +504,7 @@ def add(store: Mut[Store], key: str, n: int) -> int:
 - A method with `@mutating` needs `Mut[Store]`, so two parts of a program cannot use it at the same time.
 - A capability can only be passed on. It cannot be stored, returned, copied or created. Its methods take and return
   immutable values.
-- A call with an effect is the first thing that its statement evaluates, like a call that changes an argument.
+- Before a call with an effect, its statement reads only variables and constants, as with a call that changes an argument.
   Specifications cannot contain one.
 
 A contract can say which calls a function makes. `calls(store.write)` is a tuple of the calls of this method through this
