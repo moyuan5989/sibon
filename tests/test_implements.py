@@ -227,6 +227,7 @@ def test_runs_compare_a_class_with_its_model() -> None:
      "`Queue` has no method `last`; add it there, or call it `_last` if nobody else needs it"),
     ("@implements(Queue)", "@implements(Ring)", "takes the name of another class"),
     ("@implements(Queue)", "@implements(int)", "takes the name of another class"),
+    ("@implements(Queue)", "@implements(Queue)\n@implements(Queue)", "`Ring` implements more than one model"),
 ])
 def test_a_class_that_does_not_fit(old: str, new: str, message: str) -> None:
     [(code, text)] = problems(QUEUE + changed(RING, old, new))

@@ -52,13 +52,12 @@ def shown(name: str) -> str:
 
 def model_of(node: ast.ClassDef) -> ast.expr | None:
     """What `@implements(...)` names."""
-    for decorator in node.decorator_list:
-        match decorator:
-            case ast.Call(ast.Name(name), [model], []) if name == IMPLEMENTS:
-                return model
-            case _:
-                pass
-    return None
+    return next(iter(_named(node)), None)
+
+
+def _named(node: ast.ClassDef) -> list[ast.expr]:
+    return [d.args[0] for d in node.decorator_list
+            if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == IMPLEMENTS and len(d.args) == 1 and not d.keywords]
 
 
 def _marks(node: FunctionNode) -> set[str]:
@@ -674,6 +673,8 @@ def derive(tree: ast.Module) -> list[Problem]:
     models: dict[str, _Model] = {}
     agreements: list[_Agreement] = []
     for node, named in chosen:
+        if len(_named(node)) > 1:
+            problems.append((node, f"`{node.name}` implements more than one model, and `@implements` does not cover that yet"))
         node.decorator_list = [d for d in node.decorator_list if not (isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == IMPLEMENTS)]
         model = classes.get(named.id) if isinstance(named, ast.Name) else None
         found = list(_unfit(classes[node.name], model, named, {n for n, _ in chosen}, _capabilities(tree)))
