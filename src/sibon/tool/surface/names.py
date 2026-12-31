@@ -14,7 +14,7 @@ IMPORT_WHITELIST = frozenset({"sibon", "typing", "dataclasses", "enum", "collect
 SIBON_EXPORTS: dict[str, frozenset[str] | None] = {
     "sibon": frozenset({
         "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges",
-        "invariant", "assume", "prove", "reveal", "nonlinear", "compute", "bitvector", "old", "implies",
+        "invariant", "assume", "prove", "reveal", "nonlinear", "compute", "bitvector", "old", "implies", "same",
         "forall", "exists", "done", "calls", "trace", "clone", "mutating", "ghost", "lemma", "trusted", "opaque",
         "transparent",
     }),
@@ -38,7 +38,7 @@ CONTRACT_CLAUSES = frozenset({"requires", "ensures", "raises", "decreases", "div
 LOOP_CLAUSES = frozenset({"invariant", "decreases"})
 PROOF_STATEMENTS = frozenset({"assume", "prove", "reveal"})
 ALL_CLAUSES = CONTRACT_CLAUSES | LOOP_CLAUSES | PROOF_STATEMENTS
-SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "forall", "exists"})
+SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "same", "forall", "exists"})
 
 # Where the names that a module most often forgets to import come from.
 VOCABULARY: dict[str, frozenset[str]] = {

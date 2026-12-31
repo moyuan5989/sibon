@@ -110,6 +110,18 @@ def item(container: Any, key: Any) -> Any:
     return typing.cast(Any, container[key])
 
 
+def alike(one: Any, other: Any) -> bool:
+    """`same(one, other)`: equal, with the keys of all dictionaries in the same order."""
+    kinds: tuple[Any, Any] = one.__class__, other.__class__
+    if all(issubclass(k, dict) for k in kinds):
+        return list(one) == list(other) and all(alike(one[k], other[k]) for k in one)
+    if kinds[0] is kinds[1] and kinds[0] in (list, tuple):
+        return len(one) == len(other) and all(map(alike, one, other))
+    if kinds[0] is kinds[1] and is_record(kinds[0]):
+        return all(alike(getattr(one, n), getattr(other, n)) for n in field_hints(kinds[0]))
+    return bool(one == other)
+
+
 def data_class(cls: Any) -> Any:
     """A class with an `__init__` of its own, for the runs of the checker. `%new` makes an object from the values of its fields.
 

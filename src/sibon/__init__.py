@@ -18,7 +18,7 @@ from typing import Annotated, Any, NoReturn, Protocol, cast, overload
 __all__ = [
     "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
     "prove", "reveal", "nonlinear", "compute", "bitvector",
-    "old", "implies", "forall", "exists", "done", "calls", "Call", "trace", "clone",
+    "old", "implies", "same", "forall", "exists", "done", "calls", "Call", "trace", "clone",
     "mutating", "ghost", "lemma", "trusted", "opaque", "transparent",
 ]
 
@@ -134,6 +134,11 @@ def old[T](value: T, /) -> T:
 def implies(antecedent: bool, consequent: bool, /) -> bool:
     """Logical implication; `consequent` only needs to be well defined when `antecedent` holds."""
     _spec_only("implies")
+
+
+def same[T](left: T, right: T, /) -> bool:
+    """Whether two values are equal, and all dictionaries in them have their keys in the same order. ``==`` ignores that order."""
+    _spec_only("same")
 
 
 def forall[T](domain: type[T], predicate: Callable[[T], bool], /) -> bool:

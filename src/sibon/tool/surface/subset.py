@@ -158,6 +158,8 @@ class SubsetChecker:
         self.async_functions: set[str] = set()
         self.enum_members: dict[str, list[str]] = {}     # member name -> enum classes that define it
         self.trusted: set[ast.AST] = set()
+        self.words = SPEC_ONLY_FUNCTIONS - {"same"} | {a.name for s in tree.body if isinstance(s, ast.ImportFrom) and s.module == "sibon"
+                                                       for a in s.names if a.name == "same"}         # others may define a function `same`
         self._collect_module()
 
     # --- infrastructure ---------------------------------------------------------------------------
@@ -917,7 +919,7 @@ class SubsetChecker:
         parent = self.parent.get(node)
         if isinstance(parent, ast.Call) and len(parent.args) == 1 and parent.args[0] is node:
             name = _call_name(parent)
-            if name in GENEXP_CONSUMERS or (name in SPEC_ONLY_FUNCTIONS and self.in_spec(node)) \
+            if name in GENEXP_CONSUMERS or (name in self.words and self.in_spec(node)) \
                     or (isinstance(parent.func, ast.Attribute) and parent.func.attr == "join"):
                 for keyword in parent.keywords:
                     if not _is_inert(keyword.value):
@@ -1025,7 +1027,7 @@ class SubsetChecker:
             self.report("C202", node, "`strict` must be `True`", Fix("write strict=True", (Edit(low, high, "True"),)))
         if name in ALL_CLAUSES:
             self._check_clause(node, name)
-        elif name in SPEC_ONLY_FUNCTIONS and not self.in_spec(node):
+        elif name in self.words and not self.in_spec(node):
             self.report("S123", node, f"`{name}` exists only in specifications")
         if name in ("gather", "gather_all") or name in self.async_functions:
             self._check_coroutine_call(node, name)
@@ -1232,5 +1234,5 @@ class SubsetChecker:
             for name, where in names:
                 if name in BUILTIN_NAMES:
                     self.report("S109", where, f"`{name}` shadows a builtin")
-                elif name in ALL_CLAUSES | SPEC_ONLY_FUNCTIONS and _can_be_called(node):
+                elif name in ALL_CLAUSES | self.words and _can_be_called(node):
                     self.report("S109", where, f"`{name}(...)` is part of the language of specifications")

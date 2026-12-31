@@ -1460,6 +1460,8 @@ class Executor:
                 self.check_iterator(arg.source, span)
         if op.name == "isinstance":
             return Val(self.is_instance(args[0], op.names), BOOL)
+        if op.name == "same":
+            return Val(self.values.equal(args[0], args[1], ordered=True), BOOL)
         if op.name == "clone":
             self.intact(args[0], span)
         count = len(args) - len(op.names)

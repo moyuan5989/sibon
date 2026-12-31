@@ -923,18 +923,20 @@ class Expressions:
                     self._ordering(expr, types, left, right)
         return self.state, self.state
 
-    def _equality(self, node: ast.expr, left: ast.expr, right: ast.expr) -> None:
+    def _equality(self, node: ast.expr, left: ast.expr, right: ast.expr, *, parts: bool = False) -> None:
+        """`parts`: objects are compared by what is in them, also if their class has no `__eq__`."""
         # A display takes its type from the other side: `xs == []`.
         for one, other in ((left, right), (right, left)):
             if _is_display(other) and not _is_display(one):
                 ty = self.infer(one)
                 if any(isinstance(m, (ListOf, DictOf, SetOf, TupleOf, TupleFix)) for m in members(ty)):
                     self.check(other, unfilled(ty))
-                    self._identity(node, ty)
+                    if not parts:
+                        self._identity(node, ty)
                     return
-                self._comparable(node, ty, self.infer(other))
+                self._comparable(node, ty, self.infer(other), parts)
                 return
-        self._comparable(node, self.infer(left), self.infer(right))
+        self._comparable(node, self.infer(left), self.infer(right), parts)
 
     def _without_equality(self, ty: Ty, known: frozenset[str] = frozenset()) -> str | None:
         """The class in a type that has no `__eq__`: Python would compare which object it is, and not what is in it."""
@@ -957,9 +959,9 @@ class Expressions:
                                       f"compare the fields, or use `@dataclass`")
         return name is not None
 
-    def _comparable(self, node: ast.expr, left: Ty, right: Ty) -> None:
+    def _comparable(self, node: ast.expr, left: Ty, right: Ty, parts: bool = False) -> None:
         left, right = unfilled(left), unfilled(right)
-        if NONE not in (left, right) and (self._identity(node, left) or self._identity(node, right)):
+        if not parts and NONE not in (left, right) and (self._identity(node, left) or self._identity(node, right)):
             return
         if not has_equality(left) or not has_equality(right):
             advice = "; compare copies, such as `tuple(a) == tuple(b)`" \
@@ -1344,8 +1346,8 @@ class Expressions:
             handler: Any = getattr(self, f"_call_{self.module.vocabulary.get(name, name)}")
             result: Ty = handler(expr)
             return result
-        elif self.module.vocabulary.get(name) in ("old", "done", "calls", "implies"):
-            return self._specification_call(expr, name)
+        elif (word := self.module.vocabulary.get(name)) in ("old", "done", "calls", "implies", "same"):
+            return self._specification_call(expr, word)
         elif self.module.vocabulary.get(name) in ("forall", "exists"):
             return self._everything(expr)
         elif name not in self.module.unsupported:
@@ -2126,6 +2128,10 @@ class Expressions:
                 holds, _ = self.condition(expr.args[0])
                 with self.under(holds):
                     self.condition(expr.args[1])
+            return BOOL
+        if name == "same":
+            if self.arguments(expr, 2, 2):
+                self._equality(expr, expr.args[0], expr.args[1], parts=True)
             return BOOL
         if not self.arguments(expr, 1, 1):
             return UNKNOWN

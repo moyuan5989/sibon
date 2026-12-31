@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `same(a, b)` in specifications: equal, with the keys of all dictionaries in the same order.
 - If a function calls a helper that raises an exception of the program and has no contract, the checker knows what is in the fields of the exception.
 - `sibon check` and `sibon test` show errors that calls lead to before everything else, and only name the functions with other open goals until
   these errors are fixed. `sibon test` prints one line for all functions whose runs have nothing special.

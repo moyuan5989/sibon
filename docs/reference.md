@@ -586,7 +586,9 @@ Specifications are inside `if SPEC:`. Python skips these blocks, because `SPEC` 
 
 In them, `old(e)` is the value of `e` at the call, `done(xs)` the elements that a `for` loop has finished, `calls(c.m)`
 the calls of a method of a capability so far,
-`implies(P, Q)` an implication, and `all(...)` and `any(...)` quantify over a collection or a range.
+`implies(P, Q)` an implication, and `all(...)` and `any(...)` quantify over a collection or a range. `same(a, b)` is stronger than `a == b`:
+the keys of all dictionaries in the two values also have the same order. The other words belong to the language, but a program can have a function `same` if it
+does not import that one.
 
 `forall(T, lambda x: P)` and `exists(T, lambda x: P)` quantify over all values of a type. Runs of the function try some of them: they
 can find a counterexample to a `forall`, but not show that it holds, and `guarded` stops a call whose `requires` no run can

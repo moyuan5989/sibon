@@ -19,12 +19,12 @@ from functools import partial
 from types import CodeType, FrameType, TracebackType
 from typing import Any, NoReturn
 
-from sibon import Call, aio, calls
+from sibon import Call, aio, calls, same
 from sibon.tool.replay.contract import Arguments, Clause, Contract, Raises, shorten, shown
 from sibon.tool.replay.failure import Claim, Failure, contains
 from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, reading
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, weight
+from sibon.tool.replay.values import Quantifiers, Undecided, Values, alike, broken, capability_of, conforms, data_class, difference, field_hints, item, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import is_rule, parse
 from sibon.tool.surface.names import ERRORS
@@ -459,6 +459,8 @@ class Program:
         for name_, value in [*self.namespace.items()]:
             if value in (aio.gather, aio.gather_all):
                 self.namespace[name_] = getattr(self.monitor, value.__name__)
+            if value is same:
+                self.namespace[name_] = alike
             if isinstance(value, enum.EnumType) and value.__module__ == module.__name__:
                 setattr(value, "__repr__", enum.Enum.__str__)   # as a program writes it
         self.monitor.running = False

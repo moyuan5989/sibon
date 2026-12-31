@@ -230,23 +230,26 @@ class Values:
 
     # --- comparison -----------------------------------------------------------------------------------------
 
-    def equal(self, a: Val, b: Val) -> Term:
-        """`a == b`. Equality of sequences is stated so that the solver compares their elements."""
+    def equal(self, a: Val, b: Val, ordered: bool = False) -> Term:
+        """`a == b`, or `same(a, b)` if `ordered`. Equality of sequences is stated so that the solver compares their elements."""
         try:
             want = joined(a.ty, b.ty)
         except Unsupported:
             want = b.ty if is_sequence(b.ty) and isinstance(element(a.ty), Never) else a.ty
-        return self._same(self.coerce(a, want).term, self.coerce(b, want).term, want, 3)
+        return self._same(self.coerce(a, want).term, self.coerce(b, want).term, want, 3, ordered)
 
-    def _same(self, a: Term, b: Term, ty: Ty, depth: int) -> Term:
+    def _same(self, a: Term, b: Term, ty: Ty, depth: int, ordered: bool) -> Term:
         theory = self.theory
         if a == b:
             return TRUE
         if isinstance(ty, (DictOf, MapView)):
+            if ordered:
+                return and_((theory.on("same", a, b), theory.equal(theory.on("keys", a), theory.on("keys", b))))
             self.require_plain(ty.value)
             return theory.on("same", a, b)
         if a.sort in theory.elements:
-            self.require_plain(ty)
+            if not ordered:
+                self.require_plain(ty)
             x, y = theory.only_element(a), theory.only_element(b)
             return theory.equal(a, b) if x is None or y is None else eq(x, y)
         if a.sort in theory.sets:
@@ -254,12 +257,13 @@ class Values:
         items = ty.items if isinstance(ty, TupleFix) else \
             [f.ty for f in theory.module.records[ty.name].fields] if isinstance(ty, Record) else None
         if items is not None and depth > 0:
-            return and_(self._same(theory.part(a, i), theory.part(b, i), t, depth - 1) for i, t in enumerate(items))
-        self.require_plain(ty)
+            return and_(self._same(theory.part(a, i), theory.part(b, i), t, depth - 1, ordered) for i, t in enumerate(items))
+        if not ordered:
+            self.require_plain(ty)
         return eq(a, b)
 
     def require_plain(self, ty: Ty) -> None:
-        """`==` is equality in the model unless there is a dictionary somewhere inside."""
+        """`==` is equality in the model unless there is a dictionary somewhere inside. There, equality includes the order of the keys."""
         if holds_mapping(ty, self.theory.module):
             raise Unsupported(f"comparing values of type `{show(ty)}`, which contain dictionaries")
 

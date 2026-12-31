@@ -10,8 +10,9 @@ from functools import cache, partial
 from inspect import findsource, isfunction
 from typing import Any, cast
 
+from sibon import same
 from sibon.tool.replay.instrument import ITEM, QUANTIFIER, Formula, decorated, functions, reading
-from sibon.tool.replay.values import Quantifiers, Values, item
+from sibon.tool.replay.values import Quantifiers, Values, alike, item
 from sibon.tool.source import SourceFile
 from sibon.tool.surface.blocks import FunctionNode, is_spec_block, parse_program
 from sibon.tool.surface.plain import field_types, init_of
@@ -61,6 +62,8 @@ def origin(function: Callable[..., Any]) -> Origin | None:
     tree = reading(parse_program(src, objects=False)[0])                  # ordinary Python calls the class
     namespace = dict(module.__dict__)
     for name, value in module.__dict__.items():
+        if value is same:
+            namespace[name] = alike
         if isfunction(value) and value.__module__ != module.__name__ and (other := origin(value)) is not None \
                 and (node := other.nodes.get(value.__name__)) is not None and decorated(node, "ghost"):
             namespace[name] = other.namespace[value.__name__]
