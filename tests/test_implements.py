@@ -198,13 +198,13 @@ def test_an_error_in_the_model_is_shown_once_and_there() -> None:
     model = changed(QUEUE, "        if job in self.jobs:\n            raise KeyError(job)\n\n    @mutating\n    def add", '''\
 
     def second(self) -> str:
-        return self.jobs[1]
+        return self.jobs[0] + str(9 // self.done)
 
     @mutating
     def add''')
-    ring = changed(RING, "    @mutating\n    def add", "    def second(self) -> str:\n        return self.jobs[self.start + 1]\n\n    @mutating\n    def add")
+    ring = changed(RING, "    @mutating\n    def add", "    def second(self) -> str:\n        return self.jobs[self.start] + str(9 // self.start)\n\n    @mutating\n    def add")
     report = reports(model + ring)["Queue.second"]
-    assert report.verdict == "refuted" and [o.goal.text for o in report.open] == ["self.jobs[1]"]
+    assert report.verdict == "refuted" and [o.goal.text for o in report.open] == ["9 // self.done"]
 
 
 def test_runs_compare_a_class_with_its_model() -> None:

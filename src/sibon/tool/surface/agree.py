@@ -14,6 +14,7 @@ The model is an ordinary class. Its methods become functions of the object as it
 
 Then the method of the model and the one of the class that implements it get the same contract: the first function says which exception
 they raise, and the second one what they return and what becomes of the object. No program can use the names of these functions.
+Errors that Python raises by itself become `raise` statements first, see `refuse`.
 """
 from __future__ import annotations
 
@@ -24,8 +25,10 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
-from sibon.tool.surface.blocks import FunctionNode, contract_block, has_docstring, is_spec_block
+from sibon.tool.surface.blocks import FunctionNode, bound_names, contract_block, has_docstring, is_spec_block
 from sibon.tool.surface.names import CHANGING
+from sibon.tool.surface.plain import field_types
+from sibon.tool.surface.refuse import Refusals
 
 type Problem = tuple[ast.AST, str]
 
@@ -42,6 +45,18 @@ _OLD, _SAME, _CLONE = "%old", "%same", "%clone"          # words of `sibon`, als
 def complete(node: FunctionNode) -> str | None:
     """The method of a model that raises the same exceptions as this function."""
     found: str | None = getattr(node, COMPLETE, None)
+    return found
+
+
+def model_exceptions(node: FunctionNode) -> list[str]:
+    """The exceptions of a method in the clauses that come from a model."""
+    block, found = contract_block(node), list[str]()
+    for stmt in block.body if block is not None else ():
+        match stmt:
+            case ast.Expr(ast.Call(ast.Name("raises"), [ast.Name(error), ast.Compare(ast.Call(ast.Name(asked))), *_])) if asked.endswith("%refused"):
+                found.append(error)
+            case _:
+                pass
     return found
 
 
@@ -71,6 +86,7 @@ def _is_none(node: FunctionNode) -> bool:
 @dataclass
 class _Class:
     node: ast.ClassDef
+    changing: Mapping[str, str]                              # the names of `insort`, `heappush` and the like
     methods: dict[str, FunctionNode] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -88,6 +104,42 @@ class _Class:
         """The methods that everybody can call, without the constructor."""
         return {n: m for n, m in self.methods.items() if (not n.startswith("_") or n.startswith("__") and n not in ("__init__", "__repr__"))
                 and n != projection and not _marks(m) & {"invariant", "ghost", "lemma", "staticmethod", "classmethod"}}
+
+    def changes(self, method: str) -> bool:
+        return "mutating" in _marks(self.methods[method])
+
+    def after(self, stmts: Sequence[ast.stmt], itself: str, changed: bool) -> bool | None:
+        """Whether the object can have changed when the statements are done, or None if they always leave the method or the loop."""
+        for stmt in stmts:
+            match stmt:
+                case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
+                    return None
+                case ast.If(test, body, orelse):
+                    changed = changed or self.modifies(test, itself)
+                    ends = [self.after(b, itself, changed) for b in (body, orelse)]
+                case ast.Match(_, cases):
+                    ends = [self.after(c.body, itself, changed) for c in cases]
+                    if not any(isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None and c.guard is None for c in cases):
+                        ends.append(changed)
+                case _:
+                    ends = [changed or self.modifies(stmt, itself)]
+            if all(e is None for e in ends):
+                return None
+            changed = any(ends)
+        return changed
+
+    def modifies(self, stmt: ast.AST, itself: str) -> bool:
+        for node in ast.walk(stmt):
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)) and _root(node) == itself:
+                return True
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _root(node.func) == itself:
+                method = node.func.attr
+                direct = isinstance(node.func.value, ast.Name) and method in self.methods
+                if self.changes(method) if direct else method in _MUTATORS:
+                    return True
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.changing and any(_root(a) == itself for a in node.args[:1]):
+                return True
+        return False
 
 
 def _receiver(node: FunctionNode) -> str:
@@ -118,10 +170,9 @@ def _at[T: ast.AST](made: T, place: ast.AST) -> T:
 class _Model:
     """The functions that a model turns into."""
 
-    def __init__(self, cls: _Class, classes: Mapping[str, _Class], changing: Collection[str]) -> None:
+    def __init__(self, cls: _Class, classes: Mapping[str, _Class]) -> None:
         self.cls = cls
         self.classes = classes
-        self.changing = changing                            # the names of `insort`, `heappush` and the like
         self.problems: list[Problem] = []
         self.raised: dict[str, tuple[str, ...]] = {}        # the exceptions of each method, without the ones that its calls must exclude
         for name in cls.methods:
@@ -135,9 +186,6 @@ class _Model:
 
     def outcome(self, method: str) -> str:
         return f"{self.cls.name}%{method}%outcome"
-
-    def changes(self, method: str) -> bool:
-        return "mutating" in _marks(self.cls.methods[method])
 
     # --- what can be raised -----------------------------------------------------------------------------------
 
@@ -192,7 +240,7 @@ class _Model:
         if method == "__init__":
             body = [cast(ast.stmt, _Locals(itself).visit(s)) for s in body]
         made = self._refusals(body, itself, False, False)
-        if self._after(made, itself, False) is not None:
+        if self.cls.after(made, itself, False) is not None:
             made.append(ast.Return(self._nothing()))
         first = [] if method == "__init__" else [ast.arg(itself, _name(self.cls.name))]
         if wanted is None:
@@ -226,13 +274,13 @@ class _Model:
         """
         states = [changed]
         for stmt in stmts:
-            states.append(bool(self._after([stmt], itself, states[-1])))
+            states.append(bool(self.cls.after([stmt], itself, states[-1])))
         made: list[ast.stmt] = []
         for i, stmt in enumerate(stmts):
             later = more or any(self._refuses(s, itself, states[j]) for j, s in enumerate(stmts) if j > i)
             if states[i]:
                 self._refusing(stmt, itself, True, later)       # only for the problems in it
-                if self._after(made, itself, False) is not None:
+                if self.cls.after(made, itself, False) is not None:
                     made.append(_at(ast.Return(self._nothing()), stmt))
                 continue
             if not later and not self._refuses(stmt, itself, False):
@@ -261,7 +309,7 @@ class _Model:
                     end.func = _name(self.field(_method(call), *self.wanted))
                 made += [_at(ast.Assign([_name(why, True)], asked), stmt), _at(ast.If(found, [ast.Return(end)], []), stmt)]
         inside = any(self._refuses(s, itself, changed) for s in _statements([stmt])[1:])
-        if any(self._modifies(p, itself) for p in _parts(stmt)):
+        if any(self.cls.modifies(p, itself) for p in _parts(stmt)):
             for nested in _statements([stmt])[1:]:
                 self._refusing(nested, itself, True, True)
             return [*made, _at(ast.Return(self._nothing()), stmt)] if later or inside else made
@@ -275,7 +323,7 @@ class _Model:
                     case.body = self._refusals(case.body, itself, changed, later) or [ast.copy_location(ast.Pass(), stmt)]
                 return [*made, stmt]
             case ast.For() | ast.While() if later or inside:
-                stmt.body = self._refusals(stmt.body, itself, changed or self._modifies(stmt, itself), True)
+                stmt.body = self._refusals(stmt.body, itself, changed or self.cls.modifies(stmt, itself), True)
                 return [*made, stmt]
             case _:
                 pass
@@ -284,39 +332,6 @@ class _Model:
         if isinstance(stmt, ast.Return):
             return [*made, _at(ast.Return(self._nothing()), stmt)]
         return [*made, stmt]
-
-    def _after(self, stmts: Sequence[ast.stmt], itself: str, changed: bool) -> bool | None:
-        """Whether the object can have changed when the statements are done, or None if they always leave the method or the loop."""
-        for stmt in stmts:
-            match stmt:
-                case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
-                    return None
-                case ast.If(test, body, orelse):
-                    changed = changed or self._modifies(test, itself)
-                    ends = [self._after(b, itself, changed) for b in (body, orelse)]
-                case ast.Match(_, cases):
-                    ends = [self._after(c.body, itself, changed) for c in cases]
-                    if not any(isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None and c.guard is None for c in cases):
-                        ends.append(changed)
-                case _:
-                    ends = [changed or self._modifies(stmt, itself)]
-            if all(e is None for e in ends):
-                return None
-            changed = any(ends)
-        return changed
-
-    def _modifies(self, stmt: ast.AST, itself: str) -> bool:
-        for node in ast.walk(stmt):
-            if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)) and _root(node) == itself:
-                return True
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _root(node.func) == itself:
-                method = node.func.attr
-                direct = isinstance(node.func.value, ast.Name) and method in self.cls.methods
-                if self.changes(method) if direct else method in _MUTATORS:
-                    return True
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.changing and any(_root(a) == itself for a in node.args[:1]):
-                return True
-        return False
 
     # --- what a call returns and changes ------------------------------------------------------------------------
 
@@ -536,7 +551,7 @@ class _Changed(ast.NodeTransformer):
     def _through(self, stmt: ast.stmt, user: ast.Return | ast.Assign | ast.AnnAssign | None) -> list[ast.stmt] | None:
         """A call of a method that changes the object, as one of its function. `user`: what is done with the result."""
         called = self.model.called(stmt, self.itself)
-        if called is None or not self.model.changes(called[0]):
+        if called is None or not self.model.cls.changes(called[0]):
             return None
         method, call = called
         args = [cast(ast.expr, self.visit(a)) for a in call.args]
@@ -634,7 +649,7 @@ class _Agreement:
             now = ast.Call(ast.Attribute(_name(_receiver(node)), self.projection.name, ast.Load()), [], [])
             given: list[ast.expr] = [_name(p.arg) for p in _parameters(node)]
             clauses = model.raises(name, [now, *given], now if "mutating" in _marks(node) else None)
-            if model.changes(name):
+            if model.cls.changes(name):
                 clauses += model.agreement(name, now, given, _is_none(node))
             else:
                 asked = self._query(name, now, node)
@@ -662,13 +677,18 @@ class _Agreement:
         return ast.Call(method, [_name(p.arg) for p in (node.args.posonlyargs + node.args.args)[1:]], keywords)
 
 
+def _changing(tree: ast.Module) -> dict[str, str]:
+    """The names of `insort`, `heappush` and the like."""
+    return {a.asname or a.name: a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names if a.name in CHANGING}
+
+
 def derive(tree: ast.Module) -> list[Problem]:
     """Give the classes with `@implements` and their models the contracts that follow from it."""
     chosen = [(n, m) for n in tree.body if isinstance(n, ast.ClassDef) and (m := model_of(n)) is not None]
     if not chosen:
         return []
-    classes = {n.name: _Class(n) for n in tree.body if isinstance(n, ast.ClassDef)}
-    changing = {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names if a.name in CHANGING}
+    changing = _changing(tree)
+    classes = {n.name: _Class(n, changing) for n in tree.body if isinstance(n, ast.ClassDef)}
     problems: list[Problem] = []
     models: dict[str, _Model] = {}
     agreements: list[_Agreement] = []
@@ -681,13 +701,19 @@ def derive(tree: ast.Module) -> list[Problem]:
         problems += found
         if found or model is None:
             continue
-        agreement = _Agreement(models.setdefault(model.name, _Model(model, classes, changing)), classes[node.name])
+        if model.name not in models:
+            for method in model.methods.values():
+                _refuse(model, method, classes, None)
+            models[model.name] = _Model(model, classes)
+        agreement = _Agreement(models[model.name], classes[node.name])
         found = list(agreement.problems())
         if not found and (other := agreement.constructor()) is not None:
             found = [other]
         problems += found
         if not found:
             agreements.append(agreement)
+            for name, method in classes[node.name].operations().items():
+                _refuse(classes[node.name], method, classes, models[model.name].raised.get(name, ()))
     for model_ in models.values():
         for name in (n for n, raised in model_.raised.items() if raised and n in model_.cls.methods):
             model_.refusals(name)
@@ -702,6 +728,31 @@ def derive(tree: ast.Module) -> list[Problem]:
         agreement.promise()
     _import_words(tree)
     return []
+
+
+def _refuse(cls: _Class, method: FunctionNode, classes: Mapping[str, _Class], wanted: Collection[str] | None) -> None:
+    """Make the errors explicit that Python raises by itself. `wanted`: only these."""
+    if method.name == "__init__" or not method.args.posonlyargs + method.args.args or wanted == ():
+        return
+    itself = _receiver(method)
+    fields = {name: {cast(ast.Name, f.target).id: f.annotation for f in c.fields} for name, c in classes.items()}
+    known: dict[str, ast.expr | None] = {f"{itself}.{n}": t for n, t in {**fields[cls.name], **field_types(cls.node)}.items()}
+    for param in _parameters(method):
+        match param.annotation:
+            case ast.Subscript(ast.Name("Own"), kind):
+                known[param.arg] = kind
+            case kind:
+                known[param.arg] = kind
+    assigned = bound_names(method.body)
+    known = {n: t for n, t in known.items() if n not in assigned}
+    method.body = Refusals(known, fields, cls.changing, wanted).block(method.body, False, lambda s, changed: cls.after([s], itself, changed) is not False)
+
+
+def make_refusals_explicit(tree: ast.Module, name: str, method: str) -> None:
+    """The errors that Python raises by itself in a method, as `raise` statements in front of what raises them."""
+    changing = _changing(tree)
+    classes = {n.name: _Class(n, changing) for n in tree.body if isinstance(n, ast.ClassDef)}
+    _refuse(classes[name], classes[name].methods[method], classes, None)
 
 
 def problems_of(tree: ast.Module) -> list[Problem]:
@@ -747,14 +798,14 @@ def _functions(model: _Model) -> list[ast.stmt]:
             continue
         if model.raised[name]:
             made += model.refusals(name)
-        if name != "__init__" and model.changes(name):
+        if name != "__init__" and model.cls.changes(name):
             made.append(model.effect(name))
         itself = _name(_receiver(node))
         given: list[ast.expr] = [_name(p.arg) for p in _parameters(node)]
-        clauses = model.raises(name, given if name == "__init__" else [itself, *given], itself if model.changes(name) else None)
+        clauses = model.raises(name, given if name == "__init__" else [itself, *given], itself if model.cls.changes(name) else None)
         if name != "__init__" and model.loops(name):
             continue                                            # true, but nothing that a proof can show
-        if name != "__init__" and model.changes(name):
+        if name != "__init__" and model.cls.changes(name):
             clauses += model.agreement(name, itself, given, _is_none(node))
         contracts.append((node, clauses))
     for node, clauses in contracts:

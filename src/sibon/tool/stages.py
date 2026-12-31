@@ -274,8 +274,9 @@ def effects(src: SourceFile) -> dict[int, str]:
         found: dict[int, tuple[set[str], set[str]]] = {}
         raised: dict[int, set[str]] = {}
         for name, fn in typed.module.written.items():
-            if linked.owns(fn.node) and fn.escapes:
-                raised.setdefault(linked.span(fn.node).line, set()).update(map(linked.shown, fn.escapes))
+            refused = [*fn.escapes, *agree.model_exceptions(fn.node)]
+            if linked.owns(fn.node) and refused:
+                raised.setdefault(linked.span(fn.node).line, set()).update(map(linked.shown, refused))
             if not linked.owns(fn.node) or not any(p.mode == "mut" for p in fn.params):
                 continue
             changed, same = found.setdefault(linked.span(fn.node).line, (set(), set()))     # a subclass can have the same method

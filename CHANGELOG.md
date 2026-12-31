@@ -3,7 +3,8 @@
 ## Unreleased
 
 - `@implements(Queue)` on a class proves that it behaves like `Queue`, a simpler class with the same public methods: the same exceptions, results and
-  objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
+  objects, one call at a time. The simple class is the whole specification, also where `self.scores[name]` raises a `KeyError` by itself. See "A class and its
+  model" in the reference.
 - `heappush`, `heappop` and `heapify` from `heapq`, and `is_heap(xs)` for specifications. The checker finds by itself that a field or a list in a loop stays
   a heap. With `@implements` it proves that a class with a heap behaves like one that sorts a list each time.
 - `del xs[a:b]` and `xs[a:b] = ys` for lists. This was error C205.

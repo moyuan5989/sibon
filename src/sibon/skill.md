@@ -115,7 +115,8 @@ class FastQueue:
 - Write the model first, from the request alone, and read it once more against every sentence: it is the specification. It has the same public methods with
   the same parameters. Compute everything from the smallest state, with comprehensions and slices and without loops, however slow that is.
 - A method of the model tests everything first, with one `if ...: raise ...` for each reason in the order of the request, and then changes the object.
-  Neither class gets `requires` or `raises`.
+  `return self.scores[name]` refuses an unknown name with a `KeyError` and needs no test of its own. `sibon contracts FILE`
+  lists what each method can raise: compare it with the request. Neither class gets `requires` or `raises`.
 - Then write the class and its invariants. `sibon test` compares both on many sequences of calls, and `sibon check` proves it. "ValueError is raised only if
   `Queue.add` raises it" with a sequence of calls means that the two differ there. Find out from the request which one is right.
 - Rules can use either class. What is proved about the model holds for the other one.
