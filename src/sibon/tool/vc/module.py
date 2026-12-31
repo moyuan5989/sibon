@@ -403,21 +403,23 @@ class Context:
 
         add("contract", implies(guard, promised))
         recursive = self.recursive(name, name)
+        # Without recursion the equation only gives the body a name. So it holds for every object, and nobody has to prove invariants to use it.
+        returns = guard if recursive else self._normal(executor, fn, bound, valid=False)
         for depth in range(UNFOLDINGS, 0, -1) if recursive else (UNFOLDINGS,):
             applied = Val(self.apply(name, args, depth), fn.result)
             body = self._definition(fn, bound, guard, depth)
             if body is None:
                 break
-            add("definition", implies(guard, eq(applied.term, body)), recursive)
+            add("definition", implies(returns, eq(applied.term, body)), recursive)
             if recursive:
                 add("folding", eq(applied.term, self.apply(name, args, depth - 1)), recursive)
         return found
 
-    def _normal(self, executor: Executor, fn: Function, given: Mapping[str, Val]) -> Term:
-        """The arguments are allowed, and the function returns."""
+    def _normal(self, executor: Executor, fn: Function, given: Mapping[str, Val], *, valid: bool = True) -> Term:
+        """The arguments are allowed, and the function returns. `valid`: the arguments also satisfy what their types say about values."""
         executor.state = State(given)
         contract = self.contract(fn.name)
-        for param in fn.params:
+        for param in fn.params if valid else ():
             executor.assume(self.parameter_condition(fn, param.name, given[param.name]))
         for clause in contract.requires:
             executor.assume(executor.formula(clause, given, given))
