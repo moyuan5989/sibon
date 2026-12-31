@@ -9,6 +9,7 @@ from typing import Literal
 
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface.agree import complete
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.symbols import Function, defaults_of, field_defaults
 from sibon.tool.types.ty import NONE, Cap, Exc, Record
@@ -95,7 +96,7 @@ class Report:
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
     found = [_module_obligations(context)] if only is None or MODULE in only else []
     for name, fn in context.functions.items():
-        if fn.origin is None and context.src.owns(fn.node) and (only is None or name in only):
+        if fn.origin is None and (context.src.owns(fn.node) or complete(fn.node) is not None) and (only is None or name in only):
             found.append(_function_obligations(context, fn))
     return found
 
@@ -206,7 +207,9 @@ def _leave(context: Context, executor: Executor, fn: Function, exit_: Exit, span
     conditions = [(c, context.raise_condition(executor, fn.name, c, given)) for c in contract.raises]
     declared = [(c, holds) for c, holds in conditions if exit_.exception in context.raised_as(c)]
     if exit_.kind == "raise" and (not declared or all(c.condition is not None for c, _ in declared)):
-        text = f"{exit_.exception} is raised only as declared" if declared else f"{exit_.exception} is not declared by `raises`"
+        others = complete(fn.node)
+        text = f"{exit_.exception} is raised only {f'if {others} raises it' if others else 'as declared'}" if declared else \
+            f"{exit_.exception} is never raised by {others}" if others else f"{exit_.exception} is not declared by `raises`"
         executor.prove("raises", or_(holds for _, holds in declared), span, text)
     for param in fn.params:
         if param.mode == "mut":

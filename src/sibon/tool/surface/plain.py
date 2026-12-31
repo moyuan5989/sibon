@@ -28,7 +28,7 @@ type Problem = tuple[ast.AST, str]
 
 def init_of(node: ast.ClassDef) -> ast.FunctionDef | None:
     """The `__init__` of a class that is neither a data class nor has a base."""
-    if node.decorator_list or node.bases:
+    if node.bases or any(not (isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "implements") for d in node.decorator_list):
         return None
     return next((m for m in node.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"), None)
 

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 
 from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import SourceFile
+from sibon.tool.surface.agree import complete
 from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_rule, is_spec_block, loop_block, parse_program,
@@ -97,8 +98,8 @@ def check_types(src: SourceFile) -> TypedModule:
         diagnostics.append(Diagnostic(code, src.span(node), message, fix))
 
     reporter = Reporter(emit)
-    for node, message in problems:                                 # the syntax stage has seen only one file
-        reporter.report("D304", node, message)
+    for code, node, message in problems:                           # the syntax stage has seen only one file
+        reporter.report(code, node, message)
     collector = Collector(src, tree, reporter)
     module = collector.collect()
     checker = Checker(src, collector, reporter)
@@ -196,7 +197,7 @@ class Checker(Expressions):
         everything = self.module.everything
         declared = {n: frozenset(e for name in _declared(fn) for e in self.module.raised_as(name)) for n, fn in everything.items()}
         exits = {n: self.exits.get(n) or self.exits.get(fn.origin or "") or Exits()
-                 for n, fn in everything.items() if not (fn.trusted or fn.ghost or fn.invariant)}
+                 for n, fn in everything.items() if not (fn.trusted or fn.ghost or fn.invariant or complete(fn.node))}
         exits |= {n: Exits(e.raised, set(), e.again) for n, e in exits.items() if not everything[n].params}     # no argument can be to blame
         for name, fn in everything.items():                     # a rule is only about the calls that are not refused
             if name in exits and fn.params and is_rule(name, fn.node):

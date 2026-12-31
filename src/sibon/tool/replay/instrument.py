@@ -78,7 +78,7 @@ class Formula(ast.NodeTransformer):
         return typing.cast(ast.expr, self.visit(copy.deepcopy(expr)))
 
     def visit_Call(self, node: ast.Call) -> ast.expr:
-        name = node.func.id if isinstance(node.func, ast.Name) else ""
+        name = node.func.id.removeprefix("%") if isinstance(node.func, ast.Name) else ""
         if name == "done":
             return ast.copy_location(_method(self.loops[ast.unparse(node.args[0])], "done"), node)
         self.generic_visit(node)

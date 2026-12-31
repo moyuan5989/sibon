@@ -102,11 +102,14 @@ _ALL: tuple[Rule, ...] = (
     Rule("S134", "S", "lambda in a gather_all generator captures the generator's variable",
          "pass the value as an ordinary argument instead of capturing it"),
     Rule("S138", "S", "decorator not in the subset",
-         "use only dataclass, property, staticmethod, classmethod, mutating, invariant, ghost, lemma, opaque, transparent and trusted"),
+         "use only dataclass, property, staticmethod, classmethod, mutating, implements, invariant, ghost, lemma, opaque, transparent and trusted"),
     Rule("S139", "S", "`Mut` parameter or `@mutating` self is rebound",
          "the caller would not see the new object; use `xs.clear()` then `xs.extend(...)`", autofix=True),
     Rule("S140", "S", "wrong name for an expression in a contract",
          "a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else"),
+    Rule("S141", "S", "a class and the model that it implements do not fit together",
+         "both classes have the same public methods with the same parameters and results; the class has one method that returns the model; "
+         "the model is a plain class that refuses with `raise` before it changes anything", stage="types"),
     # --- clarity ----------------------------------------------------------------------------------
     Rule("C201", "C", "`== None`", "`is None`", autofix=True),
     Rule("C202", "C", "`zip` without `strict=True`", "`zip(a, b, strict=True)`", autofix=True),

@@ -15,6 +15,7 @@ from typing import Any, cast
 from sibon.tool.replay.contract import Clause, literal, shown
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped, Stop
 from sibon.tool.replay.values import NoValues, Undecided, Values, capability_of, conforms, maker
+from sibon.tool.surface.agree import complete
 
 OTHERS = 60                                     # outcomes to try after a run
 STEPS = 20_000                                  # to evaluate the contract for one of them
@@ -63,7 +64,8 @@ class Loose:
         self.values = values
         said = len(self.contract.ensures) - program.name.endswith(".__len__")       # that one always has a clause
         self.changed = [i for i in self.contract.changed if capability_of(self.contract.hints[i]) is None]
-        self.applies = not self.contract.trusted and (said > 0 or bool(self.changed))
+        # A class that follows a model can keep its fields as it likes.
+        self.applies = not self.contract.trusted and complete(program.nodes[program.name]) is None and (said > 0 or bool(self.changed))
         self.kept = {i: kept.get(self.contract.params[i], ()) for i in self.changed}
         self.compared = 0                                       # runs
 

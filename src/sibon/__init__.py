@@ -19,7 +19,7 @@ __all__ = [
     "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges", "invariant", "assume",
     "prove", "reveal", "nonlinear", "compute", "bitvector",
     "old", "implies", "same", "forall", "exists", "done", "calls", "Call", "trace", "clone",
-    "mutating", "ghost", "lemma", "trusted", "opaque", "transparent",
+    "mutating", "implements", "ghost", "lemma", "trusted", "opaque", "transparent",
 ]
 
 SPEC: bool = False
@@ -252,6 +252,15 @@ class Capability(Protocol):
 def mutating[F: Callable[..., Any]](method: F, /) -> F:
     """The method may change ``self`` (Swift's ``mutating func``). Others borrow ``self`` read-only."""
     return method
+
+
+def implements[C: type](model: type, /) -> Callable[[C], C]:
+    """The class behaves like ``model``, a simple class with the same public methods: the same exceptions, results and order of iteration.
+
+    One method of the class returns the model that an object stands for, such as ``def model(self) -> Stock: return Stock(self.count)``."""
+    def unchanged(cls: C) -> C:
+        return cls
+    return unchanged
 
 
 def ghost[F: Callable[..., Any]](function: F, /) -> F:

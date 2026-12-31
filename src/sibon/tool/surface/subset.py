@@ -648,7 +648,11 @@ class SubsetChecker:
     def _check_decorators(self, node: FunctionNode | ast.ClassDef) -> None:
         for dec in node.decorator_list:
             name = _decorator_name(dec)
-            if name in ALLOWED_DECORATORS and (name == "dataclass") != isinstance(node, ast.ClassDef):
+            if name == "implements":
+                if not (isinstance(node, ast.ClassDef) and isinstance(dec, ast.Call) and len(dec.args) == 1 and isinstance(dec.args[0], ast.Name)
+                        and not dec.keywords):
+                    self.report("S138", dec, "`@implements(Model)` stands above a class and names another class")
+            elif name in ALLOWED_DECORATORS and (name == "dataclass") != isinstance(node, ast.ClassDef):
                 self.report("S138", dec, f"`@{name}` is for {'functions and methods' if name != 'dataclass' else 'classes'}")
             elif name in ALLOWED_DECORATORS and name != "dataclass" and isinstance(dec, ast.Call):
                 self.report("S138", dec, f"write `@{name}` without parentheses")

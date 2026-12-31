@@ -84,6 +84,10 @@ class SourceFile:
         return start, end
 
     def segment(self, node: ast.AST) -> str:
+        """The text of a node. A clause that the checker has added can bring one of its own."""
+        said: str | None = getattr(node, "said", None)
+        if said is not None:
+            return said
         start, end = self.node_range(node)
         return self.text[start:end]
 

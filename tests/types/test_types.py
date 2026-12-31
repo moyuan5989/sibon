@@ -26,8 +26,8 @@ from typing import Annotated, Literal, NewType, Protocol, Self, assert_never
 from annotated_types import Ge, MinLen
 
 from sibon import (
-    SPEC, Capability, Mut, Own, clone, decreases, done, ensures, ghost, implies, invariant, lemma, mutating, old, raises, requires, trace,
-    trusted,
+    SPEC, Capability, Mut, Own, clone, decreases, done, ensures, ghost, implements, implies, invariant, lemma, mutating, old, raises, requires,
+    trace, trusted,
 )
 from sibon.aio import gather, gather_all
 
@@ -513,6 +513,12 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S426", "def f(x: int) -> int:\n    try:\n        return x // 2\n    except ValueError:\n        x = 0\n    else:\n"
              "        x = 1\n    return x",
      "def f(x: int) -> int:\n    try:\n        x = x // 2\n    except ValueError:\n        x = 0\n    else:\n        x = 1\n    return x"),
+    ("S141",
+     "class Count:\n    def __init__(self) -> None:\n        self.n = 0\n    @mutating\n    def up(self) -> int:\n        self.n += 1\n        return self.n\n"
+     "@implements(Count)\nclass Steps:\n    def __init__(self) -> None:\n        self.twice = 0\n    def _count(self) -> Count:\n        c = Count()\n        c.n = self.twice // 2\n        return c\n",
+     "class Count:\n    def __init__(self) -> None:\n        self.n = 0\n    @mutating\n    def up(self) -> int:\n        self.n += 1\n        return self.n\n"
+     "@implements(Count)\nclass Steps:\n    def __init__(self) -> None:\n        self.twice = 0\n    def _count(self) -> Count:\n        c = Count()\n        c.n = self.twice // 2\n        return c\n"
+     "    @mutating\n    def up(self) -> int:\n        self.twice += 2\n        return self.twice // 2"),
 ]
 
 

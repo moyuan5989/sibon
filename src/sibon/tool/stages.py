@@ -17,6 +17,7 @@ from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, proved_by_running, recursive_callees, refute, run_callers, screened, search_all
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
+from sibon.tool.surface import agree
 from sibon.tool.surface.blocks import contract_block, is_spec_block
 from sibon.tool.surface.link import FOUND, Packed, load_imports, packed, parts, unpacked
 from sibon.tool.surface.subset import check_source
@@ -83,16 +84,17 @@ def _shown_outcome(src: SourceFile, outcome: Outcome) -> Outcome:
 def _shown(src: SourceFile, report: Report) -> Report:
     """With the names that the user knows."""
     def said(text: str) -> str:
-        return src.shown(_FOUND.sub(lambda name: f"`{src.found[int(name[1])].claim}`", text))
+        return src.shown(agree.shown(_FOUND.sub(lambda name: f"`{src.found[int(name[1])].claim}`", text)))
 
     def call(example: Counterexample | None) -> Counterexample | None:
-        return None if example is None else replace(example, call=src.shown(example.call), what=said(example.what))
+        return None if example is None else replace(example, call=said(example.call), what=said(example.what))
 
     def view(known: View | None) -> View | None:
         return None if known is None else replace(known, left=tuple(map(said, known.left)), facts=tuple(replace(f, text=said(f.text)) for f in known.facts))
 
     left = tuple(replace(o, goal=replace(o.goal, text=said(o.goal.text)), example=call(o.example), view=view(o.view)) for o in report.open)
-    return replace(report, open=left, relies_on=tuple(map(src.shown, report.relies_on)), trusts=tuple(map(src.shown, report.trusts)),
+    used = dict.fromkeys(zip(map(said, report.relies_on), report.defined_at, strict=True))
+    return replace(report, open=left, relies_on=tuple(n for n, _ in used), defined_at=tuple(at for _, at in used), trusts=tuple(map(src.shown, report.trusts)),
                    reason=src.shown(report.reason), fails=call(report.fails),
                    unfinished=None if report.unfinished is None else src.shown(report.unfinished))
 
@@ -120,9 +122,24 @@ def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collec
         reports = explain(linked, typed, reports)
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
-    known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}
+    agreed = {n.rpartition(".")[0] for n, fn in typed.module.written.items() if agree.complete(fn.node) is not None}     # nobody need declare more
+    known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items() if n.rpartition(".")[0] not in agreed}
     return [replace(_shown(linked, _without(r, proved)), bare=r.function in bare,
-                    escapes=known.get(r.function, ())) for r in reports if FOUND not in r.function or r.verdict != "proved"]
+                    escapes=known.get(r.function, ())) for r in _of_models(linked, typed, reports) if FOUND not in r.function or r.verdict != "proved"]
+
+
+def _of_models(linked: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
+    """One report for each method of a model, also about the functions that it turns into, and only an open one if the model is imported."""
+    functions, found = typed.module.written, dict[str, Report]()
+    for report in reports:
+        name = agree.shown(report.function)
+        if name in functions and agree.complete(functions[name].node) is None or name not in functions:
+            found[report.function] = report
+        elif report.verdict != "proved" and (name not in found or found[name].verdict == "proved" or not found[name].open):
+            found[name] = replace(report, function=name)
+        elif report.function == name and name not in found and linked.owns(functions[name].node):
+            found[name] = report
+    return [*found.values()]
 
 
 def invariants(src: SourceFile) -> tuple[Found, ...]:
@@ -373,7 +390,7 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
     with deep_recursion():
         src = load_imports(src)[0]
         typed = check_types(src)
-        functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only)}
+        functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only) and agree.shown(n) == n}
         names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
         used = _definitions(typed)
         context = Context(src, typed)

@@ -9,6 +9,7 @@ This page lists the assumptions behind that, how the checker is tested, and wher
   check.
 - **Contracts of `@trusted` functions and of capabilities are true.** `sibon check` lists each one and what relies on it.
 - **Every `assume(...)` is true.** These are listed too.
+- **The model of a class with `@implements` is right.** Only its behaviour is compared; the reference says what does not belong to it.
 - **Arguments have the declared types, and `requires` holds.** Calls in Sibon are checked. Calls from ordinary Python are
   not, unless they go through `guarded`.
 - **Nobody changes Sibon's objects from outside**, with `setattr` or from another thread for example.

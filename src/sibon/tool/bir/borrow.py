@@ -661,7 +661,7 @@ class BorrowChecker:
         names = dict(stmt.names)
 
         def visit(node: ast.AST) -> None:
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "old":
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id.removeprefix("%") == "old":
                 return
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and self.tracked(names.get(node.id, "")):
                 self.read(ir.Place(names[node.id]), self.src.span(node))

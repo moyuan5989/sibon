@@ -772,6 +772,99 @@ if SPEC:
         closed_form(k)
 ```
 
+## A class and its model
+
+What a class should do is often easiest to say with a program: the simplest class that does the same, without an index, a cache or a counter.
+`@implements` makes that class the contract of the other one.
+
+```python
+# sibon: 2027
+from sibon import implements, invariant, mutating
+
+
+class Queue:
+    """Jobs that wait, the oldest first."""
+
+    def __init__(self) -> None:
+        self.jobs: list[str] = []
+
+    def __len__(self) -> int:
+        return len(self.jobs)
+
+    @mutating
+    def add(self, job: str) -> None:
+        if job in self.jobs:
+            raise ValueError(job)
+        self.jobs.append(job)
+
+    @mutating
+    def take(self) -> str:
+        if not self.jobs:
+            raise IndexError
+        return self.jobs.pop(0)
+
+
+@implements(Queue)
+class FastQueue:
+    """The jobs from `start` on wait, so that `take` has nothing to move."""
+
+    def __init__(self) -> None:
+        self.jobs: list[str] = []
+        self.start = 0
+
+    @invariant
+    def inside(self) -> bool:
+        return 0 <= self.start <= len(self.jobs)
+
+    def _queue(self) -> Queue:
+        queue = Queue()
+        queue.jobs = self.jobs[self.start:]
+        return queue
+
+    def __len__(self) -> int:
+        return len(self.jobs) - self.start
+
+    @mutating
+    def add(self, job: str) -> None:
+        if job in self.jobs[self.start:]:
+            raise ValueError(job)
+        self.jobs.append(job)
+
+    @mutating
+    def take(self) -> str:
+        if self.start == len(self.jobs):
+            raise IndexError
+        self.start += 1
+        return self.jobs[self.start - 1]
+```
+
+Nothing else has to be written. For every call, `FastQueue` has to raise the same exceptions as `Queue`, return the same, and stand for the same queue
+afterwards. The one method that returns the model, here `_queue`, says which queue an object stands for. If `add` looked for `job` in all of `self.jobs`:
+
+```
+queues.py:48:5: refuted FastQueue.add/raises#1: ValueError is raised only if `Queue.add` raises it
+    fastqueue = FastQueue(); fastqueue.add('b'); fastqueue.take(); fastqueue.add('b'): raises ValueError('b')
+```
+
+Callers of `FastQueue` know what they know about `Queue`, so rules are proved from the model. The invariants of the class and lemmas are still yours to write.
+
+The model is an ordinary class, a data class for example, and can be in another module. Its methods
+
+- refuse with `raise`, and before they change anything. They have no `raises` or `requires`, and no `try`. A method can call others, as long as those
+  refuse nothing after a change;
+- need no loops: a proof cannot follow the loop of a model, and `sibon test` can. Use comprehensions, slices, `sum` and the like.
+
+Both classes have the same public methods, with the same parameters, defaults and results, and the same special methods. What is compared:
+
+| | |
+|---|---|
+| exceptions | the class, and the fields if the program defines the exception; not what `ValueError(...)` and other builtin ones are given |
+| results | also the order of the keys of dictionaries, as `same` does |
+| the object | as the model sees it, after the constructor and after each method that changes something |
+| not compared | fields that callers read without a method, `__repr__`, static methods and class methods, time and memory |
+
+If the model does not fit, or something is not covered yet, such as a base class, `Mut` parameters, capabilities or async methods, `sibon check` says so (`S141`).
+
 ## Contracts that say too little
 
 A proof shows that a function does what its contract says, and no more. `sibon test` therefore also looks for other outcomes that

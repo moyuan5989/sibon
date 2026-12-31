@@ -15,7 +15,7 @@ SIBON_EXPORTS: dict[str, frozenset[str] | None] = {
     "sibon": frozenset({
         "SPEC", "Mut", "Own", "Capability", "requires", "ensures", "raises", "decreases", "diverges",
         "invariant", "assume", "prove", "reveal", "nonlinear", "compute", "bitvector", "old", "implies", "same",
-        "forall", "exists", "done", "calls", "trace", "clone", "mutating", "ghost", "lemma", "trusted", "opaque",
+        "forall", "exists", "done", "calls", "trace", "clone", "mutating", "implements", "ghost", "lemma", "trusted", "opaque",
         "transparent",
     }),
     "sibon.aio": frozenset({"gather", "gather_all"}),

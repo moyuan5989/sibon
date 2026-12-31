@@ -19,6 +19,7 @@ The checker reports these with `U001` and says what to write instead.
 | `bytes`, `frozendict` | `tuple[int, ...]`, a tuple of pairs |
 | `NewType` of other types than `int` and `str` | a frozen data class with one field |
 | `prove`, `reveal`, `@opaque`, `diverges` | `assert`, lemmas |
+| `@implements` for a class with a base, type parameters, async methods, `Mut` parameters or capabilities, or for a model that implements another one | contracts |
 | `forall` and `exists` over a type parameter, in a class invariant, or for a type with a refinement | `all(...)` and `any(...)`, a condition in the claim |
 | `Color(value)` | a function with a `match` |
 | `@staticmethod` and `@classmethod` in generic classes | a function |
@@ -35,6 +36,7 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
   need an `invariant`.
 - **Classes.** The checker finds invariants about single keys and numbers. An `@invariant` has to say what depends on a condition, such as "every open
   order has stock", and how sums and lengths belong together. It finds none for data classes and generic classes.
+- **Models with loops.** The result of a method whose model has a loop is compared in runs, not in proofs. Comprehensions are no loops here.
 - **Induction.** A claim about all lists of a recursive function often needs a lemma. The checker proves it by
   induction over `n - 1` and the parts of a tree; a lemma that needs another step has to call itself.
 - **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.

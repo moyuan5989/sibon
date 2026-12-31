@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `@implements(Queue)` on a class proves that it behaves like `Queue`, a simpler class with the same public methods: the same exceptions, results and
+  objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
 - `same(a, b)` in specifications: equal, with the keys of all dictionaries in the same order.
 - If a function calls a helper that raises an exception of the program and has no contract, the checker knows what is in the fields of the exception.
 - `sibon check` and `sibon test` show errors that calls lead to before everything else, and only name the functions with other open goals until

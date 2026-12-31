@@ -98,6 +98,29 @@ def example() -> None:
 - For a new request, first go through the old rules. Keep each one that the request does not change. Change the ones that it does change, and
   write new ones for what the new rule means for every older operation and report.
 
+## A model for a class
+
+If a class keeps the same facts in several places, such as an index, a cache, a running total or a position in a list, write the simplest class that does
+what the request says, and let the checker compare the two after every call:
+
+```python
+@implements(Queue)
+class FastQueue:
+    def _queue(self) -> Queue:                 # the queue that this object stands for; its name does not matter
+        queue = Queue()
+        queue.jobs = self.jobs[self.start:]
+        return queue
+```
+
+- Write the model first, from the request alone, and read it once more against every sentence: it is the specification. It has the same public methods with
+  the same parameters. Compute everything from the smallest state, with comprehensions and slices and without loops, however slow that is.
+- A method of the model tests everything first, with one `if ...: raise ...` for each reason in the order of the request, and then changes the object.
+  Neither class gets `requires` or `raises`.
+- Then write the class and its invariants. `sibon test` compares both on many sequences of calls, and `sibon check` proves it. "ValueError is raised only if
+  `Queue.add` raises it" with a sequence of calls means that the two differ there. Find out from the request which one is right.
+- Rules can use either class. What is proved about the model holds for the other one.
+- Fields that callers read directly are not compared, so give them a method or a property.
+
 ## Proofs
 
 When a goal stays open, look for these first:
@@ -367,9 +390,10 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S132 | S | asyncio API | use sibon.aio.gather or gather_all; there is no create_task, TaskGroup, timeout or sleep | yes |
 | S133 | S | malformed gather or gather_all | gather takes 2 to 6 calls; gather_all takes one generator expression of calls and limit >= 1 |  |
 | S134 | S | lambda in a gather_all generator captures the generator's variable | pass the value as an ordinary argument instead of capturing it |  |
-| S138 | S | decorator not in the subset | use only dataclass, property, staticmethod, classmethod, mutating, invariant, ghost, lemma, opaque, transparent and trusted |  |
+| S138 | S | decorator not in the subset | use only dataclass, property, staticmethod, classmethod, mutating, implements, invariant, ghost, lemma, opaque, transparent and trusted |  |
 | S139 | S | `Mut` parameter or `@mutating` self is rebound | the caller would not see the new object; use `xs.clear()` then `xs.extend(...)` | yes |
 | S140 | S | wrong name for an expression in a contract | a definition such as `paid = [...]` stands above the clauses of the block that use it, and its name means nothing else |  |
+| S141 | S | a class and the model that it implements do not fit together | both classes have the same public methods with the same parameters and results; the class has one method that returns the model; the model is a plain class that refuses with `raise` before it changes anything |  |
 | C201 | C | `== None` | `is None` | yes |
 | C202 | C | `zip` without `strict=True` | `zip(a, b, strict=True)` | yes |
 | C203 | C | `for`/`while` with `else` | use a flag variable or a helper function |  |
