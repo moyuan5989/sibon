@@ -14,6 +14,8 @@
 - `raise ValueError(name, 3)`: builtin exceptions take any number of immutable arguments.
 - What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
   to be sorted to the same list, as before for numbers and texts.
+- The checker knows what becomes of `[(-points, name) for name, points in scores.items()]`, also with an `if` and also sorted, when a key goes or gets another
+  value. So it proves that a sorted list kept beside a dictionary still agrees with it.
 - `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.
 - `out.append(xs.pop())`, `n - xs.pop()`: a statement can read variables before a call that changes something. This was error S416.
 - `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a

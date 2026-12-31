@@ -749,6 +749,16 @@ class Theory:
         differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
                            [(item,)])
         self.axiom(f"permutation_{name}", [t, u], or_((eq(one, other), not_(eq(self.length(t), self.length(u))), differs)), (one, other))
+        # The sorted list when an element goes, comes in between, or changes: `bisect` finds the same places in it.
+        j, x, size = var("j", INT), var("x", self.elements[sort]), self.length(t)
+        within = and_((num(0) <= i, i < size))
+        less, more = (self.call(name, *others, z) for z in (self.without(t, i), self.append(t, x)))
+        there = and_((within, num(0) <= j, j < size, eq(self.at(one, j), item)))
+        self.axiom(f"without_{name}", [t, i, j], implies(there, eq(less, self.without(one, j))), (less, self.without(one, j)))
+        put = self.call(name, *others, self.concat(self.append(self.take(t, i), x), self.drop(t, i)))
+        self.axiom(f"put_{name}", [t, i, x], implies(and_((num(0) <= i, i <= size)), and_((eq(put, more), eq(self.length(one), size)))), put)
+        changed, moved = (self.call(name, *others, z) for z in (self.update(t, i, x), self.append(self.without(t, i), x)))
+        self.axiom(f"update_{name}", [t, i, x], implies(within, and_((eq(changed, moved), eq(self.length(less), size - 1)))), changed)
 
     def commute(self, name: str, others: tuple[Term, ...], sort: str, *, sorts: bool) -> None:
         """What is chosen from a sorted list is what was chosen from the list, sorted: `sorted` does not swap equal elements.

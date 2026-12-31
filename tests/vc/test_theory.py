@@ -77,6 +77,13 @@ def tables(d: Mapping[str, int], e: dict[int, bool], xs: tuple[int, ...], k: int
     return len(e)
 
 
+def columns(d: dict[str, int], e: dict[int, bool], k: int) -> int:
+    a = sorted([(-v, name) for name, v in d.items()])
+    b = [name for name, v in d.items() if v > k] + [name + "a" for name in d if name != "a"]
+    c = [v + k for v in d.values()] + [v for v in d.values() if v != k] + [x for x, v in e.items() if v]
+    return len(a) + len(b) + sum(sorted(c))
+
+
 def sets(s: set[int], t: frozenset[int], names: set[str], xs: tuple[int, ...], k: int) -> int:
     u = s | {x + k for x in t if x > k}
     v = (s & u) - set(xs) ^ {k}

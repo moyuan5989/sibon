@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from sibon.tool.bir import ir
 from sibon.tool.bir.lower import Lowerer, conjunction
@@ -481,6 +482,46 @@ class Context:
             raw, x, (condition, item) = theory.by_columns(source, function.x, (function.condition, part))
             listed = raw if condition == TRUE and item == x else self.image(raw, x, condition, (item,), term.sort)
             theory.axiom(f"{column}_in_order {name} {table}", [d, *function.captured], eq(term, listed), term)
+
+    def follows_table(self, name: str, table: str, over: Literal["keys", "values", "pairs"]) -> None:
+        """What becomes of a comprehension over a dictionary when one key goes or gets another value."""
+        if (name, f"{over} {table}") in self._ordered:
+            return
+        self._ordered.add((name, f"{over} {table}"))
+        theory, function, [item] = self.theory, self.images[name], self.images[name].parts
+        key, value = theory.elements[theory.on("keys", var("d", table)).sort], theory.elements[theory.on("values", var("d", table)).sort]
+        d, k, v = var("d", table), var("k", key), var("v", value)
+
+        def source(m: Term) -> Term:
+            keys, values = theory.on("keys", m), theory.on("values", m)
+            return keys if over == "keys" else values if over == "values" else theory.paired(keys, values)
+
+        def whole(s: Term) -> Term:
+            return theory.call(name, s, *function.captured)
+
+        def of(term: Term, its_value: Term) -> Term:
+            x = function.x
+            return substitute(term, {x: k if over == "keys" else its_value if over == "values" else theory.new(x.sort, (k, its_value))})
+
+        def rule(label: str, bound: Sequence[Term], body: Term, pattern: Term) -> None:
+            theory.axiom(f"{label} {name} {table}", [*bound, *function.captured], implies(theory.on("has", d, k), body), pattern)
+
+        place, before, old = theory.on("place", d, k), whole(source(d)), theory.on("get", d, k)
+        chosen, still = of(function.condition, old), of(function.condition, v)
+        at = place if function.condition == TRUE else theory.length(whole(theory.take(source(d), place)))
+        less, changed = whole(source(theory.on("without", d, k))), whole(source(theory.on("set", d, k, v)))
+        there = and_((num(0) <= at, at < theory.length(before), eq(theory.at(before, at), of(item, old))))
+        rule("without", [d, k], and_((implies(chosen, and_((there, eq(less, theory.without(before, at))))),
+                                      implies(not_(chosen), eq(less, before)))), less)
+        if over == "keys":
+            return                                              # they stay as they are
+        new = of(item, v)
+        added = theory.concat(theory.append(theory.take(before, at), new), theory.drop(before, at))
+        rule("set", [d, k, v], and_((
+            implies(and_((chosen, still)), eq(changed, theory.update(before, at, new))),
+            implies(and_((chosen, not_(still))), eq(changed, theory.without(before, at))),
+            implies(and_((not_(chosen), still)), and_((num(0) <= at, at <= theory.length(before), eq(changed, added)))),
+            implies(not_(or_((chosen, still))), eq(changed, before)))), changed)
 
     def _list_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
         theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured

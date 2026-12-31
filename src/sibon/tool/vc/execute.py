@@ -767,7 +767,11 @@ class Executor:
         ty = ListOf(item.ty)
         if condition == TRUE and item.term == x:
             return Val(raw, ty)
-        return Val(self.context.image(raw, x, condition, (item.term,), self.theory.sort(ty)), ty)
+        found = self.context.image(raw, x, condition, (item.term,), self.theory.sort(ty))
+        columns = self.theory.columns_of(raw)
+        if columns is not None:
+            self.context.follows_table(found.op, columns[0].sort, "keys" if raw == columns[1] else "values" if raw == columns[2] else "pairs")
+        return Val(found, ty)
 
     def tabulate(self, view: View, make: Callable[[Val], tuple[Term, Val]], want: DictOf | None) -> Val:
         """`{k: v for x in view if p}`, where `make` gives `p` and `(k, v)` for an element."""
