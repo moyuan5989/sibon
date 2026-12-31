@@ -126,6 +126,10 @@ def f(insort: Callable[[list[int], int], None], xs: Mut[list[int]]) -> None:
 """) == {"f": "refuted"}
 
 
+def test_a_variable_with_a_name_like_sorted() -> None:
+    assert verdicts(function("sortedlist: list[int]", "True", ["lambda r: r == (len(sortedlist) == 0)"], "return sortedlist == []", "bool")) == {"f": "proved"}
+
+
 def test_times_that_do_not_overlap() -> None:
     apart = "all(a < b for a, b in rows) and all(rows[i][1] <= rows[i + 1][0] for i in range(len(rows) - 1))"
     body = """i = bisect_left(rows, (start, end))
