@@ -636,6 +636,8 @@ class Lowerer:
     def builtin_call(self, expr: ast.Call, name: str) -> ir.Value:
         if name == "bisect":
             name = "bisect_right"
+        if name == "deque":
+            name = "list"
         if name == "implies":
             return self.implication(*expr.args)
         if name in ("forall", "exists"):

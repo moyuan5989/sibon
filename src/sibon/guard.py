@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import inspect
 import typing
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import is_dataclass
 from typing import Any
@@ -193,8 +194,8 @@ def _mutable_parts(value: Any) -> Iterator[Any]:
         if is_dataclass(cls) and getattr(cls, "__dataclass_params__").frozen:
             return
         parts = [getattr(value, name) for name in field_hints(cls)]
-    elif cls in (list, dict, tuple):
-        parts = value.values() if cls is dict else value
+    elif cls in (list, deque, dict, defaultdict, tuple):
+        parts = value.values() if cls in (dict, defaultdict) else value
     elif cls is not set:
         return
     if cls is not tuple:

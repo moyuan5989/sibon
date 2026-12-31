@@ -4,6 +4,7 @@
 
 - `@implements(Queue)` on a class proves that it behaves like `Queue`, a simpler class with the same public methods: the same exceptions, results and
   objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
+- `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.
 - `out.append(xs.pop())`, `n - xs.pop()`: a statement can read variables before a call that changes something. This was error S416.
 - `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a
   search finds what is there, and that what stands before and after the place fits.

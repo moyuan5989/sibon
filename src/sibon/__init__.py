@@ -10,6 +10,7 @@ Calling a specification function at run time is a bug in the caller (spec code o
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, fields, is_dataclass
 from types import NoneType
@@ -216,6 +217,8 @@ def _copied(value: Any) -> Any:
     cls = cast(Any, type(value))
     if cls is list:
         return [_copied(item) for item in value]
+    if cls is deque:
+        return deque(_copied(item) for item in value)
     if cls is dict:
         return {key: _copied(item) for key, item in value.items()}
     if cls is tuple:

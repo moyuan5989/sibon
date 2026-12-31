@@ -16,7 +16,7 @@ from sibon.tool.surface.fixes import ensure_import
 from sibon.tool.surface.plain import NEW
 from sibon.tool.surface.names import BUILTIN_NAMES, RAISABLE, SPECIAL_METHODS, VOCABULARY, exceptions
 from sibon.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DequeOf, DictOf, Fn, ListOf, MapView, Member, New, Prim, Record, SeqView, SetOf,
     TupleFix, TupleOf, Ty, Union, Var, factory, indistinguishable, is_value, members, rebuilt, runtime_class, show, union,
 )
 
@@ -347,7 +347,7 @@ def _has_all_values(ty: Ty) -> bool:
             return False
         case TupleFix(items) | Union(items):
             return all(map(_has_all_values, items))
-        case ListOf(elem) | TupleOf(elem) | SetOf(elem):
+        case ListOf(elem) | DequeOf(elem) | TupleOf(elem) | SetOf(elem):
             return _has_all_values(elem)
         case DictOf(key, value):
             return _has_all_values(key) and _has_all_values(value)
@@ -955,6 +955,10 @@ class Collector:
         parts = members(left) + members(right)
         distinct = members(union(parts))
         clash = indistinguishable(distinct)
+        queue = next((p for p in distinct if isinstance(p, DequeOf)), None)
+        if queue is not None and any(isinstance(p, ListOf) for p in distinct):
+            self.report("S405", ann, f"a value is a list or a deque, not one of the two; use `{show(queue)}`")
+            return UNKNOWN, False
         if clash is not None:
             first, second = clash
             reason = "bool is a subclass of int" if {runtime_class(first), runtime_class(second)} == {"int", "bool"} \
@@ -1088,7 +1092,7 @@ class Collector:
         if info is not None and info.params:
             return self._class_arguments(ann, info, parts)
         filling = head == "defaultdict"
-        if not (head in _EXAMPLES or filling) or len(parts) != (2 if head == "dict" or filling else 1):
+        if not (head in _EXAMPLES or head in ("defaultdict", "deque")) or len(parts) != (2 if head == "dict" or filling else 1):
             self.report("S404", ann, f"`{ast.unparse(ann)}` is not a type")
             return UNKNOWN, False
         resolved = [self._resolve(p) for p in parts]
@@ -1096,6 +1100,8 @@ class Collector:
             self.reporter.later(ann, f"refined element types inside `{head}`", "use a tuple, or say it with `all(...)` in the contract")
         if head == "list":
             return ListOf(resolved[0][0]), False
+        if head == "deque":
+            return DequeOf(resolved[0][0]), False
         if head in ("set", "frozenset"):
             return SetOf(self._key(resolved[0][0], parts[0], "an element of a set"), head == "frozenset"), False
         made = DictOf(self._key(resolved[0][0], parts[0]), resolved[1][0], filling)
@@ -1136,7 +1142,7 @@ class Collector:
                 self.report("S404", bound, f"`{name}` takes one integer constant")
             else:
                 self.limits += [n for n in ast.walk(bound.args[0]) if isinstance(n, ast.Name)]
-            sized = base == STR or isinstance(base, (ListOf, DictOf, SetOf, TupleOf))
+            sized = base == STR or isinstance(base, (ListOf, DequeOf, DictOf, SetOf, TupleOf))
             if base != UNKNOWN and (base != INT if name in INT_BOUNDS else not sized):
                 self.report("S404", bound, f"`{name}` does not apply to `{show(base)}`")
         if isinstance(base, Union):

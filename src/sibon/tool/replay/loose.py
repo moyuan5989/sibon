@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import chain, islice
 from typing import Any, cast
@@ -37,6 +37,8 @@ def near(value: Any) -> Iterator[Any]:
         yield from (kind([*value[:i], value[i + 1], value[i], *value[i + 2:]]) for i in range(len(value) - 1))
         for i, item in enumerate(value):
             yield from (kind([*value[:i], other, *value[i + 1:]]) for other in near(item))
+    elif kind is deque:
+        yield from map(deque, near(list(value)))
     elif kind is defaultdict:
         yield from (defaultdict(value.default_factory, other) for other in near(dict(value)))
     elif kind is dict:

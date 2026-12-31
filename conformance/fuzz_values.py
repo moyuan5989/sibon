@@ -16,7 +16,7 @@ import enum
 import random
 import signal
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -80,7 +80,7 @@ def to_value(value: Any, module: Module) -> Value:
         return SetValue(frozenset(each(cast(Iterable[Any], value))), "set" if isinstance(value, set) else "frozenset")
     if isinstance(value, tuple):
         return each(cast(tuple[Any, ...], value))
-    if isinstance(value, list):
+    if isinstance(value, (list, deque)):
         return ListValue(each(cast(list[Any], value)))
     if isinstance(value, dict):
         entries = cast(dict[Any, Any], value)
@@ -111,10 +111,10 @@ def exact(value: Value) -> object:
 def mutable_objects(value: Any) -> Iterator[int]:
     """The identities of the lists and dictionaries in `value`, with repetitions."""
     parts: Iterable[Any] = ()
-    if isinstance(value, (list, dict, set)):
+    if isinstance(value, (list, deque, dict, set)):
         yield id(cast(object, value))
         value = cast(Any, value)
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, (list, deque, tuple)):
         parts = cast(Sequence[Any], value)
     elif isinstance(value, dict):
         parts = cast(dict[Any, Any], value).values()

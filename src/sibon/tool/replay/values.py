@@ -8,7 +8,7 @@ import itertools
 import random
 import types
 import typing
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -115,7 +115,7 @@ def alike(one: Any, other: Any) -> bool:
     kinds: tuple[Any, Any] = one.__class__, other.__class__
     if all(issubclass(k, dict) for k in kinds):
         return list(one) == list(other) and all(alike(one[k], other[k]) for k in one)
-    if kinds[0] is kinds[1] and kinds[0] in (list, tuple):
+    if kinds[0] is kinds[1] and kinds[0] in (list, deque, tuple):
         return len(one) == len(other) and all(map(alike, one, other))
     if kinds[0] is kinds[1] and is_record(kinds[0]):
         return all(alike(getattr(one, n), getattr(other, n)) for n in field_hints(kinds[0]))
@@ -196,7 +196,7 @@ def _same(old: Any, new: Any) -> bool:
         return all(_same(getattr(old, n), getattr(new, n)) for n in names)
     if isinstance(old, dict):
         return _same([*typing.cast(Any, old).items()], [*new.items()])
-    if type(old) in (list, tuple):
+    if type(old) in (list, deque, tuple):
         return len(old) == len(new) and all(_same(a, b) for a, b in zip(old, new, strict=True))
     return bool(old == new)
 
@@ -255,7 +255,7 @@ def broken(value: Any, whole: bool = True) -> tuple[str, str] | None:
                 return found
         return next((("class invariant", i.__qualname__) for i in invariants(record) if whole and not _satisfied(i, value)), None)
     parts: Any = value
-    items = [*parts.keys(), *parts.values()] if type(value) in (dict, defaultdict) else parts if type(value) in (list, tuple, set, frozenset) else ()
+    items = [*parts.keys(), *parts.values()] if type(value) in (dict, defaultdict) else parts if type(value) in (list, deque, tuple, set, frozenset) else ()
     return next((found for found in map(broken, items) if found is not None), None)
 
 
@@ -291,7 +291,7 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     if origin is dict:
         keys, items = map(checker, args)
         return lambda v: _exactly(v, origin) and all(map(keys, v)) and all(map(items, v.values()))
-    if origin in (list, set, frozenset) or origin is tuple and args[1:] == (...,):
+    if origin in (list, deque, set, frozenset) or origin is tuple and args[1:] == (...,):
         if args[0] in (int, bool, str):                         # much faster than a call for every element
             return lambda v: _exactly(v, origin) and {*map(type, v)} <= {args[0]}
         item = checker(args[0])
@@ -327,7 +327,7 @@ def type_arguments(hint: Any, value: Any) -> Iterator[tuple[typing.TypeVar, Any]
         for key, item in value.items():
             yield from type_arguments(args[0], key)
             yield from type_arguments(args[1], item)
-    elif origin in (list, set, frozenset, tuple):
+    elif origin in (list, deque, set, frozenset, tuple):
         fixed = origin is tuple and args[1:] != (...,)
         for part, item in zip(args if fixed else itertools.repeat(args[0]), value):
             yield from type_arguments(part, item)
@@ -497,7 +497,7 @@ class Values:
             yield from map(origin, _choices(costs, size))
         elif origin is defaultdict:
             yield from (defaultdict(_factory(args[1]), v) for v in self.of_size(types.GenericAlias(dict, args), size))
-        elif origin in (list, dict) or origin is tuple and args[1:] == (...,):
+        elif origin in (list, deque, dict) or origin is tuple and args[1:] == (...,):
             item = types.GenericAlias(tuple, args) if origin is dict else args[0]
             for items in self._sequences(item, size):
                 if origin is not dict:
@@ -583,7 +583,7 @@ class Values:
             return frozenset((self.kind(k), self.kind(v)) for k, v in parts.items())
         if isinstance(value, tuple):
             return tuple(self.kind(v) for v in parts)
-        if isinstance(value, (list, set, frozenset)):
+        if isinstance(value, (list, deque, set, frozenset)):
             return frozenset(self.kind(v) for v in parts)
         if dataclasses.is_dataclass(value):
             return type(parts).__name__, *(self.kind(getattr(parts, f.name)) for f in dataclasses.fields(value))
@@ -597,9 +597,9 @@ class Values:
             return next((v for v in (self.near(args[0], value, rng) for _ in range(20)) if conforms(v, hint)), value)
         if origin in (typing.Union, types.UnionType):
             return self.near(next((a for a in args if conforms(value, a)), rng.choice(args)), value, rng) if rng.random() < 0.7 else self.random(hint, rng)
-        if origin is list or args[1:] == (...,):
+        if origin in (list, deque) or args[1:] == (...,):
             items = self._near_items(args[0], [*value], rng)
-            return items if origin is list else tuple(items)
+            return items if origin is list else typing.cast(Any, origin(items))
         if origin is tuple and args:
             at = rng.randrange(len(args))
             return *value[:at], self.near(args[at], value[at], rng), *value[at + 1:]
@@ -689,11 +689,11 @@ class Values:
         if origin in (set, frozenset):
             made = (self.random(args[0], rng, depth + 1) for _ in range(size))
             return {*made} if origin is set else frozenset(made)
-        if origin is list or args[1:] == (...,):
+        if origin in (list, deque) or args[1:] == (...,):
             items = [self.random(args[0], rng, depth + 1) for _ in range(size)]
             if args[0] is int and rng.random() < 0.4:
                 items.sort()
-            return items if origin is list else tuple(items)
+            return items if origin is list else typing.cast(Any, origin(items))
         if origin is tuple:
             return tuple(self.random(a, rng, depth + 1) for a in args)
         if isinstance(hint, enum.EnumType):
@@ -736,7 +736,7 @@ def _size(value: Any) -> int:
     parts: Any = value
     if isinstance(value, str):
         return len(value)
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, (list, deque, tuple, set, frozenset)):
         return sum(1 + _size(v) for v in parts)
     if isinstance(value, dict):
         return sum(1 + _size(k) + _size(v) for k, v in parts.items())

@@ -12,12 +12,13 @@ from dataclasses import dataclass, field
 INT, ROW, GRID, TABLE, PAIR, CELL, ENTRY, CRATE, FILLED, COUNTS = (
     "int", "list[int]", "list[list[int]]", "dict[int, list[int]]", "tuple[list[int], list[int]]", "tuple[list[int], int]",
     "tuple[int, list[int]]", "Crate", "defaultdict[int, list[int]]", "defaultdict[int, int]")
+QUEUE = "deque[int]"
 MUTABLE = (ROW, ROW, ROW, GRID, GRID, TABLE, PAIR, CELL, CRATE)
 
 HEADER = """\
 # sibon: 2027
 from bisect import bisect_left, bisect_right, insort
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable
 from sibon import Mut, Own, clone
 
@@ -321,7 +322,17 @@ class Generator:
                     options += [lambda: [f"{f}[{self.number(1)}].append({self.number(1)})"], lambda: self.assign(TABLE, f"dict({f})"),
                                 lambda: self.assign(INT, f"len({f}[{self.index()}]) + len({f})"), lambda: [f"{f}[{self.index()}] = {self.value(ROW)}"]]
                 return rng.choice(options)()
-            case 0 | 1 | 2:
+            case 0:
+                lines = [] if self.names(QUEUE) else \
+                    self.assign(QUEUE, f"deque({rng.choice((self.place(ROW), '[2, 1]', 'x for x in ' + self.place(ROW)))})")
+                q = rng.choice(self.names(QUEUE))
+                return lines + rng.choice((
+                    lambda: [f"{q}.{rng.choice(('append', 'appendleft'))}({self.number(1)})"],
+                    lambda: [f"{self.target(ROW)}.append({q}.{rng.choice(('popleft', 'pop'))}())"], lambda: self.assign(INT, f"{q}.popleft() + {self.number(1)}"),
+                    lambda: self.assign(INT, f"{q}[{self.index()}] + len({q})"), lambda: self.assign(ROW, f"[x + 1 for x in {q}]"),
+                    lambda: self.assign(ROW, f"list({q})"), lambda: self.assign(QUEUE, rng.choice((q, f"clone({q})", f"{q}.copy()"))),
+                    lambda: [f"while {q}:", f"    {self.target(ROW)}.append({q}.popleft())"]))()
+            case 1 | 2:
                 ty = rng.choice(MUTABLE)
                 return self.assign(ty, self.value(ty))
             case 3:

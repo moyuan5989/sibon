@@ -45,7 +45,7 @@ VOCABULARY: dict[str, frozenset[str]] = {
     "sibon": SIBON_EXPORTS["sibon"] or frozenset(),
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
     "typing": frozenset({"Annotated", "Literal", "NewType", "Optional", "Protocol", "Self", "Union", "assert_never", "override"}),
-    "collections": frozenset({"defaultdict"}),
+    "collections": frozenset({"defaultdict", "deque"}),
     "bisect": frozenset({"bisect_left", "bisect_right", "insort"}),
     "collections.abc": frozenset({"Callable", "Mapping", "Sequence"}),
     "abc": frozenset({"ABC", "abstractmethod"}),

@@ -20,7 +20,7 @@ parts are immutable. Write `frozenset({...})` for a set.
 A Sibon module can import:
 
 - names from other Sibon modules, absolute or relative: `from shop.money import Price`, `from .money import Price`;
-- `sibon`, `sibon.aio`, `annotated_types`, `collections` (only `defaultdict`), `collections.abc`, `dataclasses`, `enum`, `typing`.
+- `sibon`, `sibon.aio`, `annotated_types`, `bisect`, `collections` (only `defaultdict` and `deque`), `collections.abc`, `dataclasses`, `enum`, `typing`.
 
 All other libraries are imported inside the body of a `@trusted` function.
 
@@ -77,6 +77,9 @@ def by_length(words: list[str]) -> dict[int, list[str]]:
 - So `d[k]` stands where Python evaluates it first, as in `n += d[k]`, `if d[a] < d[b]:` and `d[k].append(x)`, but not after
   `and` or in the test of a `while`. In a loop or a comprehension over `d` itself, `d[k]` is always possible.
 - A `defaultdict` is not a `dict` for the checker, because code that expects a `KeyError` would not get one. `dict(d)` converts it.
+
+`deque` from `collections` has the methods of a list except `sort`, and `popleft` and `appendleft`. Like in Python it is not equal to a list and has no
+slices, so contracts say `list(self.jobs)[1:]`. There is no `maxlen`, `rotate` or `extendleft`.
 - In contracts `d[k]` adds nothing, so the key has to be there.
 
 ### Records and objects
@@ -331,9 +334,9 @@ condition is a `bool`, so that a reader sees what is meant.
 Assignment, `if`, `while`, `for`, `match`, `try`, `raise`, `return`, `break`, `continue`, `assert`, `pass`; conditional
 expressions, comprehensions, comparison chains in one direction or of `==`, f-strings of `str` and `int`, lambdas as arguments.
 
-- Before a call that changes an argument, its statement reads only variables and constants. `out.append(xs.pop())`,
+- Before a call that changes an argument, its statement reads only variables and constants. `out.append(queue.popleft())`,
   `return n - xs.pop()` and `total += xs.pop()` are accepted; `xs[0] - xs.pop()` is not, and neither is such a call in the test of a
-  `while`, in an `assert`, or after `and`. Fields such as `self.out` can be read before a method of a list, dictionary or set,
+  `while`, in an `assert`, or after `and`. Fields such as `self.out` can be read before a method of a list, dictionary, set or `deque`,
   but not before a function or method of the program, which could put another object there.
 - `a, b = parts` also unpacks a list, a text or a `tuple[T, ...]` of immutable parts. That there are as many parts as names has to be
   proved, or `ValueError` handled.
@@ -350,10 +353,11 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
 There is no other builtin function or method.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
-  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
   `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`; `clone` and `trace` from `sibon`.
 - `int`: `+ - * // % ** & | ^ ~ << >>`, never `/`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
+- `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset
   issuperset symmetric_difference union` and `| & - ^ <=`.

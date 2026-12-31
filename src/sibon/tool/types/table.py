@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from sibon.tool.types.ty import (
-    BOOL, INT, NONE, STR, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, plain, union,
+    BOOL, INT, NONE, STR, DequeOf, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, plain, union,
 )
 
 type Kind = Literal["value", "iterable", "key"]
@@ -35,7 +35,7 @@ class Method:
 
 
 FUNCTIONS = frozenset({
-    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
+    "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "deque", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
     "replace", "bisect", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right",
 })
@@ -52,7 +52,7 @@ def _count_index(elem: Ty) -> dict[str, Method]:
     return {"count": Method((Param(elem),), INT), "index": Method((Param(elem),), INT, partial=True)}
 
 
-def _list_methods(ty: ListOf) -> dict[str, Method]:
+def _list_methods(ty: ListOf | DequeOf) -> dict[str, Method]:
     elem = ty.elem
     return _count_index(elem) | {
         "append": Method((Param(elem),), NONE, procedure=True),
@@ -66,6 +66,12 @@ def _list_methods(ty: ListOf) -> dict[str, Method]:
         "sort": Method((Param(elem, "key", name="key", optional=True), _REVERSE), NONE, procedure=True),
         "copy": Method((), ty, copies=True),
     }
+
+
+def _deque_methods(ty: DequeOf) -> dict[str, Method]:
+    same = {name: method for name, method in _list_methods(ty).items() if name != "sort"}
+    return same | {"pop": Method((), ty.elem, procedure=True), "popleft": Method((), ty.elem, procedure=True),
+                   "appendleft": Method((Param(ty.elem),), NONE, procedure=True)}
 
 
 def _map_methods(key: Ty, value: Ty) -> dict[str, Method]:
@@ -130,6 +136,8 @@ def methods(ty: Ty) -> dict[str, Method]:
     match plain(ty):
         case ListOf() as ty:
             return _list_methods(ty)
+        case DequeOf() as ty:
+            return _deque_methods(ty)
         case DictOf() as ty:
             return _dict_methods(ty)
         case SetOf() as ty:
@@ -148,7 +156,7 @@ def methods(ty: Ty) -> dict[str, Method]:
 def copy_is_safe(ty: Ty) -> bool:
     """Whether an operation that copies elements of `ty` creates no second reference to a mutable value (S425)."""
     match ty:
-        case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+        case ListOf(elem) | DequeOf(elem) | TupleOf(elem) | SeqView(elem):
             return is_value(elem)
         case DictOf(_, value) | MapView(_, value):
             return is_value(value)

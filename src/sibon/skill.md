@@ -317,7 +317,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - `if xs:`, `while xs:`, `if not name:` and `name or "x"` mean what they mean in Python. Not for `int | None` and `bool | None` (write
   `is not None`; `n or 0` is fine) and classes with `__len__`. Conditions in contracts are `bool`: write `len(xs) > 0`, `x is not None`.
 - `bool` is not a number: write `int(flag)`.
-- Before a call that changes something, its statement reads only variables and constants: `out.append(xs.pop())`, `n - xs.pop()` and
+- Before a call that changes something, its statement reads only variables and constants: `out.append(queue.popleft())`, `n - xs.pop()` and
   `return d.pop(k, None) is not None`, but not `xs[0] - xs.pop()`. It cannot be in the test of a `while` or in an `assert`.
 - `ys = xs` hands the list over: `xs` cannot be used afterwards. A second copy is `clone(xs)`.
 - `row = grid[i]` and loop variables are read-only views. Change an element through its full path:
@@ -329,9 +329,10 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 There is no other builtin function or method. A call that can fail needs a proof that it does not, a handler, or `raises`.
 
 - Functions: `abs all any chr dict divmod enumerate frozenset int isinstance len list max min ord range reversed set
-  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` from `collections`;
+  sorted str sum tuple zip`; `replace` from `dataclasses`; `defaultdict` and `deque` from `collections`;
   `bisect bisect_left bisect_right insort insort_left insort_right` from `bisect`, with two arguments; `clone` and `trace` from `sibon`.
 - `list`: `append clear copy count extend index insert pop remove reverse sort`, and `del xs[i]`. `tuple`: `count index`.
+- `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index, and there are no slices: `list(d)[1:]`. No `maxlen`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
   symmetric_difference union` and `| & - ^ <=`. Loop over `sorted(s)`: the order of a set does not exist.

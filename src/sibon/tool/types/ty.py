@@ -28,6 +28,12 @@ class ListOf:
 
 
 @dataclass(frozen=True, slots=True)
+class DequeOf:
+    """`deque[elem]`. Later stages see a list."""
+    elem: Ty
+
+
+@dataclass(frozen=True, slots=True)
 class DictOf:
     """`dict[key, value]`, or `defaultdict[key, value]`, whose default is the empty value or zero of the type `value`."""
     key: Ty
@@ -140,7 +146,7 @@ class Unknown:
     """The type of an expression that already has a diagnostic. It fits everywhere."""
 
 
-type Ty = (Prim | TupleOf | TupleFix | ListOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Cap | Exc | Var
+type Ty = (Prim | TupleOf | TupleFix | ListOf | DequeOf | DictOf | SetOf | Record | Choice | Union | SeqView | MapView | Fn | Cap | Exc | Var
            | New | Never | Unknown)
 
 INT = Prim("int")
@@ -194,6 +200,8 @@ def runtime_class(ty: Ty) -> str:
             return "tuple"
         case ListOf():
             return "list"
+        case DequeOf():
+            return "deque"
         case DictOf():
             return "dict"
         case SetOf():
@@ -282,7 +290,7 @@ def same(a: Ty, b: Ty) -> bool:
     match a, b:
         case (Unknown(), _) | (_, Unknown()):
             return True
-        case (TupleOf(x), TupleOf(y)) | (ListOf(x), ListOf(y)) | (SeqView(x), SeqView(y)):
+        case (TupleOf(x), TupleOf(y)) | (ListOf(x), ListOf(y)) | (DequeOf(x), DequeOf(y)) | (SeqView(x), SeqView(y)):
             return same(x, y)
         case SetOf(x, frozen), SetOf(y, other):
             return frozen == other and same(x, y)
@@ -305,8 +313,8 @@ def factory(ty: Ty) -> str | None:
     match ty:
         case Prim(name) if ty in (INT, STR, BOOL):
             return name
-        case ListOf():
-            return "list"
+        case ListOf() | DequeOf():
+            return runtime_class(ty)
         case DictOf(filling=False):
             return "dict"
         case SetOf(frozen=False):
@@ -347,7 +355,7 @@ def read_only(ty: Ty) -> Ty:
 def element(ty: Ty) -> Ty | None:
     """The type of the elements a `for` loop sees, or None if the type cannot be iterated."""
     match ty:
-        case ListOf(elem) | TupleOf(elem) | SeqView(elem) | SetOf(elem):
+        case ListOf(elem) | DequeOf(elem) | TupleOf(elem) | SeqView(elem) | SetOf(elem):
             return elem
         case TupleFix(items):
             return items[0] if all(same(t, items[0]) for t in items) else None
@@ -377,8 +385,8 @@ def show(ty: Ty, qualified: bool = False) -> str:
             return f"tuple[{of(elem)}, ...]"
         case TupleFix(items):
             return f"tuple[{', '.join(of(t) for t in items)}]"
-        case ListOf(elem):
-            return f"list[{of(elem)}]"
+        case ListOf(elem) | DequeOf(elem):
+            return f"{runtime_class(ty)}[{of(elem)}]"
         case SetOf(elem):
             return f"{ty.name}[{of(elem)}]"
         case DictOf(key, value):
@@ -415,26 +423,28 @@ def instance_name(name: str, types: Sequence[Ty]) -> str:
 
 
 def erased(ty: Ty) -> Ty:
-    """The type for the later stages, without the names that `NewType` gives. No `defaultdict` is left in the program either."""
-    return rebuilt(ty, plain, filling=False)
+    """The type for the later stages, without the names that `NewType` gives. No `defaultdict` and no `deque` is left in the program either."""
+    return rebuilt(ty, plain, exact=False)
 
 
-def rebuilt(ty: Ty, simple: Callable[[Ty], Ty], filling: bool = True) -> Ty:
-    """The type with other types in the place of the ones that have no parts."""
+def rebuilt(ty: Ty, simple: Callable[[Ty], Ty], exact: bool = True) -> Ty:
+    """The type with other types in the place of the ones that have no parts. `exact`: a `defaultdict` and a `deque` stay what they are."""
     def of(part: Ty) -> Ty:
-        return rebuilt(part, simple, filling)
+        return rebuilt(part, simple, exact)
 
     match ty:
         case TupleOf(elem):
             return TupleOf(of(elem))
         case ListOf(elem):
             return ListOf(of(elem))
+        case DequeOf(elem):
+            return DequeOf(of(elem)) if exact else ListOf(of(elem))
         case SeqView(elem):
             return SeqView(of(elem))
         case SetOf(elem, frozen):
             return SetOf(of(elem), frozen)
         case DictOf(key, value):
-            return DictOf(of(key), of(value), filling and ty.filling)
+            return DictOf(of(key), of(value), exact and ty.filling)
         case MapView(key, value):
             return MapView(of(key), of(value))
         case TupleFix(items):
@@ -452,7 +462,7 @@ def parameters(ty: Ty) -> frozenset[Var]:
     match ty:
         case Var():
             return frozenset({ty})
-        case TupleOf(elem) | ListOf(elem) | SeqView(elem) | SetOf(elem):
+        case TupleOf(elem) | ListOf(elem) | DequeOf(elem) | SeqView(elem) | SetOf(elem):
             return parameters(elem)
         case DictOf(key, value) | MapView(key, value):
             return parameters(key) | parameters(value)
@@ -484,7 +494,11 @@ class Solution:
                     self.exact.setdefault(pattern, ty)
                 elif not _has_unknown(ty):
                     self.parts.setdefault(pattern, []).append(ty)
-            case (ListOf(p), ListOf(t)) | (SetOf(p), SetOf(t)) | (TupleOf(p), TupleOf(t)) | (SeqView(p), ListOf(t) | TupleOf(t) | SeqView(t)):
+            case Record(args=ps), Record(args=ts) if ps and pattern.params == ty.params:
+                for p, t in zip(ps, ts, strict=True):
+                    self.match(p, t, exact=True)
+            case (ListOf(p), ListOf(t)) | (DequeOf(p), DequeOf(t)) | (SetOf(p), SetOf(t)) | (TupleOf(p), TupleOf(t)) \
+                    | (SeqView(p), ListOf(t) | TupleOf(t) | SeqView(t)):
                 self.match(p, t, exact=True)
             case (TupleOf(p) | SeqView(p)), TupleFix(items):
                 for item in items:
@@ -492,9 +506,6 @@ class Solution:
             case (DictOf(k, v), DictOf(l, w)) | (MapView(k, v), DictOf(l, w) | MapView(l, w)):
                 self.match(k, l, exact=True)
                 self.match(v, w, exact=True)
-            case Record(args=ps), Record(args=ts) if ps and pattern.params == ty.params:
-                for p, t in zip(ps, ts, strict=True):
-                    self.match(p, t, exact=True)
             case TupleFix(ps), TupleFix(ts) if len(ps) == len(ts):
                 for p, t in zip(ps, ts, strict=True):
                     self.match(p, t, exact)

@@ -251,7 +251,7 @@ def atoms(values: Sequence[Any]) -> dict[type, list[Any]]:
             found[type(value)][value] = None
         elif isinstance(value, dict):
             waiting += [*value.keys(), *value.values()]
-        elif isinstance(value, (list, tuple, set, frozenset)):
+        elif isinstance(value, (list, deque, tuple, set, frozenset)):
             waiting += [*value]
         elif (record := record_of(typing.cast(Any, type(value)))) is not None:
             waiting += [getattr(value, name) for name in record[1]]

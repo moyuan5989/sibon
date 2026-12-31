@@ -25,7 +25,7 @@ from sibon.tool.types.symbols import (
     Collector, EnumInfo, ExceptionInfo, Function, Module, ParamInfo, RecordInfo, Reporter, field_defaults, int_literal, loop_counter,
 )
 from sibon.tool.types.ty import (
-    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
+    BOOL, INT, NONE, STR, UNKNOWN, Cap, Choice, DequeOf, DictOf, Exc, Fn, ListOf, MapView, Member, Prim, Record, SeqView, SetOf, TupleFix, TupleOf, Ty,
     Union, Unknown, Var, element, erased, factory, has_capability, is_subtype, is_value, members, plain, read_only, runtime_class, show, union, without,
 )
 from sibon.tool.types.unread import unread
@@ -134,7 +134,7 @@ def check_types(src: SourceFile) -> TypedModule:
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
                         tuple(ordered))
-    return _erase(typed) if module.newtypes or "defaultdict" in module.vocabulary.values() else typed
+    return _erase(typed) if module.newtypes or not {"defaultdict", "deque"}.isdisjoint(module.vocabulary.values()) else typed
 
 
 class _Calls(ast.NodeTransformer):
@@ -622,7 +622,9 @@ class Checker(Expressions):
             first, again = (expr.slice, copy.deepcopy(expr.slice)) if isinstance(expr.slice, ast.Constant) else self._once(expr.slice)
             expr.slice = again
             place = copy.deepcopy(expr.value)
-            new: ast.expr = ast.parse({"int": "0", "bool": "False", "str": "''", "list": "[]", "dict": "{}", "set": "set()"}[made], mode="eval").body
+            queue = next((name for name, word in self.module.vocabulary.items() if word == "deque"), "deque")
+            empty = {"int": "0", "bool": "False", "str": "''", "list": "[]", "deque": f"{queue}()", "dict": "{}", "set": "set()"}
+            new: ast.expr = ast.parse(empty[made], mode="eval").body
             for node in ast.walk(new):
                 ast.copy_location(node, expr)
             entry = ast.Subscript(copy.deepcopy(place), copy.deepcopy(again), ast.Store())
@@ -877,13 +879,13 @@ class Checker(Expressions):
             self.report("S414", target, "cannot assign to this expression")
             return UNKNOWN
         base = self.infer(target.value)
-        if isinstance(base, (ListOf, DictOf)):
+        if isinstance(base, (ListOf, DequeOf, DictOf)):
             if not self.is_place(target):
                 self.report("S415", target, "assign to an element of a variable, not of a temporary value")
             if self.ghost:
                 self.report("S424", target, "a proof cannot change a value in place")
-            self.check(target.slice, INT if isinstance(base, ListOf) else base.key)
-            return base.elem if isinstance(base, ListOf) else base.value
+            self.check(target.slice, base.key if isinstance(base, DictOf) else INT)
+            return base.value if isinstance(base, DictOf) else base.elem
         self.infer(target.slice)
         if isinstance(base, (SeqView, MapView)):
             self.report("S414", target, f"`{show(base)}` is read-only; take a `Mut[...]` parameter to change it")
@@ -920,7 +922,7 @@ class Checker(Expressions):
 
     def _parts(self, value: ast.expr, ty: Ty, count: int) -> tuple[Ty, ...] | None:
         """The parts of a text, a list or a tuple of any length. That there are `count` of them has to be proved."""
-        elem = STR if plain(ty) == STR else element(ty) if isinstance(ty, (ListOf, TupleOf, SeqView)) else None
+        elem = STR if plain(ty) == STR else element(ty) if isinstance(ty, (ListOf, DequeOf, TupleOf, SeqView)) else None
         if elem is None:
             return None
         self.require_copyable(value, ty)
@@ -966,7 +968,7 @@ class Checker(Expressions):
         if isinstance(target, ast.Subscript) and isinstance(base := plain(self.infer(target.value)), DictOf) and base.filling:
             self.reads_default(target)
         own = SPECIAL_OPERATORS.get(type(stmt.op), "")
-        if not is_value(plain(current)) and (isinstance(target, ast.Attribute) or not isinstance(plain(current), (ListOf, DictOf, SetOf))):
+        if not is_value(plain(current)) and (isinstance(target, ast.Attribute) or not isinstance(plain(current), (ListOf, DequeOf, DictOf, SetOf))):
             for call, _ in _evaluated_first(stmt):
                 self.first.pop(call, None)                          # a call can put another object into `x.items`; Python changes the old one
         if (own in self.methods_of(plain(current)) or self.each_has(current, own)) and self.path(target) is not None:
@@ -986,13 +988,13 @@ class Checker(Expressions):
             self.report("S419", stmt, "`*=` on a list repeats it in place; write `xs = xs * n`")
             self.check(value, INT)
             return
-        if isinstance(current, (ListOf, DictOf)) or isinstance(current, SetOf) and not current.frozen:
+        if isinstance(current, (ListOf, DequeOf, DictOf)) or isinstance(current, SetOf) and not current.frozen:
             if self.ghost:
                 self.report("S424", stmt, "a proof cannot change a value in place")
             if isinstance(current, SetOf) and isinstance(stmt.op, (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)):
                 self.check(value, current)
                 return
-            if isinstance(stmt.op, ast.Add if isinstance(current, ListOf) else ast.BitOr):
+            if isinstance(stmt.op, ast.Add if isinstance(current, (ListOf, DequeOf)) else ast.BitOr):
                 self.check(value, current)
                 self.require_copyable(stmt, current)
                 return
@@ -1245,7 +1247,7 @@ class Checker(Expressions):
                 if isinstance(ty, TupleFix) and len(ty.items) == len(parts):
                     inner_patterns = tuple(self.pattern(p, t, names) for p, t in zip(parts, ty.items, strict=True))
                     return Built(("tuple", len(parts)), inner_patterns)
-                if isinstance(ty, (ListOf, TupleOf)):
+                if isinstance(ty, (ListOf, DequeOf, TupleOf)):
                     self.report("S410", node, f"`{show(ty)}` has no fixed length to match; test `len(...)` and use "
                                               f"indices")
                     return self._unknown_subject(node, names)
@@ -1283,7 +1285,7 @@ class Checker(Expressions):
                     return UNKNOWN
                 wanted = named.choice if named is not None else "int" if int_literal(value) is not None else "str"
             case ast.MatchSequence():
-                if any(isinstance(m, ListOf) for m in ty.members):
+                if any(isinstance(m, (ListOf, DequeOf)) for m in ty.members):
                     self.report("S410", node, "a sequence pattern also matches a `list`; separate the two with "
                                               "`isinstance` first")
                     return UNKNOWN

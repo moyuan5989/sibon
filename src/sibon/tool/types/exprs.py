@@ -22,7 +22,7 @@ from sibon.tool.types.symbols import (
     field_defaults, int_literal, record_of_calls, unfit,
 )
 from sibon.tool.types.ty import (
-    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
+    BOOL, INT, NEVER, NONE, STR, UNKNOWN, Cap, Choice, DequeOf, DictOf, Exc, Fn, ListOf, MapView, Member, Never, Record, SeqView, SetOf,
     Solution, TupleFix, TupleOf, Ty, Union, Unknown, Var, element, factory, fits_argument, has_equality, instance_name, is_ordered,
     is_subtype, is_value, members, parameters, plain, runtime_class, same, show, substitute, unfilled, union, without,
 )
@@ -32,8 +32,8 @@ _DISPLAYS = (ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.DictComp,
 _ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow)
 _BITWISE = (ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift)
 _SET_OPERATORS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
-_CONTAINERS: dict[str, type[ListOf | TupleOf | DictOf | SetOf]] = {
-    "list": ListOf, "tuple": TupleOf, "dict": DictOf, "set": SetOf, "frozenset": SetOf,
+_CONTAINERS: dict[str, type[ListOf | DequeOf | TupleOf | DictOf | SetOf]] = {
+    "list": ListOf, "deque": DequeOf, "tuple": TupleOf, "dict": DictOf, "set": SetOf, "frozenset": SetOf,
 }
 _LITERAL_CLASSES = frozenset({"int", "bool", "str", "tuple", "list", "dict", "set", "frozenset"})
 
@@ -49,9 +49,9 @@ def _is_display(expr: ast.expr) -> bool:
 
 
 def is_empty(expr: ast.expr) -> bool:
-    """`[]`, `()`, `{}` or `set()`"""
+    """`[]`, `()`, `{}`, `set()` or `deque()`"""
     return isinstance(expr, (ast.List, ast.Tuple)) and not expr.elts or isinstance(expr, ast.Dict) and not expr.values \
-        or isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "set" and not expr.args
+        or isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id in ("set", "deque") and not (expr.args or expr.keywords)
 
 
 def _is_condition(expr: ast.expr) -> bool:
@@ -323,7 +323,7 @@ class Expressions:
 
     def _empty(self, expr: ast.expr, fix: Fix | None = None) -> Ty:
         text = self.text(expr)
-        example = {"[]": "list[int]", "{}": "dict[str, int]", "set()": "set[int]", "frozenset()": "frozenset[int]"}.get(
+        example = {"[]": "list[int]", "{}": "dict[str, int]", "set()": "set[int]", "frozenset()": "frozenset[int]", "deque()": "deque[int]"}.get(
             text, "tuple[int, ...]")
         self.report("C408", expr, f"the element type of `{text}` is not known here; annotate the variable, such as "
                                   f"`xs: {example} = {text}`", fix)
@@ -338,7 +338,7 @@ class Expressions:
         with self.under(when):
             ty = self.infer(first)
         with self.under(otherwise):
-            if is_empty(second) and isinstance(ty, (ListOf, TupleOf, DictOf, SetOf)):     # `[]` takes its type from the other branch
+            if is_empty(second) and isinstance(ty, (ListOf, DequeOf, TupleOf, DictOf, SetOf)):     # `[]` takes its type from the other branch
                 self.check(second, ty)
                 return ty
             return self.common(expr, (ty, self.infer(second)))
@@ -538,7 +538,8 @@ class Expressions:
                     self.check(bound, INT)
             if isinstance(base, (DictOf, MapView, TupleFix)) or not (isinstance(base, SeqView) or base == STR
                                                                      or isinstance(base, (ListOf, TupleOf, Unknown))):
-                advice = "; annotate the variable as `tuple[T, ...]` to have a sequence" if isinstance(base, TupleFix) else ""
+                advice = "; annotate the variable as `tuple[T, ...]` to have a sequence" if isinstance(base, TupleFix) else \
+                    f"; take the slice of `list({self.text(expr.value)})`" if isinstance(base, DequeOf) else ""
                 self.report("S419", expr, f"`{show(base)}` cannot be sliced{advice}")
                 return UNKNOWN
             self.require_copyable(expr, base)
@@ -546,7 +547,7 @@ class Expressions:
         if (call := self.special(expr, "__getitem__", expr.value, expr.slice)) is not None:
             return self.expr_types[call]
         match base:
-            case ListOf(elem) | TupleOf(elem) | SeqView(elem):
+            case ListOf(elem) | DequeOf(elem) | TupleOf(elem) | SeqView(elem):
                 self.check(expr.slice, INT)
                 return elem
             case DictOf(key, value) | MapView(key, value):
@@ -794,7 +795,7 @@ class Expressions:
         if rest == NEVER:
             return None
         objects = all(map(self._always_true, members(rest)))
-        sized = rest == STR or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView))
+        sized = rest == STR or isinstance(rest, (ListOf, DequeOf, DictOf, SetOf, TupleOf, SeqView, MapView))
         if not objects and not sized and rest not in (INT, BOOL):
             return None
 
@@ -882,11 +883,11 @@ class Expressions:
             advice = "write `is not None`"
             if is_test and all(isinstance(m, Record) for m in members(rest)):
                 fix = self.wrap(expr, "", " is not None", "test for None", atom=True)
-            elif rest in (INT, STR) or isinstance(rest, (ListOf, DictOf, SetOf, TupleOf)):
+            elif rest in (INT, STR) or isinstance(rest, (ListOf, DequeOf, DictOf, SetOf, TupleOf)):
                 advice += f", and test the `{show(rest)}` separately if an empty or zero value matters"
         elif all(map(self._always_true, members(ty))):
             advice = "it is always true"
-        elif ty == STR or isinstance(ty, (ListOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
+        elif ty == STR or isinstance(ty, (ListOf, DequeOf, DictOf, SetOf, TupleOf, SeqView, MapView)):
             advice = "write `len(...) > 0`"
             if is_test:
                 fix = self.wrap(expr, "len(", ") > 0", "test the length")
@@ -945,7 +946,7 @@ class Expressions:
                 info = self.module.records[name]
                 parts: Iterable[Ty] = [f.ty for f in info.fields]
                 return name if info.plain else next(filter(None, (self._without_equality(p, known | {name}) for p in parts)), None)
-            case ListOf(elem) | TupleOf(elem) | SetOf(elem) | SeqView(elem) | DictOf(_, elem) | MapView(_, elem):
+            case ListOf(elem) | DequeOf(elem) | TupleOf(elem) | SetOf(elem) | SeqView(elem) | DictOf(_, elem) | MapView(_, elem):
                 return self._without_equality(elem, known)
             case TupleFix(parts) | Union(parts):
                 return next(filter(None, (self._without_equality(p, known) for p in parts)), None)
@@ -1089,6 +1090,9 @@ class Expressions:
                         for elt in elts:
                             self.check(elt, m.elem)
                         return True
+                    if isinstance(m, DequeOf) and not elts:
+                        self.report("S410", expr, f"an empty `{show(m)}` is `deque()`")
+                        return True
             case ast.Tuple(elts=elts):
                 for m in members(want):
                     if isinstance(m, TupleOf):
@@ -1142,8 +1146,8 @@ class Expressions:
                         return True
             case ast.BinOp(op=ast.Add() | ast.Mult()):
                 return self._check_concatenation(expr, want)
-            case ast.Call(func=ast.Name(id=name)) if name in _CONTAINERS and self.is_builtin(name):
-                return self._check_conversion(expr, name, want)
+            case ast.Call(func=ast.Name(id=name)) if self.is_builtin(name) and (kind := self.module.vocabulary.get(name, name)) in _CONTAINERS:
+                return self._check_conversion(expr, kind, want)
             case _:
                 pass
         return False
@@ -1172,7 +1176,7 @@ class Expressions:
                     return False
                 self.elements(expr.args[0], TupleFix((target.key, target.value)))
             else:
-                assert isinstance(target, (ListOf, TupleOf, SetOf))
+                assert isinstance(target, (ListOf, DequeOf, TupleOf, SetOf))
                 self.elements(expr.args[0], target.elem, ordered=not isinstance(target, SetOf))
                 if not isinstance(expr.args[0], ast.GeneratorExp):
                     self.require_copyable(expr, target)
@@ -1190,7 +1194,7 @@ class Expressions:
             advice = f"; convert it with `{want.name}(...)`"
         elif isinstance(got, SetOf) and isinstance(want, ListOf) and same(got.elem, want.elem):
             advice = "; list its elements with `sorted(...)`"
-        elif isinstance(got, TupleOf) and isinstance(want, ListOf) or isinstance(got, ListOf) and isinstance(want, TupleOf):
+        elif isinstance(got, (ListOf, DequeOf, TupleOf)) and isinstance(want, (ListOf, DequeOf, TupleOf)) and type(got) is not type(want):
             advice = f"; convert it with `{runtime_class(want)}(...)`"
         elif isinstance(got, DictOf) and got.filling and same(unfilled(got), want):
             advice = "; convert it with `dict(...)`"
@@ -1560,7 +1564,8 @@ class Expressions:
             else:
                 got = self.infer(arg)
                 if not fits_argument(got, want):
-                    self.report("S410", arg, f"expected `{show(want)}`, got `{show(got)}`")
+                    advice = "; a deque has no slices, so convert it with `tuple(...)`" if isinstance(got, DequeOf) and isinstance(want, SeqView) else ""
+                    self.report("S410", arg, f"expected `{show(want)}`, got `{show(got)}`{advice}")
         else:
             self.check(arg, want)
 
@@ -1657,7 +1662,7 @@ class Expressions:
         return result
 
     def _unary_function_value(self, expr: ast.expr, name: str, param: Ty, want: Ty | None) -> Ty:
-        sized = param == STR or isinstance(param, (ListOf, DictOf, SetOf, TupleOf, TupleFix))
+        sized = param == STR or isinstance(param, (ListOf, DequeOf, DictOf, SetOf, TupleOf, TupleFix))
         ok = {"len": sized, "abs": param == INT, "int": param in (INT, BOOL), "str": param in (BOOL, STR)}[name]
         result = STR if name == "str" else INT
         if (name, param) in (("int", STR), ("str", INT)):
@@ -1769,6 +1774,12 @@ class Expressions:
         if method.accepts_none and len(expr.args) == 2:
             assert isinstance(base, (DictOf, MapView))
             return union((base.value, NONE)) if is_none(expr.args[1]) else base.value
+        if isinstance(base, DequeOf) and func.attr in ("popleft", "appendleft"):
+            first = ast.copy_location(ast.Constant(0), expr)
+            made = ast.Call(ast.Attribute(func.value, "pop" if func.attr == "popleft" else "insert", ast.Load()), [first, *expr.args], [])
+            placed(made, expr)
+            self.meant[expr] = made
+            self.expr_types |= {first: INT, made: method.result}
         if func.attr == "sort" and not expr.keywords and isinstance(base, ListOf):
             self._require_ordered(expr, base.elem)
         return method.result
@@ -1883,7 +1894,7 @@ class Expressions:
             ty = plain(self.infer(expr.args[0]))
             if self.special(expr, "__len__", expr.args[0]) is not None:
                 return INT
-            sized = isinstance(ty, (ListOf, TupleOf, TupleFix, DictOf, SetOf, SeqView, MapView, Unknown)) or ty == STR
+            sized = isinstance(ty, (ListOf, DequeOf, TupleOf, TupleFix, DictOf, SetOf, SeqView, MapView, Unknown)) or ty == STR
             if not sized:
                 advice = "; test `is not None` first" if NONE in members(ty) else ""
                 self.report("S410", expr.args[0], f"`{show(ty)}` has no length{advice}")
@@ -2002,6 +2013,10 @@ class Expressions:
     def _call_list(self, expr: ast.Call) -> Ty:
         elem = self._conversion(expr)
         return ListOf(elem) if elem != UNKNOWN else UNKNOWN
+
+    def _call_deque(self, expr: ast.Call) -> Ty:
+        elem = self._conversion(expr)
+        return DequeOf(elem) if elem != UNKNOWN else UNKNOWN
 
     def _call_tuple(self, expr: ast.Call) -> Ty:
         elem = self._conversion(expr)
