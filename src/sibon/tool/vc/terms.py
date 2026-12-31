@@ -273,17 +273,19 @@ def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
     """What terms use besides their parameters: the largest subterms without a parameter, in the order of their first use.
 
     `f(g(a), x)` uses `g(a)` and not `a`: then it stays the same function of `x` if `a` changes and `g(a)` does not.
-    Arithmetic and conditions are looked into, because the solver does not find them by matching.
+    Arithmetic and conditions are looked into, because the solver does not find them by matching, and so are numbers that are computed
+    from them. `xs[:n + 1]` stays whole: a list that is known to equal it gives the same function.
     """
     inside = {*params, *(b for t in subterms(terms) for b in t.bound)}
-    known: dict[Term, tuple[bool, bool]] = {}                   # whether it can be captured, and whether it has to be
+    known: dict[Term, tuple[bool, bool, bool]] = {}             # whether it can be captured, has to be, and has no parameter
 
-    def judge(t: Term) -> tuple[bool, bool]:
+    def judge(t: Term) -> tuple[bool, bool, bool]:
         if t not in known:
             parts = [judge(a) for a in t.args]
             computed = bool(t.args) and (t.sort == BOOL or t.op in _BUILTIN)
-            free = t not in inside and not t.bound and not computed and all(p[0] for p in parts)
-            known[t] = free, t.kind == "var" or not t.args and "!" in t.op or any(p[1] for p in parts)
+            closed = t not in inside and not t.bound and all(p[2] for p in parts)
+            free = closed and not computed and (t.sort != INT or all(p[0] for p in parts))
+            known[t] = free, t.kind == "var" or not t.args and "!" in t.op or any(p[1] for p in parts), closed
         return known[t]
 
     found: dict[Term, None] = {}
@@ -293,7 +295,7 @@ def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
         if t in seen:
             return
         seen.add(t)
-        free, needed = judge(t)
+        free, needed, _ = judge(t)
         if free and needed:
             found.setdefault(t)
         elif needed:

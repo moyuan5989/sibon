@@ -14,6 +14,8 @@
   they were ignored unless the function was a `@lemma`, so inductions written without it failed.
 - `{k: ... for k, v in d.items() if ...}` has its keys in the order of `d`, and `{k: v for k, v in d.items()}` is `d`. So `list(...)` of such a dictionary, and
   a dictionary with one value changed in place, can be compared with a comprehension that builds the same.
+- `[x for x in xs if x not in done]` is the same list for the checker as with `ys[:n]` in place of `done`, if the two are known to be equal. Proofs about code
+  that filters by a slice are much faster.
 - Fixed a crash for a lambda or a comprehension with a variable that has the name of a class with an `__init__`.
 
 ## 0.2.0a3 (2026-12-29)
