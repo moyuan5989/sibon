@@ -463,6 +463,8 @@ class Context:
             theory.declare(name, (source.sort, *(t.sort for t in captured)), sort)
             define = self._list_axioms if len(parts) == 1 else self._dict_axioms
             define(name, source.sort, sort, self.images[name])
+            if parts == [element] and condition != TRUE and source.sort == sort:
+                theory.commute(name, tuple(captured.values()), sort, sorts=False)
         return theory.call(name, source, *captured)
 
     def keeps_order(self, name: str, table: str, pairs: bool) -> None:
@@ -505,6 +507,8 @@ class Context:
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.concat(whole, image(t))), image(theory.concat(s, t)))
         if source != TEXT:
             self._change_axioms(name, source, function, image)
+            first, last = image(theory.on("reversed", s)), theory.on("reversed", whole)
+            rule("reversed", [s], eq(first, last), first, last)
         if value_of(item) is not None:
             rule("sum", [s], eq(theory.on("sum", whole), mul(item, size(whole))), theory.on("sum", whole))
         if condition == TRUE:

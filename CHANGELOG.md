@@ -4,6 +4,8 @@
 
 - `@implements(Queue)` on a class proves that it behaves like `Queue`, a simpler class with the same public methods: the same exceptions, results and
   objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
+- What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
+  to be sorted to the same list, as before for numbers and texts.
 - `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.
 - `out.append(xs.pop())`, `n - xs.pop()`: a statement can read variables before a call that changes something. This was error S416.
 - `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a

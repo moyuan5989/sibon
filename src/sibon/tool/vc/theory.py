@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import product
 
 from sibon.tool.types.symbols import Module
 from sibon.tool.types.ty import (
@@ -95,6 +96,7 @@ class Theory:
         self.elements: dict[str, str] = {}                      # of each sequence sort
         self.maps: dict[str, tuple[str, str]] = {}              # the key and the value of each dictionary sort
         self.sets: dict[str, str] = {}                          # the element of each set sort
+        self.commuting: dict[str, tuple[list[tuple[str, tuple[Term, ...]]], list[tuple[str, tuple[Term, ...]]]]] = {}       # see `commute`
         self.arrows: dict[str, tuple[tuple[str, ...], str]] = {}    # the arguments and the result of each function sort
         self.abstract: set[str] = set()                         # sorts about which nothing is known
         self.axioms: list[Axiom] = []
@@ -730,17 +732,36 @@ class Theory:
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
             first, second = self.at(t, i), self.at(t, j)
             self.unchanged(name, [t], i, j, first <= second if element == INT else not_(self.on("lt", second, first)))
-            # The same length, and every element of `t` as often in `u`, so there is no room in `u` for anything else.
-            u, item = var("u", s.sort), self.at(t, i)
-            differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
-                               [(item,)])
-            self.axiom(f"permutation_{name}", [t, u], or_((eq(whole, self.call(name, u)), not_(eq(self.length(t), self.length(u))), differs)),
-                       (whole, self.call(name, u)))
+            self.same_elements(name, [], s.sort)
+            self.commute(name, (), s.sort, sorts=True)
             here, following = self.at(t, i), self.at(t, i + 1)
             falls = not_(here <= following) if element == INT else self.on("lt", following, here)
             self.axiom(f"in_order_{name}", [t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < self.length(t), falls)),
                                                                           [(here, following)]))), whole)
         return self.call(name, s)
+
+    def same_elements(self, name: str, others: Sequence[Term], sort: str) -> None:
+        """Lists with the same elements are sorted to the same list. `others`: a key that tells all elements apart, if there is one."""
+        t, u, i = var("s", sort), var("u", sort), var("i", INT)
+        item = self.at(t, i)
+        one, other = (self.call(name, *others, z) for z in (t, u))
+        # The same length, and every element of `t` as often in `u`, so there is no room in `u` for anything else.
+        differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
+                           [(item,)])
+        self.axiom(f"permutation_{name}", [t, u], or_((eq(one, other), not_(eq(self.length(t), self.length(u))), differs)), (one, other))
+
+    def commute(self, name: str, others: tuple[Term, ...], sort: str, *, sorts: bool) -> None:
+        """What is chosen from a sorted list is what was chosen from the list, sorted: `sorted` does not swap equal elements.
+
+        `sorts`: whether `name` is a function that sorts, `name(*others, s)`, or a comprehension that keeps some elements as they are, `name(s, *others)`.
+        """
+        known = self.commuting.setdefault(sort, ([], []))
+        known[sorts].append((name, others))
+        s = var("s", sort)
+        for (choose, captured), (arrange, key) in product(*known):
+            if name in (choose, arrange):
+                first, last = self.call(choose, self.call(arrange, *key, s), *captured), self.call(arrange, *key, self.call(choose, s, *captured))
+                self.axiom(f"sorted {choose} {arrange}", [*key, s, *captured], eq(first, last), first, last)
 
     def unchanged(self, name: str, params: Sequence[Term], i: Term, j: Term, ordered: Term) -> None:
         """A predicate for `s == sorted(s)`, which says that every two elements of `s`, the last of `params`, are in order.

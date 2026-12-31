@@ -29,6 +29,7 @@ class Functions:
         self.theory: Theory = values.theory
         self.made: dict[str, Function] = {}
         self._names: dict[tuple[str, tuple[Term, ...], Term], str] = {}
+        self._total: set[tuple[str, str]] = set()                   # what sorts by the elements themselves
 
     def apply(self, function: Val, args: Sequence[Val]) -> Val:
         assert isinstance(function.ty, Fn)
@@ -76,7 +77,16 @@ class Functions:
             falls = self._less(by, *((here, following) if descending else (following, here)), key.ty.params[0])
             theory.axiom(f"in_order_{name}", [f, t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < theory.length(t), falls)),
                                                                               [(here, following)]))), whole)
+            theory.commute(name, (f,), s.sort, sorts=True)
+        if (name, s.sort) not in self._total and key.term == self.identity(key.ty.params[0]).term:
+            self._total.add((name, s.sort))
+            theory.same_elements(name, [key.term], s.sort)
         return theory.call(name, key.term, s)
+
+    def arranged(self, s: Term, elem: Ty) -> Term:
+        """`sorted(s)`."""
+        plain = self.theory.elements[s.sort] in (INT, TEXT)
+        return self.theory.sorted(s) if plain else self.sorted(s, self.identity(elem), False)
 
     def extremum(self, which: str, s: Term, key: Val) -> Term:
         """`min(s, key=key)` or `max(s, key=key)` for a sequence that is not empty: the first of the best elements."""
@@ -116,10 +126,7 @@ class Functions:
             theory.axiom(name, [s, y.term], and_((num(0) <= found, found <= size, implies(num(0) < found, values.less(before, y, not after)),
                                                  implies(found < size, values.less(y, here, after)))), found)
             if after:                                           # one more element is sorted into the others behind its equals
-                def arranged(t: Term) -> Term:
-                    return theory.sorted(t) if theory.elements[s.sort] in (INT, TEXT) else self.sorted(t, self.identity(elem), False)
-
-                rest, longer = arranged(s), arranged(theory.append(s, y.term))
+                rest, longer = self.arranged(s, elem), self.arranged(theory.append(s, y.term), elem)
                 at = theory.call(name, rest, y.term)
                 put = theory.concat(theory.append(theory.take(rest, at), y.term), theory.drop(rest, at))
                 theory.axiom(f"insert_{name}", [s, y.term], eq(longer, put), (longer, at))
