@@ -388,9 +388,10 @@ def _one_by_one(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]])
 
 def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
-    out of resources, it also gets one with only the facts that are related to the claim, and one without the
-    definitions of recursive functions, whose unfolding can grow exponentially. A lemma can also do with the hypothesis
-    for `n - 1` and the parts of a tree, instead of for all smaller arguments.
+    out of resources, it also gets some with fewer facts: those that are related to the claim, and those about the values
+    that the function started with. Another one is without the definitions of recursive functions, whose unfolding can grow
+    exponentially. A lemma can also do with the hypothesis for `n - 1` and the parts of a tree, instead of for all smaller
+    arguments.
     """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
@@ -400,6 +401,8 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
             exhausted = answers[i] == "unknown"
             fewer = (theory.focus(facts, claim), theory.about_fields(facts, claim)) if exhausted else ()
             again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
+            if exhausted and len(settled := theory.before_changes(facts, claim)) < len(facts):
+                again.append((i, query(theory, settled, claim, axioms)))
             if exhausted and any(a.unfolds for a in axioms):
                 again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
             if exhausted and any(a.extra for a in axioms):

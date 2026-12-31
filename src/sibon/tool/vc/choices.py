@@ -197,7 +197,7 @@ class Choices:
         def rule(label: str, part: Term, there: Term, wanted: Sequence[Term], places: Sequence[Term], given: Term = TRUE) -> None:
             made = part if f.parts == (f.x,) else self.image(part, f.x, TRUE, f.parts, whole.sort)
             differs = quantify("exists", [i], and_((inside, not_(eq(substitute(f.condition, {f.x: item}), there)))), [(item,)])
-            theory.axiom(f"{label} {name}", [s, *f.captured, *wanted], implies(given, or_((eq(whole, made), differs))), (whole, *places))
+            theory.axiom(f"{label} {name}", [s, *f.captured, *wanted], implies(given, or_((eq(whole, made), differs))), (whole, *places), late=True)
 
         n = theory.call(search.name, s, search.wanted.term)
         rule(f"before {search.name}", theory.take(s, n), i < n, [search.wanted.term], [n])

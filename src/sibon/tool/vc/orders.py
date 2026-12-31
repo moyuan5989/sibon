@@ -80,7 +80,12 @@ class Functions:
             theory.commute(name, (f,), s.sort, sorts=True)
         if (name, s.sort) not in self._total and key.term == self.identity(key.ty.params[0]).term:
             self._total.add((name, s.sort))
-            theory.same_elements(name, [key.term], s.sort)
+            elem = key.ty.params[0]
+
+            def less(a: Term, b: Term) -> Term:
+                return self.values.less(Val(b if descending else a, elem), Val(a if descending else b, elem), True)
+
+            theory.same_elements(name, [key.term], s.sort, less)
         return theory.call(name, key.term, s)
 
     def arranged(self, s: Term, elem: Ty) -> Term:

@@ -22,6 +22,8 @@
   `sum(0 if x.paid else x.price for x in xs)` with `sum(x.price for x in xs if not x.paid)`, and what a condition chooses plus what it leaves out with the whole.
 - In a sorted list `[x for x in xs if low <= x < high]` is `xs[bisect_left(xs, low):bisect_left(xs, high)]`, and `bisect_left(sorted(xs), low)` is how many
   elements of `xs` are less than `low`.
+- `rows.insert(i, x)` leaves `sorted(rows + [x])` if `rows` is sorted and `x` fits between its two neighbours. So for a list of ranges that do not overlap
+  it is enough to look at the ones before and after the place.
 - `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.
 - `out.append(xs.pop())`, `n - xs.pop()`: a statement can read variables before a call that changes something. This was error S416.
 - `bisect_left`, `bisect_right`, `insort` and their other names from `bisect`, with two arguments. The checker proves that a list stays in order, that a

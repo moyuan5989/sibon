@@ -6,8 +6,9 @@ cannot depend on it. `tests/vc/test_theory.py` evaluates every axiom on Python v
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import product
 
 from sibon.tool.types.symbols import Module
@@ -17,7 +18,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, substitute, uses, value_of,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, substitute, unknowns, uses, value_of,
     var, variables,
 )
 
@@ -732,7 +733,7 @@ class Theory:
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
             first, second = self.at(t, i), self.at(t, j)
             self.unchanged(name, [t], i, j, first <= second if element == INT else not_(self.on("lt", second, first)))
-            self.same_elements(name, [], s.sort)
+            self.same_elements(name, [], s.sort, partial(compare, "<") if element == INT else partial(self.on, "lt"))
             self.commute(name, (), s.sort, sorts=True)
             here, following = self.at(t, i), self.at(t, i + 1)
             falls = not_(here <= following) if element == INT else self.on("lt", following, here)
@@ -740,7 +741,7 @@ class Theory:
                                                                           [(here, following)]))), whole)
         return self.call(name, s)
 
-    def same_elements(self, name: str, others: Sequence[Term], sort: str) -> None:
+    def same_elements(self, name: str, others: Sequence[Term], sort: str, less: Callable[[Term, Term], Term]) -> None:
         """Lists with the same elements are sorted to the same list. `others`: a key that tells all elements apart, if there is one."""
         t, u, i = var("s", sort), var("u", sort), var("i", INT)
         item = self.at(t, i)
@@ -752,13 +753,18 @@ class Theory:
         # The sorted list when an element goes, comes in between, or changes: `bisect` finds the same places in it.
         j, x, size = var("j", INT), var("x", self.elements[sort]), self.length(t)
         within = and_((num(0) <= i, i < size))
-        less, more = (self.call(name, *others, z) for z in (self.without(t, i), self.append(t, x)))
+        fewer, more = (self.call(name, *others, z) for z in (self.without(t, i), self.append(t, x)))
         there = and_((within, num(0) <= j, j < size, eq(self.at(one, j), item)))
-        self.axiom(f"without_{name}", [t, i, j], implies(there, eq(less, self.without(one, j))), (less, self.without(one, j)))
+        self.axiom(f"without_{name}", [t, i, j], implies(there, eq(fewer, self.without(one, j))), (fewer, self.without(one, j)))
+        for label, row in ("slot", one), ("own_slot", t):
+            longer = self.concat(self.append(self.take(row, i), x), self.drop(row, i))
+            fits = and_((eq(one, row), num(0) <= i, i <= size, implies(num(0) < i, not_(less(x, self.at(row, i - 1)))),
+                         implies(i < size, not_(less(self.at(row, i), x)))))
+            self.axiom(f"{label}_{name}", [t, i, x], implies(fits, eq(more, longer)), (more, longer))
         put = self.call(name, *others, self.concat(self.append(self.take(t, i), x), self.drop(t, i)))
         self.axiom(f"put_{name}", [t, i, x], implies(and_((num(0) <= i, i <= size)), and_((eq(put, more), eq(self.length(one), size)))), put)
         changed, moved = (self.call(name, *others, z) for z in (self.update(t, i, x), self.append(self.without(t, i), x)))
-        self.axiom(f"update_{name}", [t, i, x], implies(within, and_((eq(changed, moved), eq(self.length(less), size - 1)))), changed)
+        self.axiom(f"update_{name}", [t, i, x], implies(within, and_((eq(changed, moved), eq(self.length(fewer), size - 1)))), changed)
 
     def commute(self, name: str, others: tuple[Term, ...], sort: str, *, sorts: bool) -> None:
         """What is chosen from a sorted list is what was chosen from the list, sorted: `sorted` does not swap equal elements.
@@ -909,8 +915,26 @@ class Theory:
         """
         fields = {name for cases in self.datatypes.values() for case in cases for name, _ in case.fields if name.startswith("class.")}
         known = symbols_of([claim])
-        return tuple(f for f in facts if not (f.kind == "forall" or f.op.startswith(("same.", "equal.")))
-                     or not (symbols_of([f]) & fields) - known)
+        return tuple(f for f in facts if not _general(f) or not (symbols_of([f]) & fields) - known)
+
+    def before_changes(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
+        """The facts, without general ones about the values that a function computed, and without computations that nothing uses.
+
+        What a function returns or leaves behind is an equation for a new name. The general facts about that name are mostly
+        what has just been proved from the others.
+        """
+        made: dict[Term, Term] = {}                                 # the name of each equation for one
+        for fact in facts:
+            if fact.op == "=" and fact.args[0] in unknowns(fact.args[:1]) and fact.args[0] not in unknowns(fact.args[1:]):
+                made.setdefault(fact, fact.args[0])
+        names = {*made.values()}
+        kept = [f for f in facts if not _general(f) or names.isdisjoint(unknowns((f,)))]
+        while True:
+            used = {*unknowns((claim, *(f.args[1] if f in made else f for f in kept)))}
+            left = [f for f in kept if f not in made or made[f] in used]
+            if len(left) == len(kept):
+                return tuple(kept)
+            kept = left
 
     def focus(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
         """The facts, without those about derived functions that the claim does not mention."""
@@ -919,6 +943,10 @@ class Theory:
 
         known = symbols_of([claim])
         return tuple(f for f in facts if not any(derived(n) for n in symbols_of([f]) - known))
+
+
+def _general(fact: Term) -> bool:
+    return fact.kind == "forall" or fact.op.startswith(("same.", "equal."))
 
 
 def fits(sort: str, x: Term) -> Term:
