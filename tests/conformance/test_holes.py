@@ -8,6 +8,7 @@ executed on CPython and compared with the recorded result.
 from __future__ import annotations
 
 import asyncio
+import gc
 import importlib.util
 import inspect
 import re
@@ -220,7 +221,12 @@ WITNESSED = [e for e in HOLE_ENTRIES + ACCEPT_ENTRIES if "run" in e.meta]
 
 @pytest.mark.parametrize("entry", [pytest.param(e, id=str(e), marks=_version(e)) for e in WITNESSED])
 def test_witness_on_cpython(entry: Entry) -> None:
-    assert evaluate(entry) == expected(entry.meta["cpython"])
+    gc.collect()                                    # some of them use up the stack, where finalizers of other tests would fail
+    gc.disable()
+    try:
+        assert evaluate(entry) == expected(entry.meta["cpython"])
+    finally:
+        gc.enable()
 
 
 def test_most_holes_have_a_runnable_witness() -> None:
