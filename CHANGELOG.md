@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- If a function calls a helper that raises an exception of the program and has no contract, the checker knows what is in the fields of the exception.
 - `sibon check` and `sibon test` show errors that calls lead to before everything else, and only name the functions with other open goals until
   these errors are fixed. `sibon test` prints one line for all functions whose runs have nothing special.
 - A counterexample for a private function no longer counts as such an error: its callers may exclude it, and their own runs show if they do not.

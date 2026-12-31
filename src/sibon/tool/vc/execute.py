@@ -1089,10 +1089,11 @@ class Executor:
         deep = self.context.deep
         returned = self.fresh(name, fn.result) if follow and (
             fn.procedure and (deep or not self.context.contract(name).ensures) or deep and has_loop(fn)) else None
+        errors = {e: self.unknown("error", Exc(e)) for e in fn.escapes} if follow and not self.pure else {}
         if follow:
-            self.follow(fn, given, after, returned)
+            self.follow(fn, given, after, returned, errors)
         if not self.pure:
-            self.raised(name, given, after, changed, asserts, span, self.context.source(span),
+            self.raised(name, given, after, errors, changed, asserts, span, self.context.source(span),
                         lambda: self.remember(fn, given, passed, made, None))
         if not fn.procedure and not fn.lemma:
             terms = [given[p.name].term for p in fn.params]
@@ -1127,10 +1128,10 @@ class Executor:
             return fn.procedure or bool(self.context.contract(fn.name).raises) or has_loop(fn)
         return (fn.procedure and not self.context.contract(fn.name).ensures or bool(fn.escapes)) and not has_loop(fn)
 
-    def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None) -> None:
+    def follow(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None, errors: Mapping[str, Val]) -> None:
         """Execute the body of a function to find out how a call of it ends. Its goals are the ones of its own proof.
 
-        Without `result`, only when it raises an exception that its contract does not declare.
+        Without `result`, only when it raises an exception that its contract does not declare. `errors`: those exceptions.
         """
         implied = set(self.context.implied)
         inner = Executor(self.context, fn.name)
@@ -1142,7 +1143,7 @@ class Executor:
                 inner.block(self.context.lowerer.function(fn).body)
             if inner.reachable:
                 exits.append(Exit("return", inner.now, self.values.constant(None)))
-            ends = [self.end(fn, given, after, result, inner, e) for e in exits] if len(exits) <= MOST_ENDS else []
+            ends = [self.end(fn, given, after, result, errors, inner, e) for e in exits] if len(exits) <= MOST_ENDS else []
         except Unsupported:
             return
         finally:
@@ -1157,7 +1158,8 @@ class Executor:
         if ends:
             self.assume(or_(ways))
 
-    def end(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None, inner: Executor, exit_: Exit) -> Term:
+    def end(self, fn: Function, given: Mapping[str, Val], after: Mapping[str, Val], result: Val | None, errors: Mapping[str, Val],
+            inner: Executor, exit_: Exit) -> Term:
         """What one way through the body of a function says about a call."""
         inner.state = exit_.state
         contract = self.context.contract(fn.name)
@@ -1167,6 +1169,8 @@ class Executor:
             if clause.exact or clause.condition is None and (result is not None or self.context.deep):       # then it is a name for this: that the exception is raised
                 condition = self.context.raise_condition(self, fn.name, clause, given)
                 parts.append(condition if own else not_(condition))
+        if exit_.kind == "raise" and exit_.exception in errors and exit_.value is not None:
+            parts.append(eq(errors[exit_.exception].term, exit_.value.term))
         if result is None:
             return and_(parts)
         if exit_.kind == "return" or any(own and c.then is not None for c, own in zip(contract.raises, mine, strict=True)):
@@ -1377,9 +1381,9 @@ class Executor:
         self.check_function(arg, [self.fresh("arg", p) for p in ty.params])
         return self.function_of(arg, ty.params, ty.result)
 
-    def raised(self, name: str, given: Mapping[str, Val], after: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]],
-               asserts: bool, span: Span, text: str, remember: Callable[[], None]) -> None:
-        """The exits of a call by a declared exception. Afterwards, none of the conditions holds.
+    def raised(self, name: str, given: Mapping[str, Val], after: Mapping[str, Val], errors: Mapping[str, Val],
+               changed: Sequence[tuple[ir.Place, str]], asserts: bool, span: Span, text: str, remember: Callable[[], None]) -> None:
+        """The exits of a call by a declared exception. Afterwards, none of the conditions holds. `errors`: the ones that are known.
 
         Several conditions can hold at once, and then any of the exceptions can be the one that is raised.
         """
@@ -1394,7 +1398,7 @@ class Executor:
         for clause, condition in caught:
             self.state = before.branch(condition)
             if self.state is not None:
-                error = self.unknown("error", Exc(clause.exception))
+                error = errors.get(clause.exception) or self.unknown("error", Exc(clause.exception))
                 if clause.then is not None:
                     self.assume(self.formula(clause.then, {**after, RESULT: error}, given))
                 for place, param in changed:

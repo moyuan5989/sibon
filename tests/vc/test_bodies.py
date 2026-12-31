@@ -159,3 +159,43 @@ def wrong(stock: Mut[Stock], order: str, n: int) -> None:
     assert stock.free > 0
 """)
     assert found.pop("wrong") == "refuted" and {*found.values()} == {"proved"}
+
+
+def test_a_caller_knows_the_fields_of_an_exception_that_a_helper_raises() -> None:
+    found = verdicts("""
+@dataclass(eq=False)
+class Late(Exception):
+    at: int
+    text: str = ""
+
+
+def check(at: int) -> None:
+    if at < 0:
+        raise Late(at, text="old")
+    if at > 100:
+        raise Late(100)
+
+
+def right(at: int) -> int:
+    if SPEC:
+        raises(Late, at < 0 or at > 100, then=lambda e: e.at == (at if at < 0 else 100) and (e.text == "old") == (at < 0))
+    check(at)
+    return at
+
+
+def wrong(at: int) -> int:
+    if SPEC:
+        raises(Late, at < 0 or at > 100, then=lambda e: e.at == at)
+    check(at)
+    return at
+
+
+def handled(at: int) -> int:
+    try:
+        check(at)
+    except Late as late:
+        assert late.at < 0 or late.at == 100
+        return late.at
+    return at
+""")
+    assert found.pop("wrong") == "refuted" and {*found.values()} == {"proved"}
