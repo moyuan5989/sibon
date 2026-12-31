@@ -13,7 +13,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.surface import formats
 from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.plain import NEW
-from sibon.tool.surface.names import BUILTIN_NAMES, SPECIAL_OPERATORS
+from sibon.tool.surface.names import BUILTIN_NAMES, CHANGING, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.escapes import Caught, Exits, Tries
@@ -1346,8 +1346,8 @@ class Expressions:
             self.report("S406", expr, f"the host makes a `{name}` and passes it in; take it as a parameter")
         elif name in self.module.exceptions:
             self.report("S422", expr, f"an exception is created only in `raise {name}(...)`")
-        elif self.is_builtin(name) and self.module.vocabulary.get(name) in table.HEAP_FUNCTIONS:
-            return self._heap(expr, self.module.vocabulary[name], statement)
+        elif self.is_builtin(name) and self.module.vocabulary.get(name) in CHANGING:
+            return self._changes(expr, self.module.vocabulary[name], statement)
         elif self.is_builtin(name):
             handler: Any = getattr(self, f"_call_{self.module.vocabulary.get(name, name)}")
             result: Ty = handler(expr)
@@ -1929,15 +1929,6 @@ class Expressions:
 
     _call_bisect_left = _call_bisect_right = _call_bisect
 
-    def _call_insort(self, expr: ast.Call) -> Ty:
-        """As a statement with two arguments, it is an `insert` by now."""
-        if self.arguments(expr, 2, 2):
-            self.report("S416", expr, f"`{self.text(expr.func)}` is a statement of its own, and its first argument a variable, a field or an element "
-                                      f"such as `self.rows[key]`")
-        return NONE
-
-    _call_insort_left = _call_insort_right = _call_insort
-
     def _call_min(self, expr: ast.Call) -> Ty:
         return self._extremum(expr)
 
@@ -2001,30 +1992,31 @@ class Expressions:
                                                 f"write the test in a generator expression")
         return BOOL
 
-    def _heap_elements(self, expr: ast.Call, name: str) -> Ty:
+    def _ordered_elements(self, expr: ast.Call, name: str, advice: str) -> Ty:
+        """What is in the list that a function of `bisect` or `heapq` works on."""
         ty = plain(self.infer(expr.args[0]))
         if isinstance(ty, ListOf):
             if not is_ordered(ty.elem):
-                self.report("S412", expr, f"`{show(ty.elem)}` has no order; put `int`, `str` or fixed tuples of them into a heap, such as `(priority, number)`")
+                self.report("S412", expr, f"`{show(ty.elem)}` has no order; {advice}")
             return ty.elem
         if not isinstance(ty, Unknown):
             self.report("S410", expr.args[0], f"`{name}` needs a list, not `{show(ty)}`")
         return UNKNOWN
 
-    def _heap(self, expr: ast.Call, name: str, statement: bool) -> Ty:
-        """`heappush(heap, x)`, `heappop(heap)` and `heapify(heap)`."""
-        count = 2 if name == "heappush" else 1
+    def _changes(self, expr: ast.Call, name: str, statement: bool) -> Ty:
+        """`insort(xs, x)`, `heappush(heap, x)`, `heappop(heap)` and `heapify(xs)`: for the later stages, methods of the list."""
+        count = 1 if name in ("heappop", "heapify") else 2
         if not self.arguments(expr, count, count):
             return UNKNOWN
-        heap, *given = expr.args
-        elem = self._heap_elements(expr, name)
+        row, *given = expr.args
+        elem = self._ordered_elements(expr, name, "put `int`, `str` or fixed tuples of them into the list, such as `(priority, number)`")
         self.procedure_position(expr, name, statement, builtin=True)
-        if not self.ghost and not self.is_place(heap):
-            self.report("S415", heap, f"`{name}` changes its first argument, which must be a variable, a field or an element of one")
+        if not self.ghost and not self.is_place(row):
+            self.report("S415", row, f"`{name}` changes its first argument, which must be a variable, a field or an element of one")
         for x in given:
             self.check(x, elem)
         result = elem if name == "heappop" else NONE
-        made = ast.Call(ast.Attribute(heap, table.heap_method(name), ast.Load()), given, [])
+        made = ast.Call(ast.Attribute(row, CHANGING[name], ast.Load()), given, [])
         placed(made, expr)
         self.meant[expr] = made
         self.expr_types[made] = result
@@ -2206,7 +2198,7 @@ class Expressions:
             return BOOL
         if name == "is_heap":
             if self.arguments(expr, 1, 1):
-                self._heap_elements(expr, name)
+                self._ordered_elements(expr, name, "a heap holds `int`, `str` or fixed tuples of them")
             return BOOL
         if not self.arguments(expr, 1, 1):
             return UNKNOWN

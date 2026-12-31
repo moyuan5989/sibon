@@ -195,7 +195,7 @@ def _changed(value: ir.Value) -> Iterator[Write]:
         case ir.Op(name, args):
             for place in (a.place for a in args if isinstance(a, ir.Use) and a.mode == "mut"):
                 whole = not place.path or len(place.path) == 1 and isinstance(place.path[0], ir.Field)
-                yield replace(_write(place), heap=whole and name.startswith("list.%"))
+                yield replace(_write(place), heap=whole and name.startswith("list.%heap"))
         case ir.Call(function, args):
             yield from (_write(a.place, (function, i)) for i, a in enumerate(args) if isinstance(a, ir.Use) and a.mode == "mut")
         case ir.Gather(children):

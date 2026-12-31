@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from sibon.tool.surface.names import CHANGING
 from sibon.tool.types.ty import (
     BOOL, INT, NONE, STR, DequeOf, DictOf, ListOf, MapView, Prim, SeqView, SetOf, TupleFix, TupleOf, Ty, element, is_value, plain, union,
 )
@@ -37,9 +38,8 @@ class Method:
 FUNCTIONS = frozenset({
     "len", "abs", "divmod", "min", "max", "sum", "all", "any", "sorted", "list", "deque", "tuple", "dict", "defaultdict", "set", "frozenset", "range",
     "enumerate", "zip", "reversed", "int", "str", "ord", "chr", "isinstance", "clone", "trace", "assert_never",
-    "replace", "bisect", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right", "heapify", "heappop", "heappush",
+    "replace", "bisect", "bisect_left", "bisect_right", *CHANGING,
 })
-HEAP_FUNCTIONS = frozenset({"heapify", "heappop", "heappush"})        # for the later stages, methods of a list
 ITERATOR_FUNCTIONS = frozenset({"range", "enumerate", "zip", "reversed"})
 ITERATOR_METHODS = frozenset({"keys", "values", "items"})
 
@@ -47,11 +47,6 @@ ITERATOR_METHODS = frozenset({"keys", "values", "items"})
 UNARY = frozenset({"len", "abs", "int", "str"})
 
 _REVERSE = Param(BOOL, name="reverse", optional=True)
-
-
-def heap_method(name: str) -> str:
-    """The method that stands for `heappush` and the like. No program can write its name."""
-    return f"%{name}"
 
 
 def _count_index(elem: Ty) -> dict[str, Method]:
@@ -71,9 +66,11 @@ def _list_methods(ty: ListOf | DequeOf) -> dict[str, Method]:
         "reverse": Method((), NONE, procedure=True),
         "sort": Method((Param(elem, "key", name="key", optional=True), _REVERSE), NONE, procedure=True),
         "copy": Method((), ty, copies=True),
-        heap_method("heappush"): Method((Param(elem),), NONE, procedure=True),
-        heap_method("heappop"): Method((), elem, procedure=True),
-        heap_method("heapify"): Method((), NONE, procedure=True),
+        "%insort_left": Method((Param(elem),), NONE, procedure=True),
+        "%insort_right": Method((Param(elem),), NONE, procedure=True),
+        "%heappush": Method((Param(elem),), NONE, procedure=True),
+        "%heappop": Method((), elem, procedure=True),
+        "%heapify": Method((), NONE, procedure=True),
     }
 
 

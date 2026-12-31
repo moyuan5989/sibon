@@ -41,6 +41,10 @@ ALL_CLAUSES = CONTRACT_CLAUSES | LOOP_CLAUSES | PROOF_STATEMENTS
 SPEC_ONLY_FUNCTIONS = frozenset({"old", "done", "calls", "implies", "same", "is_heap", "forall", "exists"})
 COMMON_WORDS = frozenset({"same", "is_heap"})                      # a program that does not import them can define them
 
+# The functions that change a list, and the methods that the later stages know them as. No program can write those names.
+CHANGING = {"insort": "%insort_right", "insort_right": "%insort_right", "insort_left": "%insort_left",
+            "heapify": "%heapify", "heappop": "%heappop", "heappush": "%heappush"}
+
 # Where the names that a module most often forgets to import come from.
 VOCABULARY: dict[str, frozenset[str]] = {
     "sibon": SIBON_EXPORTS["sibon"] or frozenset(),

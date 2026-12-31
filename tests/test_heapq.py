@@ -185,7 +185,7 @@ class Bag:
     ("heappush(xs, 'a')", "S410", "expected `int`, got `str`"),
     ("heappush([1], 2)", "S415", "`heappush` changes its first argument, which must be a variable, a field or an element of one"),
     ("heappop(xs, 1)", "S415", "`heappop` takes 1 positional argument, not 2"),
-    ("heapify(rows)", "S412", "`list[int]` has no order; put `int`, `str` or fixed tuples of them into a heap, such as `(priority, number)`"),
+    ("heapify(rows)", "S412", "`list[int]` has no order; put `int`, `str` or fixed tuples of them into the list, such as `(priority, number)`"),
     ("n = len(xs) + heappop(xs)", "S416", "`heappop` changes its argument, but Python evaluates something else of this statement before it; "
                                           "give the call a statement of its own"),
     ("xs.heappush(1)", "S414", "`list[int]` has no operation `heappush`; it has count, index, append, extend, insert, pop, remove, __delitem__, clear, reverse, "

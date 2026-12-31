@@ -9,6 +9,7 @@ HEADER = """\
 from bisect import bisect, bisect_left, bisect_right, insort, insort_left
 from bisect import insort_right as put
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sibon import SPEC, Mut, ensures, invariant, mutating, old, requires
@@ -96,6 +97,35 @@ class Plan:
 ''') == {"Plan.__init__": "proved", "Plan.in_order": "proved", "Plan.add": "proved"}
 
 
+@pytest.mark.parametrize("change", ["insort(self.rows[self.size], 1)", "insort(self.rows.setdefault(self.size, []), 1)", "self.rows.setdefault(self.size, []).append(1)"])
+def test_the_key_of_a_row_is_evaluated_once(change: str) -> None:
+    """The row changes `self.size`."""
+    assert verdicts(f"""\
+class Plan:
+    def __init__(self) -> None:
+        self.rows: defaultdict[int, list[int]] = defaultdict(list)
+
+    @property
+    def size(self) -> int:
+        return len(self.rows)
+
+    @mutating
+    def add(self) -> None:
+        if SPEC:
+            ensures(old(self.size) in self.rows and len(self.rows) <= len(old(self.rows)) + 1)
+        {change}
+""") == {"Plan.__init__": "proved", "Plan.size": "proved", "Plan.add": "proved"}
+
+
+def test_a_parameter_with_the_name_of_a_function() -> None:
+    assert verdicts("""\
+def f(insort: Callable[[list[int], int], None], xs: Mut[list[int]]) -> None:
+    if SPEC:
+        ensures(len(xs) == len(old(xs)) + 1)
+    insort(xs, 1)
+""") == {"f": "refuted"}
+
+
 def test_times_that_do_not_overlap() -> None:
     apart = "all(a < b for a, b in rows) and all(rows[i][1] <= rows[i + 1][0] for i in range(len(rows) - 1))"
     body = """i = bisect_left(rows, (start, end))
@@ -117,7 +147,9 @@ def test_order_by_a_key(change: str, verdict: str) -> None:
 @pytest.mark.parametrize(("body", "code", "message"), [
     ("insort(xs, xs[0] - xs.pop())", "S416", "`pop` changes its argument, but Python evaluates something else of this statement before it; "
                                      "give the call a statement of its own"),
-    ("y = insort(xs, 1)", "S416", "`insort` is a statement of its own, and its first argument a variable, a field or an element such as `self.rows[key]`"),
+    ("y = [insort(xs, x) for x in (1, 2)]", "S416", "`insort` changes its argument, but Python evaluates something else of this statement before it; "
+                                                    "give the call a statement of its own"),
+    ("insort([1], 1)", "S415", "`insort` changes its first argument, which must be a variable, a field or an element of one"),
     ("insort(xs, 'a')", "S410", "expected `int`, got `str`"),
     ("bisect_left({1: 2}, 1)", "S410", "`bisect_left` needs a list or a tuple, not `dict[int, int]`"),
     ("i = bisect_left([Item('a', 1)], Item('a', 1))", "S412", "`Item` has no order; give a `key` whose result is `int`, `str` or a fixed tuple of them"),

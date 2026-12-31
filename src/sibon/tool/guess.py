@@ -185,7 +185,7 @@ class Effects:
                     note(target, "-", value)
                 case ast.Expr(ast.Call(ast.Attribute(target, "append" | "add" as method), [value])):
                     note(target, method, value)
-                case ast.Expr(ast.Call(ast.Name("heappush"), [target, _])):
+                case ast.Expr(ast.Call(ast.Name("heappush" | "insort"), [target, _])):
                     note(ast.Call(ast.Name("len"), [target], []), "+", ast.Constant(1))
                 case ast.Expr(ast.Call(ast.Attribute(target, "pop" | "popleft"))) | ast.Assign(_, ast.Call(ast.Attribute(target, "pop" | "popleft"))) \
                         | ast.Expr(ast.Call(ast.Name("heappop"), [target])) | ast.Assign(_, ast.Call(ast.Name("heappop"), [target])):

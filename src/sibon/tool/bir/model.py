@@ -447,6 +447,9 @@ class Interpreter:
                 return None, ListValue(xs[::-1])
             case "list.sort":
                 return None, ListValue(self.sort(xs, keywords))
+            case "list.%insort_left" | "list.%insort_right":
+                where = (bisect_left if name == "list.%insort_left" else bisect_right)(cast(Sequence[Any], xs), args[0])
+                return None, ListValue((*xs[:where], args[0], *xs[where:]))
             case "list.%heappush" | "list.%heappop" | "list.%heapify":
                 heap: list[Any] = [*xs]
                 taken = None

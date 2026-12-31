@@ -15,7 +15,7 @@ from sibon.tool.surface.blocks import (
     FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_rule, is_spec_block, loop_block, parse_program,
 )
 from sibon.tool.surface.plain import is_made
-from sibon.tool.surface.names import RAISABLE, SPECIAL_OPERATORS
+from sibon.tool.surface.names import CHANGING, RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
 from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
@@ -567,7 +567,7 @@ class Checker(Expressions):
     def _by_default(self, stmt: ast.stmt) -> ast.stmt | None:
         """`d.setdefault(k, []).append(x)` is `if k not in d: d[k] = []` and `d[k].append(x)`: the reference is used at once.
 
-        The same holds for `heappush(d.setdefault(k, []), x)`.
+        The same holds for `heappush(d.setdefault(k, []), x)` and `insort`.
         """
         function: ast.expr | None = None
         method = ""
@@ -575,12 +575,13 @@ class Checker(Expressions):
             case ast.Expr(ast.Call(ast.Attribute(ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), method), args, keywords)):
                 pass
             case ast.Expr(ast.Call(ast.Name(name) as function, [ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), *args], keywords)) \
-                    if self.module.vocabulary.get(name) in table.HEAP_FUNCTIONS:
+                    if self.is_builtin(name) and self.module.vocabulary.get(name) in CHANGING:
                 pass
             case _:
                 return None
         with self.reporter.captured():
             ty = self.infer(place)
+            self.infer(key)                                     # then a property is no path, and is evaluated once
         if not isinstance(ty, DictOf) or is_value(ty.value) or self.path(place) is None or not is_empty(new):
             return None
         first, again = self._once(key)
@@ -728,7 +729,7 @@ class Checker(Expressions):
     def _is_pure_builtin(self, expr: ast.Call) -> bool:
         if isinstance(expr.func, ast.Name):
             name = expr.func.id
-            return self.is_builtin(name) and not self.module.vocabulary.get(name, name).startswith(("insort", "heap"))
+            return self.is_builtin(name) and self.module.vocabulary.get(name) not in CHANGING
         if not isinstance(expr.func, ast.Attribute):
             return False
         method = table.methods(self.expr_types.get(expr.func.value, UNKNOWN)).get(expr.func.attr)

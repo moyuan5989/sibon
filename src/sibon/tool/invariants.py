@@ -13,7 +13,6 @@ from itertools import islice
 
 from sibon.tool.source import Found, SourceFile
 from sibon.tool.types.symbols import Module, RecordInfo
-from sibon.tool.types.table import HEAP_FUNCTIONS, heap_method
 from sibon.tool.types.ty import INT, NONE, STR, Choice, DictOf, ListOf, New, Record, SetOf, TupleFix, TupleOf, Ty, Union
 
 DEEPEST = 2                                     # collections inside each other
@@ -73,8 +72,7 @@ def _guesses(info: RecordInfo, records: dict[str, RecordInfo], heaps: Collection
 
 def _heaps(info: RecordInfo) -> set[str]:
     """What the methods of a class pass to the functions of `heapq`, which the types have made methods of the list."""
-    names = {*map(heap_method, HEAP_FUNCTIONS)}
-    return {ast.unparse(n.value) for n in ast.walk(info.node) if isinstance(n, ast.Attribute) and n.attr in names}
+    return {ast.unparse(n.value) for n in ast.walk(info.node) if isinstance(n, ast.Attribute) and n.attr.startswith("%heap")}
 
 
 def guesses(src: SourceFile, module: Module) -> list[Found]:

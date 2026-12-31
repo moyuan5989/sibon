@@ -1908,6 +1908,11 @@ class Executor:
                 x = self.equal_to(base, args[0])
                 self.succeeds(theory.contains(xs, x), "ValueError", op.asserts, span, text)
                 return done, Val(theory.without(xs, theory.first(xs, x)), base.ty)
+            case "list.%insort_left" | "list.%insort_right":
+                where = self.context.arrows.place(base, args[0], op.name == "list.%insort_right")
+                self.assume(num(0) <= where, where <= size)
+                front = theory.append(theory.take(xs, where), values.coerce(args[0], elem).term)
+                return done, Val(theory.concat(front, theory.drop(xs, where)), base.ty)
             case "list.insert":
                 index = values.coerce(args[0], INT).term
                 self.prove("index fits", and_((num(-INDEX_LIMIT) <= index, index < num(INDEX_LIMIT))), span, text)

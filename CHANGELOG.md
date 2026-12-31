@@ -31,6 +31,7 @@
 - `[x for x in xs if x not in done]` is the same list for the checker as with `ys[:n]` in place of `done`, if the two are known to be equal. Proofs about code
   that filters by a slice are much faster.
 - Fixed a crash for a lambda or a comprehension with a variable that has the name of a class with an `__init__`.
+- Fixed the key of `d.setdefault(self.size, []).append(x)`: if it was a property that the new row changes, proofs evaluated it a second time.
 
 ## 0.2.0a3 (2026-12-29)
 

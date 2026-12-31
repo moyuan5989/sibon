@@ -20,12 +20,12 @@ from __future__ import annotations
 import ast
 import copy
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
 from sibon.tool.surface.blocks import FunctionNode, contract_block, has_docstring, is_spec_block
-from sibon.tool.surface.names import VOCABULARY
+from sibon.tool.surface.names import CHANGING
 
 type Problem = tuple[ast.AST, str]
 
@@ -119,9 +119,10 @@ def _at[T: ast.AST](made: T, place: ast.AST) -> T:
 class _Model:
     """The functions that a model turns into."""
 
-    def __init__(self, cls: _Class, classes: Mapping[str, _Class]) -> None:
+    def __init__(self, cls: _Class, classes: Mapping[str, _Class], changing: Collection[str]) -> None:
         self.cls = cls
         self.classes = classes
+        self.changing = changing                            # the names of `insort`, `heappush` and the like
         self.problems: list[Problem] = []
         self.raised: dict[str, tuple[str, ...]] = {}        # the exceptions of each method, without the ones that its calls must exclude
         for name in cls.methods:
@@ -314,7 +315,7 @@ class _Model:
                 direct = isinstance(node.func.value, ast.Name) and method in self.cls.methods
                 if self.changes(method) if direct else method in _MUTATORS:
                     return True
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in VOCABULARY["heapq"] and any(_root(a) == itself for a in node.args[:1]):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.changing and any(_root(a) == itself for a in node.args[:1]):
                 return True
         return False
 
@@ -661,6 +662,7 @@ def derive(tree: ast.Module) -> list[Problem]:
     if not chosen:
         return []
     classes = {n.name: _Class(n) for n in tree.body if isinstance(n, ast.ClassDef)}
+    changing = {a.asname or a.name for s in tree.body if isinstance(s, ast.ImportFrom) for a in s.names if a.name in CHANGING}
     problems: list[Problem] = []
     models: dict[str, _Model] = {}
     agreements: list[_Agreement] = []
@@ -671,7 +673,7 @@ def derive(tree: ast.Module) -> list[Problem]:
         problems += found
         if found or model is None:
             continue
-        agreement = _Agreement(models.setdefault(model.name, _Model(model, classes)), classes[node.name])
+        agreement = _Agreement(models.setdefault(model.name, _Model(model, classes, changing)), classes[node.name])
         found = list(agreement.problems())
         if not found and (other := agreement.constructor()) is not None:
             found = [other]
