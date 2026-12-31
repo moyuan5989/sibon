@@ -6,6 +6,7 @@
   objects, one call at a time. The simple class is the whole specification. See "A class and its model" in the reference.
 - `heappush`, `heappop` and `heapify` from `heapq`, and `is_heap(xs)` for specifications. The checker finds by itself that a field or a list in a loop stays
   a heap. With `@implements` it proves that a class with a heap behaves like one that sorts a list each time.
+- `raise ValueError(name, 3)`: builtin exceptions take any number of immutable arguments.
 - What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
   to be sorted to the same list, as before for numbers and texts.
 - `deque` from `collections`, with `popleft` and `appendleft`. For proofs it is a list.

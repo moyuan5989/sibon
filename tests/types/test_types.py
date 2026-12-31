@@ -265,6 +265,7 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S411", "def f(a: str, xs: list[int]) -> bool:\n    return a in xs", "def f(a: str, xs: list[str]) -> bool:\n    return a in xs"),
     ("S411", "def f(a: int) -> bool:\n    return a in (2, True)", "def f(a: int) -> bool:\n    return a in (2, 1)"),
     ("S411", "def f(a: list[int], b: list[bool]) -> bool:\n    return a in ([1], b)", "def f(a: list[int], b: str) -> bool:\n    return a in ([1], b)"),
+    ("S410", "def f(xs: list[int]) -> None:\n    raise ValueError('n', xs)", "def f(xs: tuple[int, ...]) -> None:\n    raise ValueError('n', xs)"),
     ("S412", "def f(a: list[int], b: list[int]) -> bool:\n    return a < b", "def f(a: tuple[int, str], b: tuple[int, str]) -> bool:\n    return a < b"),
     ("S412", "def f(xs: list[Circle]) -> list[Circle]:\n    return sorted(xs)",
      "def f(xs: list[Circle]) -> list[Circle]:\n    return sorted(xs, key=lambda c: c.radius)"),
