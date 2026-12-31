@@ -1,6 +1,6 @@
 """Look for false proofs: change proved programs at random, and run every changed function that is still proved.
 
-    fuzz_proofs.py [--seconds N] [--programs N] [--seed N] [--generate KIND] [--trust] [--defect NAME]
+    fuzz_proofs.py [--seconds N] [--at-least N] [--programs N] [--seed N] [--generate KIND] [--trust] [--defect NAME]
 
 A failure is a function that the verifier accepts and that breaks its contract, raises an undeclared exception,
 fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
@@ -656,6 +656,7 @@ DEFECTS = _defects()
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--at-least", type=int, default=0, metavar="N", help="go on after that time until N programs were accepted")
     parser.add_argument("--programs", type=int, default=10**9)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--generate", choices=GENERATORS)
@@ -689,7 +690,7 @@ def main() -> int:
             counts["runs"] += runs
             if message and counts["failures"] + counts["crashed"] <= 20:
                 print(message)
-            if time.monotonic() > end or (options.defect and counts["failures"]):
+            if time.monotonic() > end and counts["accepted"] >= options.at_least or (options.defect and counts["failures"]):
                 pool.terminate()
                 break
     print(", ".join(f"{k}: {v}" for k, v in counts.items()))

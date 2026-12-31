@@ -37,9 +37,10 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
                                      ("--deep", "--programs", "1500"), ("--deep", "--generate", "flow", "--programs", "600"),
                                      ("--objects", "--programs", "40", "--seconds", "300"), ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
 def test_proofs_hold_in_cpython(options: tuple[str, ...]) -> None:
-    code, output, counts = fuzz("fuzz_proofs.py", *options)
+    enough = 6 if "--objects" in options else 26
+    code, output, counts = fuzz("fuzz_proofs.py", "--at-least", str(enough), *options)
     assert code == 0, output
-    assert counts["accepted"] > (5 if "--objects" in options else 25)
+    assert counts["accepted"] >= enough
 
 
 # A file whose variants show the defect. Drawn from all of them, every new file would change the odds.
