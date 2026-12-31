@@ -345,11 +345,13 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
 - `d.setdefault(k, []).append(x)` changes the list in the dictionary. In general a method cannot return a reference to
   a part of an object.
 - Names from `for`, `except` and `case` end with their block.
-- `assert` is executed by Python, and has to be proved.
+- `assert` is executed by Python, and has to be proved. `raise AssertionError(...)` means `assert False`: it has to be proved
+  that the program does not get there.
 - `zip` needs `strict=True`. Loops have no `else`. The only slice with a step is `[::-1]`, a reversed copy.
   Like other slices it requires immutable elements.
 - `<` compares two tuples of the same types, or a tuple with a longer one that begins with the same types: `(day,) < (day, name)`.
 - The order of a set does not exist: loop over `sorted(s)`.
+- `d.keys()` is a set for `| & - ^`, `<=` and `==`, as in `wanted - d.keys()`.
 
 ## Operations
 

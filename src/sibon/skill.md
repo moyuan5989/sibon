@@ -338,7 +338,7 @@ There is no other builtin function or method. A call that can fail needs a proof
 - `deque`: the same without `sort`, with `appendleft popleft`; `pop` takes no index, and there are no slices: `list(d)[1:]`. No `maxlen`.
 - `dict`: `clear copy get items keys pop setdefault update values`, `|`, and `del d[k]`.
 - `set`: `add clear copy discard remove update`; `set` and `frozenset`: `difference intersection isdisjoint issubset issuperset
-  symmetric_difference union` and `| & - ^ <=`. Loop over `sorted(s)`: the order of a set does not exist.
+  symmetric_difference union` and `| & - ^ <=`. Loop over `sorted(s)`: the order of a set does not exist. `s - d.keys()` and `s <= d.keys()` work.
 - `str`: `capitalize casefold center count endswith find index isalnum isalpha isascii isdecimal isdigit isidentifier
   islower isnumeric isspace isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.

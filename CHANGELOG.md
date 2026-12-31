@@ -10,7 +10,7 @@
 - `(day,) < (day, name)`: a tuple can be compared with a longer one that begins with the same types, also in `bisect_left(rows, (day,))`.
 - `out = []`, `seen = set()` and `best = None` need no annotation if the function shows the type, as with `out.append(1)`. Fields of a class need none
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
-- `reversed(text)`.
+- `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - `raise ValueError(name, 3)`: builtin exceptions take any number of immutable arguments.
 - What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
   to be sorted to the same list, as before for numbers and texts.

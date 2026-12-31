@@ -432,6 +432,9 @@ PAIRS: list[tuple[str, str, str]] = [
      "        case _:\n            return 0"),
     ("S411", "def f(d: dict[str, int], e: str | list[int]) -> bool:\n    return e in d",
      "def f(d: dict[str, int], e: str | tuple[int, ...]) -> bool:\n    return e in d"),
+    ("S410", "def f(d: dict[str, int]) -> bool:\n    return d.values() == d.values()", "def f(d: dict[str, int]) -> bool:\n    return d.keys() == d.keys()"),
+    ("S419", "def f(d: dict[str, int], s: frozenset[str]) -> int:\n    return len(s | d.keys())",
+     "def f(d: dict[str, int], s: set[str]) -> int:\n    return len(s | d.keys())"),
     ("S411", "def f(d: Mapping[str, int], e: str | list[int]) -> bool:\n    return e in d.keys()",
      "def f(d: Mapping[str, int], e: str | None) -> bool:\n    return e in d.keys()"),
     ("S417", "def app(g: Callable[[int], int]) -> int:\n    return g(0)\ndef inv(x: Annotated[int, Ge(1)]) -> int:\n    return 10 // x\n"

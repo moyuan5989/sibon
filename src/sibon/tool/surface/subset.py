@@ -17,12 +17,12 @@ from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.source import KNOWN_EDITIONS, SourceFile, Span
 from sibon.tool.surface import fixes, formats
 from sibon.tool.surface.plain import init_of, problems_of
-from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block, parse_and_check
+from sibon.tool.surface.blocks import FunctionNode, contract_block, is_failure, is_spec_block, loop_block, parse_and_check
 from sibon.tool.surface.inherit import classes_of
 from sibon.tool.surface.names import (
     SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, COMMON_WORDS, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
-    IMPORT_WHITELIST, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
+    IMPORT_WHITELIST, INSTEAD, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
     is_builtin_exception,
 )
 
@@ -431,7 +431,8 @@ class SubsetChecker:
         exports = SIBON_EXPORTS.get(module)
         for alias in node.names:
             if alias.name in banned:
-                self.report("S104", node, f"`{module}.{alias.name}` is not available in Sibon")
+                advice = f"; use {INSTEAD[alias.name]}" if alias.name in INSTEAD else ""
+                self.report("S104", node, f"`{module}.{alias.name}` is not available in Sibon{advice}")
             elif exports is not None and alias.name not in exports:
                 self.report("S104", node, f"`{module}` does not export `{alias.name}`")
             elif module in IMPORT_WHITELIST and module != "sibon" and not hasattr(import_module(module), alias.name):
@@ -595,7 +596,7 @@ class SubsetChecker:
             return
         exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
         name = exc.id if isinstance(exc, ast.Name) else None
-        if name is None or not is_builtin_exception(name) or name in RAISABLE:
+        if name is None or not is_builtin_exception(name) or name in RAISABLE or is_failure(node):
             return
         extra = " (StopIteration becomes RuntimeError when it leaves a coroutine or generator)" \
             if name in ("StopIteration", "StopAsyncIteration", "GeneratorExit") else ""

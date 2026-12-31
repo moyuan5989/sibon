@@ -95,6 +95,7 @@ class Expressions:
         self.lent = frozenset[str]()                                # the parameters that the function can only read
         self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
         self.known_keys: list[tuple[str, Path, int]] = []           # what loops over a dictionary bind, the dictionary, and the scope
+        self.like_sets: set[ast.expr] = set()                       # calls of `.keys()` that a set operator takes
         self.complete: set[ast.Call] = set()                        # calls that make the object at the end of an `__init__`
         self.awaited: set[ast.Call] = set()                         # calls whose coroutine is run at once
         self.mentions: list[tuple[str, str, ast.expr]] = []         # (function, function used as a value, where)
@@ -715,6 +716,8 @@ class Expressions:
                     self.require_copyable(expr, ty)
                     return ty
                 return self.operator(expr, expr.op, self.infer(left), ty, left, right)
+        if isinstance(expr.op, _SET_OPERATORS):
+            self._keys_as_sets(left, right)
         if isinstance(expr.op, _SET_OPERATORS) and _is_display(left) != _is_display(right):
             # `s | {x}`: likewise.
             known, display = (right, left) if _is_display(left) else (left, right)
@@ -941,6 +944,8 @@ class Expressions:
             absent, present = self._narrow(subject, ty, [m for m in members(ty) if m == NONE])
             return (absent, present) if isinstance(expr.ops[0], ast.Is) else (present, absent)
         types: dict[ast.expr, Ty] = {}
+        if not any(isinstance(op, (ast.In, ast.NotIn)) for op in expr.ops):
+            self._keys_as_sets(*operands)
         for op, left, right in zip(expr.ops, operands, operands[1:]):
             match op:
                 case ast.Is() | ast.IsNot():
@@ -1773,6 +1778,9 @@ class Expressions:
             self._infer_arguments(expr)
             return UNKNOWN
         if self._is_iterator_call(expr):
+            if expr in self.like_sets:
+                self.meant[expr] = made = ast.copy_location(ast.Call(ast.copy_location(ast.Name("set", ast.Load()), expr), [func.value], []), expr)
+                return self.infer(made)
             ty = self._iterator(expr)
             if ty != UNKNOWN:
                 self._iterator_as_value(expr)
@@ -1921,6 +1929,12 @@ class Expressions:
         if not is_ordered(ty):
             self.report("S412", node, f"`{show(ty)}` has no order; give a `key` whose result is `int`, `str` or a fixed "
                                       f"tuple of them")
+
+    def _keys_as_sets(self, *operands: ast.expr) -> None:
+        """`d.keys()` in `d.keys() - seen` and `wanted <= d.keys()` is like `set(d)`."""
+        if self.is_builtin("set"):
+            self.like_sets.update(e for e in operands if isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and e.func.attr == "keys"
+                                  and not e.args and not e.keywords and isinstance(plain(self.infer(e.func.value)), (DictOf, MapView)))
 
     def _iterator_as_value(self, expr: ast.Call) -> None:
         self.report("S410", expr, f"`{self.text(expr)}` is an iterator; use it in a `for`, a comprehension, or a call "

@@ -55,8 +55,17 @@ class _Names(ast.NodeTransformer):
         return node if found is None else _placed(found, node)
 
 
+def is_failure(node: ast.Raise) -> bool:
+    """`raise AssertionError(...)`, which is `assert False`"""
+    match node:
+        case ast.Raise(ast.Name("AssertionError") | ast.Call(ast.Name("AssertionError"), [] | [_], []), None):
+            return True
+        case _:
+            return False
+
+
 class _Simpler(ast.NodeTransformer):
-    """`del d[k]` and `xs[a:b] = ys` become the calls that Python makes.
+    """`del d[k]` and `xs[a:b] = ys` become the calls that Python makes, and `raise AssertionError` becomes `assert False`.
     A `@classmethod` becomes a `@staticmethod` that names its class, and so does `Self`: no class has subclasses.
     """
 
@@ -122,6 +131,13 @@ class _Simpler(ast.NodeTransformer):
                 if isinstance(n, (ast.expr, ast.stmt)) and not hasattr(n, "lineno"):
                     ast.copy_location(n, target)
         return [*before, change]
+
+    def visit_Raise(self, node: ast.Raise) -> ast.stmt:
+        self.generic_visit(node)
+        if not is_failure(node):
+            return node
+        message = node.exc.args[0] if isinstance(node.exc, ast.Call) and node.exc.args else None
+        return ast.copy_location(ast.Assert(ast.copy_location(ast.Constant(False), node), message), node)
 
     def visit_Delete(self, node: ast.Delete) -> list[ast.stmt]:
         found: list[ast.stmt] = []

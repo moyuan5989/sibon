@@ -32,6 +32,7 @@ BANNED_IMPORTS: dict[str, frozenset[str]] = {
     "enum": frozenset({"IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum"}),
     "dataclasses": frozenset({"fields", "asdict", "astuple", "make_dataclass", "is_dataclass", "InitVar", "KW_ONLY"}),
 }
+INSTEAD = {"NamedTuple": "a class with `@dataclass(frozen=True)`", "TypedDict": "a class with `@dataclass`", "IntEnum": "`Enum`", "StrEnum": "`Enum`"}
 
 # Contract and proof vocabulary.
 CONTRACT_CLAUSES = frozenset({"requires", "ensures", "raises", "decreases", "diverges"})
