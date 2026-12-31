@@ -728,6 +728,8 @@ class Theory:
             if element == INT:
                 self.axiom(f"sum_{name}", [t], eq(self.on("sum", whole), self.on("sum", t)), self.on("sum", whole))
             self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
+            first, second = self.at(t, i), self.at(t, j)
+            self.unchanged(name, [t], i, j, first <= second if element == INT else not_(self.on("lt", second, first)))
             # The same length, and every element of `t` as often in `u`, so there is no room in `u` for anything else.
             u, item = var("u", s.sort), self.at(t, i)
             differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
@@ -739,6 +741,19 @@ class Theory:
             self.axiom(f"in_order_{name}", [t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < self.length(t), falls)),
                                                                           [(here, following)]))), whole)
         return self.call(name, s)
+
+    def unchanged(self, name: str, params: Sequence[Term], i: Term, j: Term, ordered: Term) -> None:
+        """A predicate for `s == sorted(s)`, which says that every two elements of `s`, the last of `params`, are in order.
+
+        The solver only looks at `sorted(s)` if something else is sorted too: what is known about that is a lot to match.
+        """
+        *others, s = params
+        self.declare(f"in_order.{name}", [p.sort for p in params], BOOL)
+        holds = self.call(f"in_order.{name}", *params)
+        inside = and_((num(0) <= i, i <= j, j < self.length(s)))
+        self.axiom(f"in_order.{name}", params, eq(holds, quantify("forall", [i, j], implies(inside, ordered), [(self.at(s, i), self.at(s, j))])), holds)
+        t = var("t", s.sort)
+        self.axiom(f"in_order.{name}.sorted", [*params, t], implies(holds, eq(self.call(name, *params), s)), (holds, self.call(name, *others, t)))
 
     def permuted(self, name: str, others: Sequence[Term], t: Term, whole: Term, x: Term) -> None:
         """`whole`, a function of `t` and `others`, has the elements of `t` in some order."""

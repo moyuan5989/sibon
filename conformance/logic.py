@@ -138,6 +138,8 @@ class Model:
             return self.texts[op]
         if op in self.functions:
             return self.functions[op](*args)
+        if op.startswith("in_order."):          # `s == sorted(s)`
+            return self.call(Term(op.removeprefix("in_order."), term.args, term.args[-1].sort), args) == args[-1]
         if op in self.context.arrows.made:
             return (op, *args)
         if op.partition(".")[2] in self.theory.arrows:

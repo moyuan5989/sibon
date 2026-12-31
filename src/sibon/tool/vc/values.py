@@ -250,6 +250,9 @@ class Values:
         if a.sort in theory.elements:
             if not ordered:
                 self.require_plain(ty)
+            for arranged, row in (a, b), (b, a):
+                if arranged.op.startswith("sorted") and arranged.args[-1] == row:
+                    return theory.call(f"in_order.{arranged.op}", *arranged.args)
             x, y = theory.only_element(a), theory.only_element(b)
             return theory.equal(a, b) if x is None or y is None else eq(x, y)
         if a.sort in theory.sets:

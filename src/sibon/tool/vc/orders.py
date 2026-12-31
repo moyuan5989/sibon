@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-
 from sibon.tool.types.ty import Fn, Ty
 from sibon.tool.vc.terms import INT, Term, and_, captures, eq, implies, not_, num, or_, quantify, substitute, var
 from sibon.tool.vc.theory import TEXT, Theory
@@ -56,7 +55,7 @@ class Functions:
         return self.values.less(self.apply(key, [Val(a, element)]), self.apply(key, [Val(b, element)]), True)
 
     def sorted(self, s: Term, key: Val, descending: bool) -> Term:
-        """`sorted(s, key=key)`. Nothing is said about the order of elements with equal keys."""
+        """`sorted(s, key=key)`. Of elements with equal keys it is only said that they stay as they are if nothing has to move."""
         theory = self.theory
         assert isinstance(key.ty, Fn) and s.sort != TEXT
         name = f"sorted_{'down' if descending else 'up'}.{key.term.sort}"
@@ -70,6 +69,12 @@ class Functions:
             first, second = (low, high) if descending else (high, low)
             theory.axiom(f"order_{name}", [f, t, i, j], implies(and_((num(0) <= i, i <= j, j < theory.length(t))),
                                                                 not_(self._less(by, first, second, key.ty.params[0]))), (low, high))
+            one, other = (theory.at(t, i), theory.at(t, j)) if descending else (theory.at(t, j), theory.at(t, i))
+            theory.unchanged(name, [f, t], i, j, not_(self._less(by, one, other, key.ty.params[0])))
+            here, following = theory.at(t, i), theory.at(t, i + 1)
+            falls = self._less(by, *((here, following) if descending else (following, here)), key.ty.params[0])
+            theory.axiom(f"in_order_{name}", [f, t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < theory.length(t), falls)),
+                                                                              [(here, following)]))), whole)
         return theory.call(name, key.term, s)
 
     def extremum(self, which: str, s: Term, key: Val) -> Term:
