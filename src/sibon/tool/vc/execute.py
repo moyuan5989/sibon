@@ -25,7 +25,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
 from sibon.tool.vc.history import History, handed_on, mentions
-from sibon.tool.vc.state import Exit, Order, State, assigned, path_condition, writes
+from sibon.tool.vc.state import Exit, Known, Order, State, assigned, path_condition, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
     FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
@@ -57,6 +57,7 @@ class Goal:
     text: str
     facts: tuple[Term, ...]
     claim: Term
+    parts: tuple[tuple[str, Term], ...] = ()        # of a conjunction, only if somebody asks for an explanation
 
 
 def number_of(term: Term) -> int | None:
@@ -95,6 +96,29 @@ def _changed(fn: Function, args: Sequence[ir.Arg]) -> list[tuple[ir.Place, str]]
 
 def _listed(name: str, fields: Iterable[str]) -> str:
     return ", ".join(f"{name}.{f}" for f in sorted(fields))
+
+
+def in_call(call: str, fn: Function, clause: ir.Formula) -> str:
+    """A clause of a function in terms of its caller."""
+    try:
+        made, wanted = (ast.parse(text, mode="eval").body for text in (call, clause.text))
+    except SyntaxError:                                                 # the call has more lines
+        return clause.text
+    if not isinstance(made, ast.Call) or any(isinstance(a, ast.Starred) for a in made.args) or any(k.arg is None for k in made.keywords):
+        return clause.text
+    args = [made.func.value, *made.args] if isinstance(made.func, ast.Attribute) and "." in fn.name and not fn.static else made.args
+    values: dict[str, ast.expr] = {p.name: a for p, a in zip(fn.params, args, strict=False)} | {k.arg: k.value for k in made.keywords if k.arg is not None}
+    values |= {n: made if not fn.procedure else ast.Name("result") for n, meaning in clause.names.items() if meaning == RESULT}
+    bound = {n.id for n in ast.walk(wanted) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} \
+        | {a.arg for n in ast.walk(wanted) if isinstance(n, ast.Lambda) for a in n.args.args}
+    if bound & {n.id for value in values.values() for n in ast.walk(value) if isinstance(n, ast.Name)}:
+        return clause.text                                              # a name would get another meaning
+
+    class Given(ast.NodeTransformer):
+        def visit_Name(self, node: ast.Name) -> ast.expr:
+            return values.get(node.id, node) if node.id not in bound else node
+
+    return ast.unparse(Given().visit(wanted))
 
 
 class Executor:
@@ -145,17 +169,23 @@ class Executor:
         if not self.pure:
             self.goals.append(Goal(kind, span, text, (), FALSE))
 
-    def prove(self, kind: str, claim: Term, span: Span, text: str) -> None:
+    def note(self, fact: Term, span: Span, text: str, kind: str, goal: int | None = None) -> None:
+        if self.context.known is not None and not self.pure:
+            for part in conjuncts(fact):
+                self.context.known.setdefault(part, Known(span, text, kind, goal))
+
+    def prove(self, kind: str, claim: Term, span: Span, text: str, parts: Sequence[tuple[str, Term]] = ()) -> None:
         """Record a goal, and rely on it from here on."""
         if self.pure:
             return
         if claim not in (TRUE, *self.now.facts):
-            self.goals.append(Goal(kind, span, text, self.now.facts, claim))
-        parts = conjuncts(claim)
+            self.note(claim, span, text, kind, len(self.goals))
+            self.goals.append(Goal(kind, span, text, self.now.facts, claim, tuple(parts) if len(parts) > 1 else ()))
+        claims = conjuncts(claim)
         if kind == "assertion":
-            self.context.implied.difference_update(parts)
+            self.context.implied.difference_update(claims)
         else:
-            self.context.implied.update(p for p in parts if p not in self.now.facts)
+            self.context.implied.update(c for c in claims if c not in self.now.facts)
         self.assume(claim)
 
     def leave(self, kind: str, value: Val | None = None, exception: str = "") -> None:
@@ -479,9 +509,9 @@ class Executor:
 
     def conform(self, value: Val, span: Span, same: Collection[str] = ()) -> None:
         """The obligation that the invariants of an object hold. `same`: fields that are as they were when all invariants held."""
-        for name, claim in self.context.refinements.invariants(value, same) if not self.pure else ():
+        for name, claim, parts in self.context.refinements.invariants(value, same) if not self.pure else ():
             if not all(c in self.now.facts for c in conjuncts(claim)):
-                self.prove("class invariant", claim, span, name)
+                self.prove("class invariant", claim, span, name, parts)
 
     def intact(self, value: Val, span: Span) -> None:
         """The obligation to restore the invariants of an object before anything else gets it as a whole."""
@@ -941,11 +971,11 @@ class Executor:
     def rely(self, formula: ir.Formula, env: Mapping[str, Binding], entry: Mapping[str, Binding]) -> None:
         """Assume a promise. It was proved together with the subscripts in it, so their keys and indices exist."""
         if not self.pure:
-            count, known, saved = len(self.goals), len(self.now.facts), self.entry
-            self.entry = entry
+            count, known, saved, notes = len(self.goals), len(self.now.facts), self.entry, self.context.known
+            self.entry, self.context.known = entry, None
             with self.aside(State(env, self.now.facts), pure=False), suppress(Unsupported):
                 self.block(formula.before)
-            self.entry = saved
+            self.entry, self.context.known = saved, notes
             found = self.goals[count:]
             del self.goals[count:]
             self.assume(*(implies(and_(g.facts[known:]), g.claim) for g in found if g.kind in ("no KeyError", "no IndexError")))
@@ -953,7 +983,8 @@ class Executor:
 
     def establish(self, kind: str, formula: ir.Formula, env: Mapping[str, Binding]) -> None:
         self.defined(formula, env)
-        self.prove(kind, self.formula(formula, env), formula.span, formula.text)
+        parts = [self.context.lowerer.formula(p, formula.names) for p in formula.parts] if self.context.known is not None else []
+        self.prove(kind, self.formula(formula, env), formula.span, formula.text, [(p.text, self.formula(p, env)) for p in parts])
 
     # --- right-hand sides -------------------------------------------------------------------------------------------------
 
@@ -1032,7 +1063,7 @@ class Executor:
         result = self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span, follow=self.follows(fn))
         if unused and not fn.procedure and not fn.lemma:            # its axioms need a term with the result
             for clause in self.context.contract(name).ensures:
-                self.rely(clause, {**given, RESULT: result}, given)
+                self.promise(fn, clause, {**given, RESULT: result}, given, span)
         return result
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
@@ -1091,12 +1122,17 @@ class Executor:
             self.assume(self.context.result_condition(fn, result))
             env = {**after, RESULT: result}
             for clause in self.context.contract(name).ensures:
-                self.rely(clause, env, given)
+                self.promise(fn, clause, env, given, span)
         for place, changed_name in changed:
             self.update(place, after[changed_name])
         if passed:
             self.remember(fn, given, passed, made, result)
         return result
+
+    def promise(self, fn: Function, clause: ir.Formula, env: Mapping[str, Binding], given: Mapping[str, Val], span: Span) -> None:
+        self.rely(clause, env, given)
+        if self.context.known is not None:
+            self.note(self.formula(clause, env, given), span, in_call(self.context.source(span), fn, clause), "call")
 
     def follows(self, fn: Function) -> bool:
         """Whether callers look at the body of a function: to know what it changes, if its contract does not say that, or when it
@@ -1426,6 +1462,7 @@ class Executor:
         if op.name == "assume":
             if not self.pure:
                 self.assumed.append(span)
+                self.note(self.truth(op.args[0]), span, self.context.source(span), "assume")
                 self.assume(self.truth(op.args[0]))
             return self.values.constant(None)
         self.separate(op.args, span)
@@ -1967,8 +2004,12 @@ class Executor:
                 self.write(second, a)
                 self.uphold(first)
                 self.uphold(second)
-            case ir.If(condition, then, orelse):
+            case ir.If(condition, then, orelse, span):
                 test, before = self.truth(condition), self.now
+                if self.context.known is not None and (text := self.context.source(span)).startswith(("if ", "elif ")):
+                    text = text.removeprefix("el").removesuffix(" ...")
+                    self.note(test, span, text, "if")
+                    self.note(not_(test), span, text, "else")
                 ends: list[State | None] = []
                 for guard, branch in ((test, then), (not_(test), orelse)):
                     self.state = before.branch(guard)
@@ -2105,7 +2146,9 @@ class Executor:
         self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
         self.state = at(self.now, "head")
         for invariant in invariants:
-            self.assume(self.formula(invariant, self.now.env))
+            fact = self.formula(invariant, self.now.env)
+            self.note(fact, invariant.span, invariant.text, "invariant")
+            self.assume(fact)
         with self.sink() as exits:
             after = round_()
             ends = [self.now] if self.reachable else []

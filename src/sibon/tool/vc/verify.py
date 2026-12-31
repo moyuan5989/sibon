@@ -46,6 +46,27 @@ class Open:
     goal: Goal
     status: Literal["refuted", "unproved", "unknown"]
     example: Counterexample | None = None
+    view: View | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Fact:
+    """What is known where a goal arises. `kind`: as in `Known`."""
+    span: Span
+    text: str
+    kind: str
+    open: str = ""                      # its name, if it is a goal without a proof itself
+    sometimes: bool = False             # only on some of the ways that lead there
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """An explanation of an open goal."""
+    left: tuple[str, ...]               # the parts of a conjunction that are open
+    parts: int                          # how many it has
+    facts: tuple[Fact, ...]             # in the order of the program
+    more: int                           # how many are left out
+    in_loop: bool = False               # a class invariant that every round of a loop has to restore
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +89,7 @@ class Report:
     escapes: tuple[str, ...] = ()                   # the exceptions that it raises and that its contract does not declare
     ran: bool = False                               # its only run proves it
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
+    conditional: tuple[str, ...] = ()               # goals whose proofs use an open one, if somebody asks for an explanation
 
 
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
@@ -138,7 +160,9 @@ def _enter(context: Context, executor: Executor, fn: Function) -> State:
         executor.assume(context.parameter_condition(fn, param.name, given[param.name]))
     for clause in contract.requires:
         executor.defined(clause, given)
-        executor.assume(executor.formula(clause, given))
+        fact = executor.formula(clause, given)
+        executor.note(fact, clause.span, clause.text, "requires")
+        executor.assume(fact)
     for declared in contract.raises:
         if declared.condition is not None:
             executor.defined(declared.condition, given)
@@ -246,7 +270,7 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
         found = [replace(item, goals=tuple(g for g in item.goals if wanted(g))) for item in found]
     goals = [(g, item.axioms) for item in found
              for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
-    answers = iter(_answers(context, goals))
+    answers = iter(decide(context, goals))
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
     if ran:
@@ -264,7 +288,7 @@ def unproved(context: Context, only: Collection[str] | None, wanted: Callable[[G
              among: Collection[tuple[str, str]] | None = None) -> set[tuple[str, str]]:
     """The functions and the names of their goals that the solver does not prove."""
     found = {key: goal for key, goal in _chosen(context, only, wanted).items() if among is None or key in among}
-    return {key for key, answer in zip(found, _answers(context, [*found.values()]), strict=True) if answer != "proved"}
+    return {key for key, answer in zip(found, decide(context, [*found.values()]), strict=True) if answer != "proved"}
 
 
 def evidence(context: Context, only: Collection[str] | None, wanted: Callable[[Goal], bool],
@@ -308,7 +332,7 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
             goals = dict(zip(goal_names(item.goals), item.goals, strict=True))
             same |= {(report.function, o.name): (goal, item.axioms) for o in report.open
                      if (goal := goals.get(o.name)) is not None and (goal.span, goal.text) == (o.goal.span, o.goal.text)}
-    proved = {key for key, answer in zip(same, _answers(context, [*same.values()]), strict=True) if answer == "proved"}
+    proved = {key for key, answer in zip(same, decide(context, [*same.values()]), strict=True) if answer == "proved"}
     result: list[Report] = []
     for report in reports:
         left = tuple(o for o in report.open if (report.function, o.name) not in proved)
@@ -316,7 +340,7 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
     return result
 
 
-def _answers(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
+def decide(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
     """Decide every goal, first together with others that have the same facts."""
     groups = [g for g in _groups(goals) if len(g) > 1]
     together = solve_all([query(context.theory, goals[g[0]][0].facts, and_(goals[i][0].claim for i in g), goals[g[0]][1]) for g in groups])

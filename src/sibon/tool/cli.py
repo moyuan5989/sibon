@@ -29,7 +29,7 @@ from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.solver import SolverMissing, remembering
-from sibon.tool.vc.verify import ACCEPTED, Open, Report
+from sibon.tool.vc.verify import ACCEPTED, Open, Report, View
 
 MAX_FIX_ROUNDS = 200
 MOST_DOUBTFUL = 5                               # functions that fail only for objects that no calls were found for, in one answer
@@ -100,7 +100,7 @@ def _check(args: argparse.Namespace) -> int:
         diags = check(src, args.syntax_only)
         all_diags.extend(d for d in diags if d not in all_diags)
         if args.proofs and not diags:
-            found = [r for r in prove(src, args.fn and [*args.fn, MODULE], short=args.suggest) if r.function != MODULE or r.verdict != "proved"]
+            found = [r for r in prove(src, args.fn and [*args.fn, MODULE], short=args.suggest, explained=bool(args.fn)) if r.function != MODULE or r.verdict != "proved"]
             reports += [(path, r) for r in found]
             if args.suggest:
                 advice |= {(path, name): each for name, each in advise(src, found).items()}
@@ -259,6 +259,10 @@ def proof_text(report: Report, whole: bool = True) -> str:
         lines.append(f"{goal.span.file}:{goal.span.line}:{goal.span.col}: {item.status} {report.function}/{item.name}: {goal.text}")
         if example is not None:
             lines += example_lines(report.function, example)
+        if item.view is not None:
+            lines += view_lines(report, item.view)
+    if report.conditional:
+        lines.append(f"{at}: the proofs of {_some(report.conditional)} use goals that are open")
     if report.unfinished is not None and any(o.goal.kind == "termination" for o in report.open):
         lines.append(f"{at}: {report.unfinished} did not end within {RUN_STEPS} steps")
     if report.fails is not None:
@@ -269,7 +273,8 @@ def proof_text(report: Report, whole: bool = True) -> str:
     elif report.tried and report.verdict in ("unproved", "unknown"):
         ended = f", of which {report.raised} ended with an exception," if report.raised else ""
         lines.append(f"{at}: {report.tried} runs of {report.function}{ended} broke nothing; an invariant or a contract may be too weak"
-                     "; `--suggest` looks for what is missing" + (f", `--fn {report.function}` shows {more} more" if more else ""))
+                     "; `--suggest` looks for what is missing"
+                     + ("" if whole else f", `--fn {report.function}` shows {f'{more} more, and ' if more else ''}what is known there"))
         if any(re.search(r"\b(forall|exists)\(", o.goal.text) for o in report.open):
             lines.append(f"{at}: a run tries only some values for `forall` and `exists`, so it can leave open whether they hold")
     if more and "`--fn" not in lines[-1]:
@@ -306,6 +311,30 @@ def example_lines(function: str, example: Counterexample) -> list[str]:
     return lines
 
 
+def view_lines(report: Report, view: View) -> list[str]:
+    """The open parts of a goal, and what is known where it arises. A line number stands for one in the file of the function."""
+    lines = [f"    open: {text}" for text in view.left]
+    if view.left and len(view.left) < view.parts:
+        lines.append(f"    the other {view.parts - len(view.left)} of {view.parts} parts are proved")
+    if view.in_loop:
+        lines.append("    every round of this loop has to restore it; a loop that only changes local variables does not")
+    if not view.facts:
+        return lines
+    lines.append("    known here:")
+    for fact in view.facts:
+        where = str(fact.span.line) if fact.span.file == report.span.file else f"{fact.span.file}:{fact.span.line}"
+        text = {"if": "", "else": "not: ", "requires": "requires ", "invariant": "invariant "}.get(fact.kind, "") + " ".join(fact.text.split())
+        notes = [*(["`old`: before this call"] if fact.kind == "call" and "old(" in text else []), *(["on some paths"] if fact.sometimes else []), *([f"open itself, {fact.open}"] if fact.open else [])]
+        lines.append(f"      {where}: {text}" + (f"   ({'; '.join(notes)})" if notes else ""))
+    if view.more:
+        lines.append(f"      and {view.more} facts that have less to do with it")
+    return lines
+
+
+def _some(names: Sequence[str], most: int = 4) -> str:
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more goals" if len(names) > most else "")
+
+
 def advice_text(path: Path, report: Report, advice: Advice) -> str:
     lines = [f"{path}:{c.line}:1: add to {'this loop' if c.in_loop else c.function}: {c.clause}" for c in advice.clauses]
     goals = "goal is" if len(advice.left) == 1 else "goals are"
@@ -327,11 +356,12 @@ def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
            "trusts": report.trusts, "tried": report.tried, "raised": report.raised, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],
-           "bare": report.bare, "ran": report.ran, "escapes": report.escapes, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
+           "bare": report.bare, "ran": report.ran, "escapes": report.escapes, "conditional": report.conditional, "inferred": [{"line": line, "clause": clause} for line, clause in report.inferred]}
     for item in report.open:
         yield {"schema": "sibon.goal/1", "id": f"{name}/{item.name}", "kind": item.goal.kind, "status": item.status,
                "span": asdict(item.goal.span), "clause": item.goal.text,
-               "counterexample": asdict(item.example) if item.example is not None else None}
+               "counterexample": asdict(item.example) if item.example is not None else None,
+               "view": asdict(item.view) if item.view is not None else None}
 
 
 def cmd_test(args: argparse.Namespace) -> int:

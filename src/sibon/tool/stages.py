@@ -25,9 +25,10 @@ from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.execute import Goal
+from sibon.tool.vc.explain import explain
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.terms import Unsupported
-from sibon.tool.vc.verify import ACCEPTED, Report, evidence, look_inside, unproved, verify
+from sibon.tool.vc.verify import ACCEPTED, Report, View, evidence, look_inside, unproved, verify
 
 
 # Enough for an expression with thousands of operands; the default of 1000 is not.
@@ -87,29 +88,36 @@ def _shown(src: SourceFile, report: Report) -> Report:
     def call(example: Counterexample | None) -> Counterexample | None:
         return None if example is None else replace(example, call=src.shown(example.call), what=said(example.what))
 
-    left = tuple(replace(o, goal=replace(o.goal, text=said(o.goal.text)), example=call(o.example)) for o in report.open)
+    def view(known: View | None) -> View | None:
+        return None if known is None else replace(known, left=tuple(map(said, known.left)), facts=tuple(replace(f, text=said(f.text)) for f in known.facts))
+
+    left = tuple(replace(o, goal=replace(o.goal, text=said(o.goal.text)), example=call(o.example), view=view(o.view)) for o in report.open)
     return replace(report, open=left, relies_on=tuple(map(src.shown, report.relies_on)), trusts=tuple(map(src.shown, report.trusts)),
                    reason=src.shown(report.reason), fails=call(report.fails),
                    unfinished=None if report.unfinished is None else src.shown(report.unfinished))
 
 
-def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = False) -> list[Report]:
+def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = False, explained: bool = False) -> list[Report]:
     """Verify the functions of a file in which `check` finds nothing, and look for counterexamples to what is not proved.
 
     `short`: take the time to leave out what a proof does not need of the clauses that were found for it.
+    `explained`: say what is known where a goal is open.
     """
     with deep_recursion():
         src = replace(src, found=invariants(src))
         linked = load_imports(src)[0]
-        return _prove(src, linked, check_types(linked), only, short)
+        return _prove(src, linked, check_types(linked), only, short, explained)
 
 
-def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False) -> list[Report]:
+def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False,
+           explained: bool = False) -> list[Report]:
     first = _all_verified(src) if only is None else verify(linked, typed, only)
     reports = look_inside(linked, typed, refute(linked, typed, first), _waiting)
     stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     reports = run_callers(linked, typed, reports)
+    if explained:
+        reports = explain(linked, typed, reports)
     proved = {r.function for r in reports if r.inferred and not r.open}
     bare = {n for n, fn in typed.module.written.items() if _is_bare(fn)} - _definitions(typed)
     known = {n: tuple(map(linked.shown, fn.escapes)) for n, fn in typed.module.written.items()}

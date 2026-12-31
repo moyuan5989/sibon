@@ -66,11 +66,12 @@ class Refinements:
     """
 
     def __init__(self, module: Module, values: Values, constant: Callable[[str], Term],
-                 invariant: Callable[[Function, Val], Term]) -> None:
+                 invariant: Callable[[Function, Val], Term], parts: Callable[[Function, Val], list[tuple[str, Term]]]) -> None:
         self.module = module
         self.values = values
         self.constant = constant
         self.invariant = invariant
+        self.parts = parts
         self.depth = 0
         self.read: dict[str, frozenset[str]] = {}
         self.names: dict[Term, str] = {}                        # the class invariant that a fact comes from
@@ -83,14 +84,14 @@ class Refinements:
         """What the annotation itself says. The rest holds for every value except an object that its own method changes."""
         return self._annotated(annotation, value) if annotation is not None else and_(())
 
-    def invariants(self, value: Val, same: Collection[str] = ()) -> list[tuple[str, Term]]:
-        """The invariants of the class of an object, with their names, except those that are only about the fields in `same`."""
-        found: list[tuple[str, Term]] = []
+    def invariants(self, value: Val, same: Collection[str] = ()) -> list[tuple[str, Term, list[tuple[str, Term]]]]:
+        """The invariants of the class of an object, with their names and parts, except those that are only about the fields in `same`."""
+        found: list[tuple[str, Term, list[tuple[str, Term]]]] = []
         for test, part in self.values.cases(value):
             if isinstance(part.ty, Record):
-                found += [(m.origin or m.name, implies(test, self.invariant(m, part))) for m in self.module.records[part.ty.name].invariants
-                          if not self.fields_of(m).issubset(same)]
-        self.names |= {fact: name for name, claim in found for fact in conjuncts(claim)}
+                found += [(m.origin or m.name, implies(test, self.invariant(m, part)), [(text, implies(test, p)) for text, p in self.parts(m, part)])
+                          for m in self.module.records[part.ty.name].invariants if not self.fields_of(m).issubset(same)]
+        self.names |= {fact: name for name, claim, _ in found for fact in conjuncts(claim)}
         return found
 
     def fields_of(self, invariant: Function) -> frozenset[str]:
@@ -211,7 +212,7 @@ class Refinements:
                     raise Unsupported(f"refined fields or invariants in the recursive record `{name}`")
                 fields = self.field_annotations(name)
                 parts = [(fields[f.name], self.values.field(value, f.name)) for f in self.module.records[name].fields]
-                own = () if bare else tuple(claim for _, claim in self.invariants(value))
+                own = () if bare else tuple(claim for _, claim, _ in self.invariants(value))
                 return and_((*(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts), *own))
             case TupleFix(items):
                 return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))

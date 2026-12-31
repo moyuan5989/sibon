@@ -6,8 +6,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from sibon.tool.bir import ir
-from sibon.tool.bir.lower import Lowerer
+from sibon.tool.bir.lower import Lowerer, conjunction
 from sibon.tool.source import SourceFile, Span
+from sibon.tool.surface.blocks import body_after_docstring
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import INT as INTEGER
@@ -17,7 +18,7 @@ from sibon.tool.vc.execute import Executor
 from sibon.tool.vc.history import History, histories
 from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
-from sibon.tool.vc.state import State, writes
+from sibon.tool.vc.state import Known, State, writes
 from sibon.tool.vc.terms import (
     BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, value_of,
     var, variables,
@@ -58,11 +59,12 @@ class Context:
         self.arrows = Functions(self.values)
         self.lowerer = Lowerer(src, typed)
         self.functions = typed.module.everything
-        self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term, self.invariant)
+        self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term, self.invariant, self.invariant_parts)
         self._invariants: dict[str, tuple[Term, Term] | None] = {}
         self._cycles = _cycles(typed.calls)
         self.definitions: set[Term] = set()             # equations that define a new constant
         self.implied: set[Term] = set()                 # goals that follow from the facts before them, not claims of the program
+        self.known: dict[Term, Known] | None = None     # where the facts about the current function come from, if somebody asks
         self.counter = 0
         self._contracts: dict[str, Contract] = {}
         self._constants: dict[str, Val] = {}
@@ -80,6 +82,8 @@ class Context:
         self.counter = 0
         self.definitions.clear()
         self.implied.clear()
+        if self.known is not None:
+            self.known.clear()
 
     def fresh(self, name: str, sort: str) -> Term:
         self.counter += 1
@@ -199,6 +203,20 @@ class Context:
                 self._invariants[fn.name] = None
         known = self._invariants[fn.name]
         return self.apply(fn.name, [value.term]) if known is None else substitute(known[1], {known[0]: value.term})
+
+    def invariant_parts(self, fn: Function, value: Val) -> list[tuple[str, Term]]:
+        """The same as `invariant`, for each part of a conjunction with its source text."""
+        [last, *more] = reversed(body_after_docstring(fn.node.body))
+        if self.known is None or more or not isinstance(last, ast.Return) or last.value is None:
+            return []
+        this = {fn.params[0].name: value}
+        executor = Executor(self, fn.name, pure=True)
+        executor.state = State(this)
+        try:
+            formulas = [self.lowerer.formula(part, {n: n for n in this}) for part in conjunction(last.value)]
+            return [(f.text, executor.formula(f, this)) for f in formulas]
+        except Unsupported:
+            return []
 
     def raised_as(self, clause: Raises) -> tuple[str, ...]:
         return (clause.exception,) if clause.exact else self.module.raised_as(clause.exception)

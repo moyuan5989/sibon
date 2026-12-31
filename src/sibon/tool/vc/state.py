@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from sibon.tool.bir import ir
+from sibon.tool.source import Span
 from sibon.tool.vc.terms import FALSE, INT, TRUE, Term, and_, conjuncts, not_, value_of
 from sibon.tool.vc.values import Binding, Val
 
@@ -44,6 +45,15 @@ class Exit:
     state: State
     value: Val | None = None            # what is returned or raised
     exception: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Known:
+    """Where a fact comes from. `kind`: "requires", "invariant", "if", "else", "assume", "call", or the kind of a goal."""
+    span: Span
+    text: str
+    kind: str
+    goal: int | None = None             # its number among the goals of the function, if it is one
 
 
 class Order:

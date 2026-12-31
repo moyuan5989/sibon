@@ -27,7 +27,7 @@ does not have; the message says what to write instead.
 |---|---|---|
 | `proved` | holds for all arguments, if the functions it names are proved too | nothing |
 | `refuted` | the call that is shown fails when it is run | change the code or the contract that is wrong; if no calls lead to the object that is shown, add an `@invariant` that excludes it; if the function is private, add a `requires` |
-| `unproved` | not proved, and no call was found that fails | run again with `--suggest`; then strengthen an invariant or a callee's contract, or add a lemma |
+| `unproved` | not proved, and no call was found that fails | run again with `--suggest`; if that finds nothing, `--fn NAME` shows which part is open and what is known there |
 | `unknown` | the solver reached its limit, which says nothing about the goal | split the proof with `assert` or a lemma |
 | `contradictory` | no arguments satisfy the `requires` clauses, or no result satisfies the contract of a trusted function | correct the contract that is named |
 | `trusted` | not proved: the contract of a `@trusted` function is an assumption | test it with `sibon test --run-trusted`, if you may run the body |
@@ -41,6 +41,11 @@ does not have; the message says what to write instead.
 `sibon check --suggest --fn NAME FILE` looks for missing invariants, measures and postconditions of callees. What it
 prints is already proved, so add it as it is. It knows the usual loops: sums, filters, searches, counters. It can take half a
 minute, and "goals are still open" means that you have to find the rest.
+
+`sibon check --fn NAME FILE` is for writing a proof. For every open goal it shows the parts that are open and the facts that are known there: clauses, branches,
+loop invariants, assertions, and what calls promise, in the words of the caller. If a fact is missing that you expect, find out where it should come
+from and put an `assert` there. If all facts are there, the step from them to the goal is too large: add an `assert` in between, or a lemma that needs
+an induction. Work on goals first that others use; the output names them.
 
 Errors come first in the output: calls that you can paste into a test and that fail. Fix all of them. While there are any, the open goals are only named.
 

@@ -840,6 +840,23 @@ it. Methods have to work for every object that satisfies the invariants of its c
 `sibon check` and `sibon test` show the counterexamples first that calls of public functions lead to. As long as there are any, they only name the functions with
 other open goals; `--fn NAME` shows everything about one function.
 
+For a goal without a counterexample, `--fn` also shows which parts of a conjunction are open, and the clauses, branches, invariants and assertions that are known at
+that point. What a call promises is written in terms of the caller, so that it can be copied into an `assert`:
+
+```
+$ sibon check --fn between steps.py
+steps.py:20:27: unproved between/postcondition#1: r >= 0 and total(k) + r == total(n) and total(r) >= r
+    open: r >= 0
+    open: total(r) >= r
+    the other 1 of 3 parts are proved
+    known here:
+      19: requires 0 <= k <= n
+      22: total(k) <= total(n)   (on some paths)
+```
+
+Here `r >= 0` is open because the call in line 22 is in a branch. A fact that is itself without a proof is marked as open, and the output names the goals whose proofs
+use such a fact.
+
 The checker finds common invariants of classes with an `__init__` by itself: that a key which a field stores is a key of another field, and that numbers are
 positive or below a counter. It guesses them from the types of the fields, drops the ones that are false after some calls, and proves that the constructor
 and all methods keep the rest. `sibon check --suggest` lists the ones that the proofs of a file use:

@@ -7,7 +7,7 @@ in the order in which CPython evaluates the program.
 from __future__ import annotations
 
 import ast
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -502,3 +502,5 @@ class Formula:
     arg: Arg
     text: str
     span: Span = field(compare=False)
+    names: Mapping[str, str] = field(compare=False, repr=False)
+    parts: tuple[ast.expr, ...] = field(compare=False, repr=False)      # what it is a conjunction of

@@ -36,6 +36,12 @@ def lower_module(src: SourceFile, typed: TypedModule) -> dict[str, ir.FunctionBo
     return {n: Lowerer(src, typed).function(fn) for n, fn in typed.module.everything.items() if fn.supported and not fn.lemma and not fn.trusted}
 
 
+def conjunction(expr: ast.expr) -> list[ast.expr]:
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
+        return [part for value in expr.values for part in conjunction(value)]
+    return [expr]
+
+
 def is_mutable(ty: Ty) -> bool:
     """Whether a value of this type is tracked by the ownership rules."""
     return not is_value(ty) and not isinstance(ty, (Fn, Exc))
@@ -65,7 +71,7 @@ class Lowerer:
         self.names = dict(names)
         with self.obligations(), self.collecting() as out:
             arg = self.value(expr)
-        return ir.Formula(tuple(out), arg, self.src.segment(expr), self.span(expr))
+        return ir.Formula(tuple(out), arg, self.src.segment(expr), self.span(expr), names, tuple(conjunction(expr)))
 
     def proof(self, stmt: ir.Ghost) -> ir.Block:
         """The statements of a proof block."""
