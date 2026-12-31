@@ -23,6 +23,13 @@ class Row:
     names: list[str]
 
 
+class Box:
+    size: int
+
+    def get(self, k: int) -> int:
+        return 10 // (k - self.size)
+
+
 class State:
     marks: dict[str, int]
     days: list[int]
@@ -31,6 +38,7 @@ class State:
     open: set[int]
     lists: dict[str, list[int]]
     rows: list[Row]
+    box: Box
 
     def add(self, name: str, k: int, i: int) -> object:
 '''
@@ -61,6 +69,8 @@ def outcome(space: Any, seed: int) -> tuple[object, ...]:
     state.fixed, state.open = (rng.randrange(3), rng.choice(names)), set(rng.sample(range(3), rng.randrange(3)))
     state.lists = {n: [rng.randrange(3) for _ in range(rng.randrange(3))] for n in rng.sample(names, rng.randrange(4))}
     state.rows = [row] * rng.randrange(3)
+    state.box = space["Box"]()
+    state.box.size = rng.randrange(3)
     args = rng.choice(names), rng.randrange(3), rng.randrange(-4, 5)
     try:
         result: object = state.add(*args)
@@ -114,6 +124,7 @@ def test_the_errors_of_python_as_statements(body: str, refusals: int) -> None:
     ("if k > 0:\n    self.days.append(k)\nreturn self.marks[name]", 0),
     ("return (10 // k, self.marks[name])", 0),                                   # another error comes first
     ("return (self.marks[name], 10 // k, self.days[i])", 1),
+    ("return self.box.get(k) + self.marks[name]", 0),                            # this `get` is one of the program
     ("return self.days.pop() + self.marks[name]", 1),
     ("name = name + 'a'\nreturn self.marks[name]", 1),
     ("i = k\nreturn self.days[i]", 0),                                           # not the parameter any more, so perhaps no number

@@ -18,6 +18,7 @@ from sibon.tool.surface.blocks import is_spec_block
 
 _MAPS = "dict", "Mapping"
 _ROWS = {"list": "list", "deque": "deque", "Sequence": "sequence", "tuple": "tuple", "str": "string"}
+_BUILTIN = frozenset({*_ROWS, *_MAPS, "set", "frozenset"})
 _READS = frozenset({"get", "copy", "count", "keys", "values", "items", "startswith", "endswith", "isdisjoint", "issubset", "issuperset"})
 
 
@@ -159,7 +160,7 @@ class Refusals:
             case ast.Call(ast.Attribute(value, method), args, []):
                 return self._all([value, *args]) and self._method(value, method, args, expr)
             case ast.Call(ast.Name("len"), [value]):
-                return self._visit(value) and _head(self._kind(value)) in (*_ROWS, *_MAPS, "set", "frozenset")
+                return self._visit(value) and _head(self._kind(value)) in _BUILTIN
             case ast.Call(ast.Name(name), args, keywords):
                 if self._all([*args, *(k.value for k in keywords)]) and self.changing.get(name) == "heappop" and _head(self._kind(args[0])) == "list":
                     self._empty(args[0], "index out of range", expr)
@@ -183,7 +184,7 @@ class Refusals:
             case ("index", [x]) if head in ("list", "deque", "tuple"):
                 return self._missing(value, x, "ValueError", ast.Constant(f"{head}.index(x): x not in {head}"), place)
             case _:
-                return method in _READS and head != ""
+                return method in _READS and head in _BUILTIN
         return False
 
     # --- statements -------------------------------------------------------------------------------------------
