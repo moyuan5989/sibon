@@ -12,6 +12,7 @@
 - `out = []`, `seen = set()` and `best = None` need no annotation if the function shows the type, as with `out.append(1)`. Fields of a class need none
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
+- A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
 - `raise ValueError(name, 3)`: builtin exceptions take any number of immutable arguments.
 - What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
   to be sorted to the same list, as before for numbers and texts.

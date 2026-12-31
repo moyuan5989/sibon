@@ -1245,8 +1245,15 @@ class Expressions:
     def _is_iterator_call(self, expr: ast.Call) -> bool:
         if isinstance(expr.func, ast.Name):
             return expr.func.id in table.ITERATOR_FUNCTIONS and self.is_builtin(expr.func.id)
-        return isinstance(expr.func, ast.Attribute) and expr.func.attr in table.ITERATOR_METHODS and not expr.args \
-            and not (isinstance(expr.func.value, ast.Name) and isinstance(self.peek(expr.func.value), Record))
+        if not isinstance(expr.func, ast.Attribute) or expr.func.attr not in table.ITERATOR_METHODS or expr.args:
+            return False
+        value, name = expr.func.value, expr.func.attr
+        if not any(name in r.methods for r in self.module.records.values()) and not any(name in e.methods for e in self.module.enums.values()):
+            return True
+        ty = self.peek(value) if isinstance(value, ast.Name) else self.infer(value)
+        if not isinstance(value, ast.Name):
+            self.settled[value] = ty                            # whoever looks at the call next gets the same
+        return name not in self.methods_of(plain(ty))
 
     def peek(self, expr: ast.Name) -> Ty:
         for scope in reversed(self.scopes):
@@ -1937,6 +1944,9 @@ class Expressions:
                                   and not e.args and not e.keywords and isinstance(plain(self.infer(e.func.value)), (DictOf, MapView)))
 
     def _iterator_as_value(self, expr: ast.Call) -> None:
+        if isinstance(expr.func, ast.Attribute):
+            self.report("S115", expr, f"`.{expr.func.attr}()` is a live view; use it directly in a for, a comprehension or a consuming call")
+            return
         self.report("S410", expr, f"`{self.text(expr)}` is an iterator; use it in a `for`, a comprehension, or a call "
                                   f"that consumes it, such as `list(...)`")
 

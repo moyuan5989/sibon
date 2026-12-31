@@ -66,7 +66,6 @@ REJECT: list[tuple[str, str, str]] = [
     ("S139", "from sibon import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    a, xs = 1, [2]\n", "Mut parameter in a tuple target"),
     ("S114", "def f(n: int) -> list[list[int]]:\n    return [[0] * n] * 2\n", "shared rows"),
     ("S115", "def f(xs: list[int]) -> int:\n    e = enumerate(xs)\n    return 0\n", "stored enumerate"),
-    ("S115", "def f(d: dict[str, int]) -> int:\n    v = d.values()\n    return 0\n", "stored view"),
     ("S116", "def f(xs: list[int], d: int) -> int:\n    return max((x for x in xs), default=1 // d)\n", "argument beside a genexp"),
     ("S139", "from sibon import Mut\ndef f(xs: Mut[list[int]]) -> None:\n    for xs in range(3):\n        pass\n", "loop rebinds Mut"),
     ("S139", "from sibon import Mut\ndef f(xs: Mut[list[int]], n: int) -> None:\n    match n:\n        case int(xs):\n            pass\n",

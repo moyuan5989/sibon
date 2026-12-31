@@ -22,7 +22,7 @@ from sibon.tool.surface.inherit import classes_of
 from sibon.tool.surface.names import (
     SIBON_EXPORTS, ALL_CLAUSES, ALLOWED_DECORATORS, AMBIENT, BANNED_IMPORTS, BUILTIN_NAMES, CATCHABLE, COMMON_WORDS, CONTRACT_CLAUSES,
     DYNAMIC, EXCEPTION_OPTIONS, EXCLUDED_TYPES, FIELD_OPTIONS, FLOAT_NAMES, FORMATTING, GENEXP_CONSUMERS,
-    IMPORT_WHITELIST, INSTEAD, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS, VIEW_METHODS,
+    IMPORT_WHITELIST, INSTEAD, LAZY_ITERATION, PROOF_STATEMENTS, RAISABLE, RECORD_OPTIONS, SPECIAL_METHODS, SPEC_ONLY_FUNCTIONS, STDLIB, VIEW_FUNCTIONS,
     is_builtin_exception,
 )
 
@@ -1033,9 +1033,8 @@ class SubsetChecker:
             self._check_coroutine_call(node, name)
         if name in ("gather", "gather_all"):
             self._check_gather_shape(node, name)
-        if name in VIEW_FUNCTIONS or (isinstance(node.func, ast.Attribute) and node.func.attr in VIEW_METHODS
-                                      and not node.args):
-            self._check_view_use(node)
+        if name in VIEW_FUNCTIONS:
+            self._check_view_use(node, name)
 
     def _check_clause(self, node: ast.Call, name: str) -> None:
         block = self.spec_block(node)
@@ -1096,15 +1095,13 @@ class SubsetChecker:
                     for var in sorted(captured & bound):
                         self.report("S134", sub, f"the lambda captures `{var}`; every child would see its last value")
 
-    def _check_view_use(self, node: ast.Call) -> None:
+    def _check_view_use(self, node: ast.Call, name: str) -> None:
         parent = self.parent.get(node)
         if isinstance(parent, ast.Assign) and isinstance(parent.targets[0], ast.Subscript) and isinstance(parent.targets[0].slice, ast.Slice):
             return                                                 # `xs[a:b] = reversed(ys)` uses it up
         if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return, ast.NamedExpr,
                                ast.Tuple, ast.List, ast.Set, ast.Dict, ast.arguments)):
-            what = self.src.segment(node.func) if isinstance(node.func, ast.Name) else f".{getattr(node.func, 'attr')}()"
-            self.report("S115", node, f"`{what}` is a live view or iterator; use it directly in a for, a comprehension "
-                                      f"or a consuming call")
+            self.report("S115", node, f"`{name}` is an iterator; use it directly in a for, a comprehension or a consuming call")
 
     # --- per-function analyses --------------------------------------------------------------------
 

@@ -78,7 +78,6 @@ GENEXP_CONSUMERS = frozenset({
     "all", "any", "sum", "min", "max", "tuple", "list", "set", "frozenset", "sorted", "gather_all",
 })
 VIEW_FUNCTIONS = frozenset({"enumerate", "zip", "reversed"})
-VIEW_METHODS = frozenset({"items", "keys", "values"})
 
 DYNAMIC = frozenset({
     "eval", "exec", "compile", "getattr", "setattr", "delattr", "hasattr", "globals", "locals", "vars",
