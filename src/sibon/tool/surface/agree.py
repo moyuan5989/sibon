@@ -568,6 +568,11 @@ def _signature(node: FunctionNode, without_self: bool = True) -> tuple[str, ...]
     return ast.dump(args), ast.dump(node.returns) if node.returns is not None else ""
 
 
+def _default(value: ast.expr | None) -> str:
+    """The default of a field or a parameter. A new list for each object is none, as no parameter can have that."""
+    return "" if value is None or isinstance(value, ast.Call) else ast.dump(value)
+
+
 class _Agreement:
     def __init__(self, model: _Model, cls: _Class) -> None:
         self.model = model
@@ -614,12 +619,14 @@ class _Agreement:
         message = f"`{self.cls.name}(...)` and `{self.model.cls.name}(...)` need the same parameters"
         if theirs is not None:
             return None if _signature(ours) == _signature(theirs) else (ours, message)
-        fields = {cast(ast.Name, f.target).id: f for f in self.model.cls.fields}
-        given = {p.arg: p for p in _parameters(ours)}
-        needed = {n for n, f in fields.items() if f.value is None}
-        right = needed <= given.keys() <= fields.keys() and all(p.annotation is not None and ast.dump(p.annotation) == ast.dump(fields[n].annotation)
-                                                                 for n, p in given.items())
-        return None if right else (ours, f"{message}; every field without a default is one")
+        # The first fields of the data class are the parameters, and the others have defaults.
+        fields, args = self.model.cls.fields, ours.args
+        given = _parameters(ours)
+        defaults = [None] * (len(given) - len(args.defaults)) + args.defaults
+        right = not args.posonlyargs and not args.kwonlyargs and len(given) <= len(fields) and all(f.value is not None for f in fields[len(given):]) \
+            and all(cast(ast.Name, f.target).id == p.arg and p.annotation is not None and ast.dump(p.annotation) == ast.dump(f.annotation)
+                    and _default(f.value) == _default(d) for f, p, d in zip(fields, given, defaults, strict=False))
+        return None if right else (ours, f"{message}: the fields in their order, with the same defaults, and the last ones can be missing if they have defaults")
 
     def promise(self) -> None:
         assert self.projection is not None

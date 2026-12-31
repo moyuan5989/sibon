@@ -320,6 +320,21 @@ def test_a_subclass_of_the_exception_is_another_one(raised: str) -> None:
     assert report.verdict == "refuted"
 
 
+@pytest.mark.parametrize("params, fits", [
+    ("first: int, last: int = 3", True), ("first: int, last: int = 3, seen: int = 0", False), ("first: int", True), ("first: int, last: int = 4", False),
+    ("first: int, last: int", False), ("last: int, first: int", False), ("first: int, *, last: int = 3", False), ("first: str, last: int = 3", False),
+])
+def test_the_constructor_of_a_data_class(params: str, fits: bool) -> None:
+    text = program("    first: int\n    last: int = 3\n    log: list[int] = field(default_factory=list)\n\n    def end(self) -> int:\n        return self.last\n",
+                   f"    def __init__(self, {params}) -> None:\n        self.first = first\n        self.last = {'last' if 'last' in params else 3}\n\n"
+                   "    def _plain(self) -> Plain:\n        return Plain(self.first, self.last)\n\n    def end(self) -> int:\n        return self.last\n")
+    text = text.replace("import dataclass\n", "import dataclass, field\n").replace("class Plain:", "@dataclass\nclass Plain:")
+    if fits:
+        assert not open_goals(text)
+    else:
+        assert any(code == "S141" and "`Quick(...)` and `Plain(...)` need the same parameters" in message for code, message in problems(text))
+
+
 def test_the_fields_of_an_exception_belong_to_the_behaviour() -> None:
     assert not open_goals(program(METER, METER + METERS, before=LATE))
     for old, new in ('Late(at, text="old")', "Late(at)"), ("Late(100)", "Late(at)"):
