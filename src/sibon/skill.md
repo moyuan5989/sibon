@@ -301,7 +301,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   value shows the type: `self.items: list[int] = []`. Its contract is about `self`: `ensures(self.n == n)`. It cannot call methods
   or pass `self` on. No `==`, `in`, `replace`, base class or type parameters for such a class.
 - A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
-  for every object: callers get it for free, and every change must keep it. A `@mutating` method can break it for a
+  for every object: callers get it for free, and every change must keep it. It can rely on those above it: write `self.width > 0`
+  before one that divides by `self.width`. A `@mutating` method can break it for a
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
 - `@property` works for a method that only reads `self`. `@classmethod` and `@staticmethod` are called with the class:
   `Money.of(3)`. `Self` is the class. Enum classes can have methods too.

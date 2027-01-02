@@ -187,6 +187,11 @@ class RecordInfo:
     def invariants(self) -> list[Function]:
         return [m for m in self.methods.values() if m.invariant]
 
+    def invariants_before(self, one: Function | None) -> list[Function]:
+        """The ones that an invariant can rely on: those above it. Without `one`, all."""
+        names = [m.name for m in self.invariants]
+        return self.invariants[:names.index(one.name)] if one is not None and one.name in names else self.invariants
+
     def field_type(self, name: str) -> Ty | None:
         return next((f.ty for f in self.fields if f.name == name), None)
 

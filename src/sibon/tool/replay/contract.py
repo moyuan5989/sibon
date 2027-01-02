@@ -12,7 +12,7 @@ from typing import Any
 
 from sibon import Mut
 from sibon.tool.replay.instrument import BEFORE, Formula, clauses, decorated, function, parameters
-from sibon.tool.replay.values import BARE, Table, is_capability
+from sibon.tool.replay.values import Before, Table, is_capability
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.agree import complete
 from sibon.tool.surface.blocks import FunctionNode, contract_block, is_rule
@@ -92,7 +92,7 @@ class Contract:
             cls: Any = namespace[owner]
             cls = cls[cls.__type_params__] if cls.__type_params__ else cls
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
-                     typing.Annotated[cls, BARE] if decorated(node, "invariant") else cls, **hints}
+                     typing.Annotated[cls, Before(method)] if decorated(node, "invariant") else cls, **hints}
         self.hints = [hints[p] for p in self.params]
         self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
         self.result = hints["return"]

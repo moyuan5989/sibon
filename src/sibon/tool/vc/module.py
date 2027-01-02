@@ -174,7 +174,7 @@ class Context:
         """What the annotation of a parameter says about its value."""
         args = fn.node.args
         annotation = next(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs) if a.arg == name)
-        return self.refinements.of_annotation(annotation, value) if not fn.invariant else self.refinements.of_type(value, bare=True)
+        return self.refinements.of_annotation(annotation, value) if not fn.invariant else self.refinements.of_type(value, before=fn)
 
     def parameter_statement(self, fn: Function, name: str, value: Val) -> Term:
         """The part of `parameter_condition` that does not hold for every value of the type."""

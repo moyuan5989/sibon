@@ -241,7 +241,18 @@ def _heirs(record: type) -> list[type]:
 
 
 NAMES = "a", "b", "c", "d", "e", ""                # few, so that they often mean the same thing
-BARE = object()                                 # in `Annotated[C, BARE]`: an object whose own invariants need not hold
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Before:
+    """In `Annotated[C, Before(name)]`: an object of which only the invariants above this one have to hold."""
+    invariant: str
+
+    def of(self, record: type) -> list[Callable[[Any], bool]]:
+        found = invariants(record)
+        return found[:next(i for i, m in enumerate(found) if m.__name__ == self.invariant)]
+
+
 
 
 def _satisfied(invariant: Callable[[Any], bool], value: Any) -> bool:
@@ -286,8 +297,9 @@ def checker(hint: Any) -> Callable[[Any], bool]:
     origin: Any = typing.get_origin(hint)
     args: tuple[Any, ...] = typing.get_args(hint)
     if origin is typing.Annotated:
-        if BARE in args[1:]:
-            return _fields_conform(args[0])
+        if isinstance(args[1], Before):
+            fields, above = _fields_conform(args[0]), args[1].of(_record(args[0])[0])
+            return lambda v: fields(v) and all(_satisfied(i, v) for i in above)
         base, bounds = checker(args[0]), args[1:]
         return lambda v: base(v) and all(_holds(v, bound) for bound in bounds)
     if origin is typing.Literal:
@@ -502,9 +514,8 @@ class Values:
         """Every value of a size. Values can share mutable parts with earlier ones, so copy them before use."""
         hint = resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
-        if origin is typing.Annotated and BARE in args[1:]:
-            record, hints = _record(args[0])
-            yield from (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1) if size > 0)
+        if origin is typing.Annotated and isinstance(args[1], Before):
+            yield from self._objects(args[0], size, args[1].of(_record(args[0])[0]))
         elif origin is typing.Annotated:
             yield from (v for v in self.of_size(args[0], size) if conforms(v, hint))
         elif origin is typing.Literal:
@@ -529,11 +540,7 @@ class Values:
         elif origin is tuple:
             yield from self.together(args, size)
         elif record_of(hint) is not None:
-            if size > 0:                                        # a record costs one, so that recursive records end
-                record, hints = _record(hint)
-                objects = (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1))
-                own = invariants(record)
-                yield from self._valid(objects, own) if own else objects
+            yield from self._objects(hint, size, invariants(_record(hint)[0]))
         elif isinstance(hint, enum.EnumType):
             yield from hint if size == 0 else ()
         elif is_capability(hint):
@@ -552,6 +559,12 @@ class Values:
                 yield from self.texts
         else:
             raise NoValues(str(hint))
+
+    def _objects(self, hint: Any, size: int, own: Sequence[Callable[[Any], bool]]) -> Iterator[Any]:
+        if size > 0:                                            # a record costs one, so that recursive records end
+            record, hints = _record(hint)
+            objects = (maker(record)(*parts) for parts in self.together(list(hints.values()), size - 1))
+            yield from self._valid(objects, own) if own else objects
 
     def _valid(self, objects: Iterator[Any], own: Sequence[Callable[[Any], bool]]) -> Iterator[Any]:
         while self._left != 0 and (value := next(objects, None)) is not None:
@@ -624,7 +637,7 @@ class Values:
         """A value that differs from another one in one place. It can share parts with it."""
         hint = resolved(hint)
         origin, args = typing.get_origin(hint), typing.get_args(hint)
-        if origin is typing.Annotated and BARE not in args[1:]:
+        if origin is typing.Annotated and not isinstance(args[1], Before):
             return next((v for v in (self.near(args[0], value, rng) for _ in range(20)) if conforms(v, hint)), value)
         if origin in (typing.Union, types.UnionType):
             return self.near(next((a for a in args if conforms(value, a)), rng.choice(args)), value, rng) if rng.random() < 0.7 else self.random(hint, rng)
@@ -685,10 +698,8 @@ class Values:
         enough = self.parts > PARTS
         hint = resolved(hint) if not isinstance(hint, typing.TypeVar) else int
         origin, args = typing.get_origin(hint), typing.get_args(hint)
-        if origin is typing.Annotated and BARE in args[1:]:
-            record, hints = _record(args[0])
-            return maker(record)(*(self.random(h, rng, depth + 1) for h in hints.values()))
-        if origin is typing.Annotated:
+        partly = origin is typing.Annotated and isinstance(args[1], Before)
+        if origin is typing.Annotated and not partly:
             first = self.random(args[0], rng, depth + 1)
             tries = (self.random(args[0], rng, depth + 1) for _ in range(20))
             return first if conforms(first, hint) else next((v for v in tries if conforms(v, hint)), first)
@@ -696,9 +707,9 @@ class Values:
             return rng.choice(args)
         if origin in (typing.Union, types.UnionType):
             return self.random(min(args, key=_width) if depth > DEPTH or enough else rng.choice(args), rng, depth + 1)
-        if record_of(hint) is not None:
-            record, hints = _record(hint)
-            own = invariants(record)
+        if partly or record_of(hint) is not None:
+            record, hints = _record(args[0] if partly else hint)
+            own = args[1].of(record) if partly else invariants(record)
             made: Any = maker(record)(*(self.random(h, rng, depth + 1) for h in hints.values()))
             for _ in range(TRIES):
                 if all(_satisfied(i, made) for i in own):

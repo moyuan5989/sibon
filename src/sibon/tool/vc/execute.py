@@ -507,9 +507,12 @@ class Executor:
             if i > 0 or self.owner is None or place.root != self.owner.name:
                 self.conform(value, self.where)
 
-    def conform(self, value: Val, span: Span, same: Collection[str] = ()) -> None:
-        """The obligation that the invariants of an object hold. `same`: fields that are as they were when all invariants held."""
-        for name, claim, parts in self.context.refinements.invariants(value, same) if not self.pure else ():
+    def conform(self, value: Val, span: Span, same: Collection[str] = (), before: Function | None = None) -> None:
+        """The obligation that the invariants of an object hold, or those above one of them.
+
+        `same`: fields that are as they were when all invariants held.
+        """
+        for name, claim, parts in self.context.refinements.invariants(value, same, before) if not self.pure else ():
             if not all(c in self.now.facts for c in conjuncts(claim)):
                 self.prove("class invariant", claim, span, name, parts)
 
@@ -1057,7 +1060,9 @@ class Executor:
         name, text = fn.name, self.context.source(span)
         for param in fn.params:
             self.prove("refinement", self.context.parameter_statement(fn, param.name, given[param.name]), span, text)
-            if not self.pure and not fn.invariant:
+            if fn.invariant:
+                self.conform(given[param.name], span, before=fn)
+            elif not self.pure:
                 self.intact(given[param.name], span)
                 self.assume(self.context.refinements.of_type(given[param.name]))
         if not self.pure:

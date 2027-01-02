@@ -86,13 +86,16 @@ class Refinements:
         """What the annotation itself says. The rest holds for every value except an object that its own method changes."""
         return self._annotated(annotation, value) if annotation is not None else and_(())
 
-    def invariants(self, value: Val, same: Collection[str] = ()) -> list[tuple[str, Term, list[tuple[str, Term]]]]:
-        """The invariants of the class of an object, with their names and parts, except those that are only about the fields in `same`."""
+    def invariants(self, value: Val, same: Collection[str] = (), before: Function | None = None) -> list[tuple[str, Term, list[tuple[str, Term]]]]:
+        """The invariants of the class of an object, with their names and parts, except those that are only about the fields in `same`.
+
+        `before`: only the ones that are written before this one.
+        """
         found: list[tuple[str, Term, list[tuple[str, Term]]]] = []
         for test, part in self.values.cases(value):
             if isinstance(part.ty, Record):
                 found += [(m.origin or m.name, implies(test, self.invariant(m, part)), [(text, implies(test, p)) for text, p in self.parts(m, part)])
-                          for m in self.module.records[part.ty.name].invariants if not self.fields_of(m).issubset(same)]
+                          for m in self.module.records[part.ty.name].invariants_before(before) if not self.fields_of(m).issubset(same)]
         self.names |= {fact: name for name, claim, _ in found for fact in conjuncts(claim)}
         return found
 
@@ -200,10 +203,10 @@ class Refinements:
             case _:
                 return measured <= limit
 
-    def of_type(self, value: Val, inside: tuple[str, ...] = (), bare: bool = False) -> Term:
+    def of_type(self, value: Val, inside: tuple[str, ...] = (), before: Function | None = None) -> Term:
         """The refined fields and the invariants of every record in a value. They hold for every value that a program builds.
 
-        `bare`: without the invariants of the value itself.
+        `before`: of the invariants of the value itself, only the ones that are written before this one.
         """
         ty = value.ty
         if not self._has_refinement(ty, ()):
@@ -214,7 +217,7 @@ class Refinements:
                     raise Unsupported(f"refined fields or invariants in the recursive record `{name}`")
                 fields = self.field_annotations(name)
                 parts = [(fields[f.name], self.values.field(value, f.name)) for f in self.module.records[name].fields]
-                own = () if bare else tuple(claim for _, claim, _ in self.invariants(value))
+                own = [claim for _, claim, _ in self.invariants(value, before=before)]
                 return and_((*(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts), *own))
             case TupleFix(items):
                 return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))

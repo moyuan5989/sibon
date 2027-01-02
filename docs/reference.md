@@ -125,6 +125,7 @@ class Stack:
 
 A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for every object that a caller can see.
 It is part of the specification: it can use `@ghost` functions, and executable code cannot call it.
+Each one can rely on those above it, inherited ones first. So `self.width > 0` comes before an invariant that divides by `self.width`.
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
 end.
