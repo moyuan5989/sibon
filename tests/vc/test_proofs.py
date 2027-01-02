@@ -681,6 +681,113 @@ def test_where_a_method_must_restore_the_invariant() -> None:
     assert early.verdict == "refuted" and [o.goal.kind for o in early.open] == ["no ZeroDivisionError"]
 
 
+TOTALS = """\
+class Totals:
+    def __init__(self) -> None:
+        self.items: list[int] = []
+        self.total = 0
+        self.changes = 0
+
+    @invariant
+    def added(self) -> bool:
+        return self.total == sum(self.items)
+
+    @invariant
+    def counted(self) -> bool:
+        return self.changes >= 0
+
+    def rest(self) -> int:
+        if SPEC:
+            ensures(lambda r: r == 0)
+        return self.total - sum(self.items)
+
+    @mutating
+    def _halve(self) -> None:
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+
+"""
+
+
+@pytest.mark.parametrize(("body", "left"), [
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            self.changes += 1
+        self.total = sum(self.items)
+""", []),
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            self.changes += 1
+""", ["Totals.added"]),
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            self.changes -= 1
+        self.total = sum(self.items)
+""", ["Totals.counted"]),
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            if self.items[i] == limit:
+                return
+        self.total = sum(self.items)
+""", ["Totals.added"]),
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            if self.items[i] == limit:
+                break
+        self.total = sum(self.items)
+""", []),
+    ("""\
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+            if self.rest() != 0:
+                return
+        self.total = sum(self.items)
+""", ["Totals.added"]),
+    ("""\
+        for _ in range(limit):
+            for i in range(len(self.items)):
+                self.items[i] //= 2
+            self.changes += 1
+        self.total = sum(self.items)
+""", []),
+    ("""\
+        for _ in range(limit):
+            for i in range(len(self.items)):
+                self.items[i] //= 2
+            self.total = sum(self.items)
+""", []),
+    ("""\
+        while self.items and self.items[-1] > limit:
+            if SPEC:
+                decreases(len(self.items))
+            self.items.pop()
+        self.total = sum(self.items)
+""", []),
+    ("""\
+        self.total = 0
+        for i, x in enumerate(self.items):
+            if SPEC:
+                invariant(self.total == sum(self.items[:i]))
+            self.total += x
+            self.changes += 1
+""", []),
+    ("""\
+        self._halve()
+        self.total = sum(self.items)
+""", []),
+])
+def test_a_loop_can_break_an_invariant(body: str, left: list[str]) -> None:
+    """It has to hold at the end, and when something else sees the object."""
+    report = reports(HEADER + TOTALS + f"    @mutating\n    def change(self, limit: int) -> None:\n{body}")["Totals.change"]
+    assert [o.goal.text for o in report.open] == left
+    assert report.verdict == ("refuted" if left else "proved")
+
+
 def test_the_line_of_an_invariant_that_a_call_breaks() -> None:
     """It is that of the call, not that of the contract of the method."""
     text = HEADER + """\

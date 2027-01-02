@@ -304,7 +304,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - A method only reads `self` unless it is marked `@mutating`. An `@invariant` method (`def valid(self) -> bool`) is true
   for every object: callers get it for free, and every change must keep it. It can rely on those above it: write `self.width > 0`
   before one that divides by `self.width`. A `@mutating` method can break it for a
-  while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
+  while, also in a loop that changes `self`, but not when it calls something with `self` or when it ends.
   A method without a contract is a part of the methods that call it on `self`: call it while an invariant is broken. A private one
   (`def _close(self, day)`) can also break one, and it needs no `requires` that only repeats what its callers know.
 - `@property` works for a method that only reads `self`. `@classmethod` and `@staticmethod` are called with the class:

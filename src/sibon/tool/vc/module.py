@@ -50,10 +50,15 @@ def _refuses(stmt: ast.stmt) -> bool:
     return isinstance(stmt, ast.If) and not stmt.orelse and [*map(type, stmt.body)] == [ast.Raise]
 
 
+type Broken = frozenset[tuple[Span, str]]                 # a loop and the name of an invariant of its object
+
+
 class Context:
-    def __init__(self, src: SourceFile, typed: TypedModule, deep: bool = False, parts: Mapping[str, frozenset[str]] | None = None) -> None:
+    def __init__(self, src: SourceFile, typed: TypedModule, deep: bool = False, parts: Mapping[str, frozenset[str]] | None = None,
+                 broken: Mapping[str, Broken] | None = None) -> None:
         self.src = src
         self.parts = parts or {}                          # the helpers that are a part of each function, see `types/helpers.py`
+        self.broken = {**(broken or {})}                  # the class invariants that the loops of each function break for a while
         self.deep = deep                                  # callers look at bodies even if there is a contract or a loop
         self.typed = typed
         self.module = typed.module

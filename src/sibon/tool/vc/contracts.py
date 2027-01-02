@@ -203,10 +203,11 @@ class Refinements:
             case _:
                 return measured <= limit
 
-    def of_type(self, value: Val, inside: tuple[str, ...] = (), before: Function | None = None) -> Term:
+    def of_type(self, value: Val, inside: tuple[str, ...] = (), before: Function | None = None, broken: Collection[str] = ()) -> Term:
         """The refined fields and the invariants of every record in a value. They hold for every value that a program builds.
 
-        `before`: of the invariants of the value itself, only the ones that are written before this one.
+        `before`: of the invariants of the value itself, only the ones that are written before this one. `broken`: the names of some
+        that may be false.
         """
         ty = value.ty
         if not self._has_refinement(ty, ()):
@@ -217,7 +218,7 @@ class Refinements:
                     raise Unsupported(f"refined fields or invariants in the recursive record `{name}`")
                 fields = self.field_annotations(name)
                 parts = [(fields[f.name], self.values.field(value, f.name)) for f in self.module.records[name].fields]
-                own = [claim for _, claim, _ in self.invariants(value, before=before)]
+                own = [claim for name, claim, _ in self.invariants(value, before=before) if name not in broken]
                 return and_((*(and_((self._annotated(a, v), self.of_type(v, (*inside, name)))) for a, v in parts), *own))
             case TupleFix(items):
                 return and_(self.of_type(self.values.component(value, i), inside) for i in range(len(items)))

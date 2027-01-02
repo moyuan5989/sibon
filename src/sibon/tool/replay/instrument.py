@@ -330,7 +330,7 @@ class Instrument(ast.NodeTransformer):
         made = ast.Assign([ast.Name(record, ast.Store())], _method(MONITOR, "loop", self._clause(node)))
         head: list[ast.stmt] = [ast.Expr(_method(record, "head", _tuple(invariants)))]
         if self.owner is not None and assigns_part(node, self.owner):
-            head.insert(0, _report("upheld", self._clause(node), _tuple([ast.Constant(self.owner)]), ast.Constant(None)))
+            head.insert(0, _report("upheld", self._clause(node), _tuple([ast.Constant(self.owner)]), ast.Constant(self.owner)))
         leaving = copy.deepcopy(head)
         if isinstance(node, ast.While):
             measure = self._measure(clauses(spec, "decreases"))

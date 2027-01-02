@@ -15,7 +15,7 @@ from sibon.tool.types.symbols import Function, defaults_of, field_defaults
 from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
-from sibon.tool.vc.module import MODULE, Context
+from sibon.tool.vc.module import MODULE, Broken, Context
 from sibon.tool.vc.rounds import loops, steps
 from sibon.tool.vc.solver import Answer, patient, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
@@ -69,7 +69,7 @@ class View:
     parts: int                          # how many it has
     facts: tuple[Fact, ...]             # in the order of the program
     more: int                           # how many are left out
-    in_loop: bool = False               # a class invariant that every round of a loop has to restore
+    loops: tuple[int, ...] = ()         # the lines of the loops after which a class invariant is not known to hold
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +94,7 @@ class Report:
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
     parts: tuple[str, ...] = ()                     # helpers that are verified as a part of it, see `parts.py`
     part_of: tuple[str, ...] = ()                   # the functions that it is a part of, if that is its only proof
+    broken: Broken = frozenset()                    # the class invariants that its loops break for a while
     conditional: tuple[str, ...] = ()               # goals whose proofs use an open one, if somebody asks for an explanation
 
 
@@ -276,14 +277,11 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     """
     context = Context(src, typed, parts=parts)
     chosen = {MODULE, *context.functions}.difference(ran) if only is None else {*only}
-    found = obligations(context, chosen.difference(typed.replaced))
-    if wanted is not None:
-        found = [replace(item, goals=tuple(g for g in item.goals if wanted(g))) for item in found]
-    goals = [(g, item.axioms) for item in found
-             for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
-    answers = iter(decide(context, goals))
-    reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
-               for item in found]
+    reports = _reports(context, chosen.difference(typed.replaced), wanted)
+    while again := {r.function: new for r in reports if (new := frozenset((o.goal.span, o.goal.every_round) for o in r.open if o.goal.every_round))}:
+        context.broken |= {name: r.broken | again[name] for r in reports if (name := r.function) in again}
+        others = {r.function: r for r in _reports(context, again, wanted)}
+        reports = [others.get(r.function, r) for r in reports]
     within = {n: callers for n, callers in typed.replaced.items() if n in chosen}
     if ran or within:
         by_name = {r.function: r for r in reports}
@@ -292,6 +290,18 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
         reports = [by_name[n] for n in (MODULE, *context.functions) if n in by_name]
         reports = [replace(r, parts=tuple(sorted({*r.parts, *_replaced(r.function, typed.replaced)}))) for r in reports]
     return related(context, reports)
+
+
+def _reports(context: Context, functions: Collection[str], wanted: Callable[[Goal], bool] | None) -> list[Report]:
+    found = obligations(context, functions)
+    if wanted is not None:
+        found = [replace(item, goals=tuple(g for g in item.goals if g.every_round or wanted(g))) for item in found]
+    goals = [(g, item.axioms) for item in found
+             for g in (*item.goals, *((item.consistent,) if item.consistent is not None else ()))]
+    answers = iter(decide(context, goals))
+    reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
+               for item in found]
+    return [replace(r, broken=context.broken[r.function]) if r.function in context.broken else r for r in reports]
 
 
 def _replaced(function: str, replaced: Mapping[str, Sequence[str]]) -> Iterator[str]:
@@ -351,7 +361,7 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
     names = {r.function for r in reports if waiting(r)}
     if not names:
         return [*reports]
-    context = Context(src, typed, deep=True, parts={r.function: frozenset(r.parts) for r in reports})
+    context = Context(src, typed, deep=True, parts={r.function: frozenset(r.parts) for r in reports}, broken={r.function: r.broken for r in reports})
     found = {item.function: item for item in obligations(context, names) if not item.unsupported}
     same: dict[tuple[str, str], tuple[Goal, Sequence[Axiom]]] = {}
     for report in reports:

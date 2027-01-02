@@ -317,8 +317,9 @@ def view_lines(report: Report, view: View) -> list[str]:
     lines = [f"    open: {text}" for text in view.left]
     if view.left and len(view.left) < view.parts:
         lines.append(f"    the other {view.parts - len(view.left)} of {view.parts} parts are proved")
-    if view.in_loop:
-        lines.append("    every round of this loop has to restore it; a loop that only changes local variables does not")
+    if view.loops:
+        where = f"line{'s' if len(view.loops) > 1 else ''} {', '.join(map(str, view.loops))}"
+        lines.append(f"    the loop in {where} is not proved to keep it in every round, so nothing is known about it after the loop")
     if not view.facts:
         return lines
     lines.append("    known here:")

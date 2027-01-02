@@ -127,8 +127,32 @@ A method only reads `self`, unless it is `@mutating`. An `@invariant` holds for 
 It is part of the specification: it can use `@ghost` functions, and executable code cannot call it.
 Each one can rely on those above it, inherited ones first. So `self.width > 0` comes before an invariant that divides by `self.width`.
 Creating an object has to establish it, and every change has to keep it. A `@mutating` method may break it for a while,
-but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
-end.
+but it must hold again when the method calls something with `self`, and at the end.
+
+In a loop that changes `self`, the checker finds out which ones hold before every round. The others have to be restored after the loop:
+
+```python
+# sibon: 2027
+from dataclasses import dataclass, field
+
+from sibon import invariant, mutating
+
+
+@dataclass
+class Basket:
+    items: list[int] = field(default_factory=list)
+    total: int = 0
+
+    @invariant
+    def added(self) -> bool:
+        return self.total == sum(self.items)
+
+    @mutating
+    def halve(self) -> None:
+        for i in range(len(self.items)):
+            self.items[i] //= 2
+        self.total = sum(self.items)        # until here `added` was false
+```
 
 A method without a contract is different: another method can call it on `self` while an invariant is broken, and it can leave one broken. Its body counts as
 a part of that method then. A public one also has to be right on its own, because anybody can call it. A private one, such as `_close(self, day)`, does not if

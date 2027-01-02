@@ -46,8 +46,10 @@ from sibon.tool.surface.blocks import FunctionNode, parse  # noqa: E402
 from sibon.tool.surface.link import load_imports  # noqa: E402
 from sibon.tool.surface.inherit import classes_of  # noqa: E402
 from sibon.tool.types.check import check_types  # noqa: E402
+from sibon.tool.types.helpers import helpers  # noqa: E402
 from sibon.tool.types.ty import is_value  # noqa: E402
-from sibon.tool.vc import execute, module, state, verify  # noqa: E402
+from sibon.tool.vc import contracts, execute, module, state, verify  # noqa: E402
+from sibon.tool.vc.parts import verify_all  # noqa: E402
 from sibon.tool.vc.solver import query  # noqa: E402
 from sibon.tool.vc.terms import FALSE, TRUE, Term, and_, not_  # noqa: E402
 import families  # noqa: E402
@@ -372,23 +374,25 @@ def bare(name: str, text: str) -> str:
     return "# sibon: 2027\n" + ast.unparse(tree) + "\n"
 
 
-def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
-    """What the verifier says about the function and everything that its proof relies on, and the goals of the function
-    with the positions of the open ones."""
+def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int], tuple[str, ...]]:
+    """What the verifier says about the function and everything that its proof relies on, the goals of the function with the
+    positions of the open ones, and the helpers that are a part of it."""
     src = SourceFile("program.py", text)
     if check(src):
-        return "rejected", [], set()
+        return "rejected", [], set(), ()
     with deep_recursion():
         typed = check_types(src)
-        context = module.Context(src, typed)
+        reports = verify_all(src, typed, {name} | module.Context(src, typed).reached(name))
+        own = next(r for r in reports if r.function == name)
+        context = module.Context(src, typed, parts={name: frozenset(own.parts)}, broken={name: own.broken})
         goals = verify.obligations(context, {name})[0].goals
-        reports = verify.verify(src, typed, {name} | context.reached(name))
     if any(r.verdict == "unsupported" for r in reports):
-        return "unsupported", [], set()
+        return "unsupported", [], set(), ()
+    if own.part_of:                                             # alone it can do what its callers put right
+        return "part", [], set(), ()
     claims = [Claim(g.kind, g.span, g.text) for g in goals]
     if all(r.verdict in verify.ACCEPTED and not r.assumed for r in reports):
-        return "proved", claims, set()
-    own = next(r for r in reports if r.function == name)
+        return "proved", claims, set(), own.parts
     names = verify.goal_names(goals)
     # A run does not show that the operands of a builtin method overlap, and the goals after that rely on it.
     hidden = any(o.goal.kind == "disjoint" and o.goal.text.partition("(")[0] not in typed.module.functions for o in own.open)
@@ -396,7 +400,7 @@ def verdict(name: str, text: str) -> tuple[str, list[Claim], set[int]]:
     endless = bool(recursive_callees(typed, name)) and any(o.goal.kind == "termination" for o in own.open)
     usable = own.verdict in ("unproved", "unknown") and not own.assumed and not hidden and not endless \
         and all(r.verdict in verify.ACCEPTED for r in reports if r is not own)
-    return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}
+    return "unproved" if usable else "assumed", claims, {names.index(o.name) for o in own.open}, own.parts
 
 
 def queries(src: SourceFile, name: str | None = None) -> dict[str, list[list[str]]]:
@@ -411,16 +415,17 @@ def queries(src: SourceFile, name: str | None = None) -> dict[str, list[list[str
 
 
 def false_claim(name: str, text: str, rng: random.Random, claims: Sequence[Claim] = (),
-                open_: frozenset[int] | set[int] = frozenset(), found: tuple[Found, ...] = ()) -> tuple[str | None, int]:
+                open_: frozenset[int] | set[int] = frozenset(), found: tuple[Found, ...] = (), parts: tuple[str, ...] = ()) -> tuple[str | None, int]:
     """Run the function on random arguments. The first thing that is wrong, and the number of runs.
 
     If some goals are open, a run may fail, but the first thing that goes wrong must break one of those. In a recursive
     function that can happen in an inner call, which only a run of its own shows. It can also be a `forall` that Python cannot decide.
-    `found`: invariants that are not in the source and that all objects satisfy.
+    `found`: invariants that are not in the source and that all objects satisfy. `parts`: the helpers that are a part of the function.
     """
     src = load_imports(SourceFile("program.py", text, found))[0]
     typed = check_types(src)
-    program = Program(src, name, recursive_callees(typed, name), escapes={n: fn.escapes for n, fn in typed.module.written.items()}, passed=typed.passed)
+    program = Program(src, name, recursive_callees(typed, name), escapes={n: fn.escapes for n, fn in typed.module.written.items()},
+                      helpers=helpers(typed), parts=parts, passed=typed.passed)
     constants = [n.value for n in ast.walk(typed.tree) if isinstance(n, ast.Constant)]
     values = Values([c for c in constants if type(c) is int], [c for c in constants if isinstance(c, str)])
     inner: list[list[Any]] = []
@@ -490,7 +495,7 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
             return "rejected", 0, ""
         text = bare(name, text)
     try:
-        outcome, claims, open_ = verdict(name, text)
+        outcome, claims, open_, parts = verdict(name, text)
         inferred = infer and outcome == "unproved" and any(r.inferred and not r.open for r in prove(SourceFile("program.py", text), [name]))
         if inferred:
             outcome, open_ = "proved", set[int]()
@@ -501,7 +506,7 @@ def attempt(kind: str | None, trust: bool, infer: bool, seed: int) -> tuple[str,
     src = SourceFile("program.py", text)
     if queries(src, name)[name] != queries(src)[name]:
         return "failures", 0, f"seed {seed}: what is asked about {name} depends on the other functions\n{text}\n"
-    wrong, runs = false_claim(name, text, rng, claims, open_)
+    wrong, runs = false_claim(name, text, rng, claims, open_, parts=parts)
     if wrong is not None:
         return "failures", runs, f"seed {seed}: {wrong}\n{_text_of(name, text)}\n"
     return outcome if outcome == "unproved" else "hardly_run" if runs < 10 else "inferred" if inferred else "accepted", runs, ""
@@ -659,10 +664,17 @@ def _defects() -> dict[str, Callable[[], None]]:
         setattr(stages, "evidence", evidence)
         setattr(stages, "unproved", unproved)
 
+    def broken_invariants_are_known() -> None:
+        def of_type(self: Any, value: Any, inside: Any = (), before: Any = None, broken: Any = ()) -> Any:
+            return original_of_type(self, value, inside, before)
+        original_of_type = contracts.Refinements.of_type
+        setattr(contracts.Refinements, "of_type", of_type)
+
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
                                     trusted_bodies_are_known, callee_never_raises, facts_of_other_functions,
-                                    rounds_share_variables, names_keep_old_values, methods_keep_invariants)}
+                                    rounds_share_variables, names_keep_old_values, methods_keep_invariants,
+                                    broken_invariants_are_known)}
 
 
 DEFECTS = _defects()

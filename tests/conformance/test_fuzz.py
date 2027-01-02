@@ -50,6 +50,7 @@ SHOWN_BY = {
     "procedures_change_nothing": "constructors", "first_exception_wins": "records", "finally_runs_once": "records",
     "trusted_bodies_are_known": "integers", "callee_never_raises": "records", "methods_keep_invariants": "stores",
     "facts_of_other_functions": "same_names", "rounds_share_variables": "rounds", "names_keep_old_values": "part_names",
+    "broken_invariants_are_known": "breaks",
 }
 
 
@@ -72,7 +73,7 @@ def halves(n: int) -> int:
         decreases(n)
     return 0 if n <= 0 else 1 // halves(n // 2)
 """
-    outcome, claims, open_ = verdict("halves", text)
+    outcome, claims, open_, _ = verdict("halves", text)
     assert outcome == "unproved" and [claims[i].kind for i in open_] == ["postcondition"]
     assert false_claim("halves", text, random.Random(1), claims, open_)[0] is None
     division = {i for i, c in enumerate(claims) if "ZeroDivisionError" in c.kind}

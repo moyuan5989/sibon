@@ -60,6 +60,7 @@ class Goal:
     facts: tuple[Term, ...]
     claim: Term
     parts: tuple[tuple[str, Term], ...] = ()        # of a conjunction, only if somebody asks for an explanation
+    every_round: str = ""                           # the name of an invariant of the object at the head of a loop, which can do without it
 
 
 def usual(term: Term) -> Term | None:
@@ -146,6 +147,7 @@ class Executor:
         self.nested = 0                                 # how many calls were followed to get here
         self.scope = f"{function}." if fn is not None and fn.invariant else ""      # invariants become parts of other formulas
         self.parts = context.parts.get(function, frozenset())       # the helpers whose bodies stand in the place of their calls
+        self.broken = context.broken.get(function, frozenset[tuple[Span, str]]())
         self.inside = False                             # whether this is such a body: then the object can be in the middle of a change
 
     # --- the current state --------------------------------------------------------------------------------
@@ -515,13 +517,13 @@ class Executor:
             if i > 0 or self.owner is None or place.root != self.owner.name:
                 self.conform(value, self.where)
 
-    def conform(self, value: Val, span: Span, same: Collection[str] = (), before: Function | None = None) -> None:
-        """The obligation that the invariants of an object hold, or those above one of them.
+    def conform(self, value: Val, span: Span, same: Collection[str] = (), before: Function | None = None, broken: Collection[str] = ()) -> None:
+        """The obligation that the invariants of an object hold, or those above one of them, except the ones that are `broken`.
 
         `same`: fields that are as they were when all invariants held.
         """
         for name, claim, parts in self.context.refinements.invariants(value, same, before) if not self.pure else ():
-            if not all(c in self.now.facts for c in conjuncts(claim)):
+            if name not in broken and not all(c in self.now.facts for c in conjuncts(claim)):
                 self.prove("class invariant", claim, span, name, parts)
 
     def intact(self, value: Val, span: Span) -> None:
@@ -529,10 +531,10 @@ class Executor:
         if self.owner is not None and self.owner.ty in members(value.ty):
             self.conform(value, span)
 
-    def intact_owner(self, span: Span) -> None:
+    def intact_owner(self, span: Span, broken: Collection[str] = ()) -> None:
         if self.owner is not None and self.owner.mode == "mut" and not self.pure:
             same = self.context.unchanged(self.function).get(self.owner.name, ()) if not self.inside else ()
-            self.conform(self.root(self.owner.name), span, same)
+            self.conform(self.root(self.owner.name), span, same, broken=broken)
 
     def replaced(self, value: Val, path: tuple[ir.Projection, ...], new: Val) -> Val:
         if not path:
@@ -1076,7 +1078,7 @@ class Executor:
         self.admit(fn, given, span, fn.params[1:])
         before, text, known = self.now, self.context.source(span), len(self.goals)
         inner = Executor(self.context, fn.name)
-        inner.goals, inner.assumed, inner.nested, inner.parts = self.goals, self.assumed, self.nested, self.parts
+        inner.goals, inner.assumed, inner.nested, inner.parts, inner.broken = self.goals, self.assumed, self.nested, self.parts, self.broken
         inner.owner, inner.inside = fn.params[0], True
         inner.entry, inner.state = given, State(given, before.facts, before.path)
         inner.allow(fn)
@@ -2149,8 +2151,11 @@ class Executor:
 
     # --- loops ----------------------------------------------------------------------------------------------------------------------
 
-    def forget(self, names: set[str], done: Collection[Write]) -> None:
-        """Replace the variables that a loop changes, or the parts that it changes, by unknown values of their declared types."""
+    def forget(self, names: set[str], done: Collection[Write], broken: Collection[str] = ()) -> None:
+        """Replace the variables that a loop changes, or the parts that it changes, by unknown values of their declared types.
+
+        `broken`: the invariants of the object of this method that it may not satisfy.
+        """
         declared = self.context.local_types(self.function)
         live = [n for n in sorted(names) if n in self.now.env]
         state = self.now
@@ -2162,7 +2167,8 @@ class Executor:
                 value = self.named(name, self.replaced(self.root(name), parts[name], part))
                 self.state = self.now.bind(name, value)
             elif name in declared:
-                value = self.unknown(name, declared[name])
+                value = self.fresh(name, declared[name])
+                self.assume(self.context.refinements.of_type(value, broken=broken if self.owner is not None and name == self.owner.name else ()))
                 self.assume(*(self.context.refinements.of_annotation(a, value) for a in self.refined.get(name, ())))
                 self.state = self.now.bind(name, value)
             elif name.startswith("%") and isinstance(own := state.env[name], Val):           # a temporary with the elements of a loop
@@ -2276,11 +2282,18 @@ class Executor:
         changed = assigned((rounds,))
         kept, filled = self.kept(rounds, changed), self.filled(rounds, changed)
         changes_owner = self.owner is not None and self.owner.name in changed
+        broken = {name for loop, name in self.broken if loop == span}
+
+        def intact() -> None:
+            count = len(self.goals)
+            self.intact_owner(span, broken)
+            self.goals[count:] = [replace(g, every_round=g.text) for g in self.goals[count:]]
+
         if changes_owner:
-            self.intact_owner(span)
+            intact()
         for invariant in invariants:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
-        self.forget(changed, [*writes((rounds,))])
+        self.forget(changed, [*writes((rounds,))], broken)
         for view in stmt.views:
             self.state = self.now.bind(view.name, self.load(view.place))
         self.assume(*(self.same(old, self.root(n), names) for n, (old, names) in kept.items()))
@@ -2304,7 +2317,7 @@ class Executor:
         for end in ends:
             self.state = at(end.knowing(earlier) if isinstance(stmt, ir.For) and stmt.element is not None else end, "end")
             if changes_owner:
-                self.intact_owner(span)
+                intact()
             for name, (old, names) in kept.items():
                 self.prove("unchanged", self.same(old, self.root(name), names), span, f"the loop does not change {_listed(name, names)}")
             for invariant in invariants:

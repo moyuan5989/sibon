@@ -95,6 +95,8 @@
 - `x in (2, True)` for an `int`, and other searches among values that are equal only for Python, are error S411, and `set[int] | frozenset[int]` is S405.
   Proofs told `1` from `True`, so they could say that such a value was not found.
 - Fixed a crash for a lambda or a comprehension with a variable that has the name of a class with an `__init__`.
+- A loop that changes `self` can break an invariant, if it is restored before the method ends: `for i in range(len(self.items)): self.items[i] //= 2`, and then
+  `self.total = sum(self.items)`. Until now every round had to keep all invariants. The checker finds out which ones the rounds keep.
 - Proofs use that sorting is stable: `sorted(sorted(names), key=lambda n: weights[n])` has the same order as the rows `sorted([(weights[n], n) for n in names])`.
 - What `weights[name] = w`, `del weights[name]` or `hidden.add(name)` does to a comprehension that looks up names, and to the same rows when they are sorted:
   only the row of `name` changes. So a class that keeps its rows sorted with `insort` and `pop` can be compared with one that sorts them each time.

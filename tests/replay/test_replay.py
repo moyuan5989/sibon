@@ -123,8 +123,8 @@ def f(n: int) -> int:
          ("invariant preserved", "f(1)", "is false after 1 round with i = 1")]
 
 
-def test_the_invariant_of_self_at_the_head_of_a_loop() -> None:
-    """It has to hold there only if the loop changes the object."""
+def test_a_loop_can_break_an_invariant_of_self() -> None:
+    """It has to hold again at the end."""
     text = """\
 @dataclass(slots=True)
 class Range:
@@ -142,12 +142,13 @@ class Range:
         k = 0
         for i in range(3):
             k += i{change}
-        self.hi = 9
+        self.hi = {last}
         return k
 """
-    header = "from sibon import mutating\n"
-    assert failures(header + text.replace("{change}", ""), "Range.reset") == []
-    assert {kind for kind, _, _ in failures(header + text.replace("{change}", "\n            self.lo = 5"), "Range.reset")} == {"class invariant"}
+    text = "from sibon import mutating\n" + text
+    for change in ("", "\n            self.lo = 5"):
+        assert failures(text.replace("{change}", change).replace("{last}", "9"), "Range.reset") == []
+        assert {kind for kind, _, _ in failures(text.replace("{change}", change).replace("{last}", "4"), "Range.reset")} == {"class invariant"}
 
 
 def test_a_ghost_variable_keeps_its_value() -> None:

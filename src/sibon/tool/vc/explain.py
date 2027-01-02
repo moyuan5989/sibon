@@ -1,7 +1,6 @@
 """What the author of a proof wants to know about an open goal: which part of it is open, and what is known there."""
 from __future__ import annotations
 
-import ast
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
@@ -19,7 +18,7 @@ MOST = 12                                       # facts about one goal
 
 def explain(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
     """Add a view to the open goals that no counterexample explains."""
-    context = Context(src, typed, parts={r.function: frozenset(r.parts) for r in reports})
+    context = Context(src, typed, parts={r.function: frozenset(r.parts) for r in reports}, broken={r.function: r.broken for r in reports})
     result: list[Report] = []
     for report in reports:
         if any(o.example is None for o in report.open):
@@ -43,9 +42,8 @@ def _explained(context: Context, item: Obligations, report: Report, known: Mappi
     for (name, goal, n), answer in zip(asked, answers, strict=True):
         if answer != "proved":
             parts.setdefault(name, []).append(goal.parts[n][0])
-    loops = {(n.lineno, n.col_offset + 1) for n in ast.walk(context.functions[item.function].node) if isinstance(n, ast.For | ast.While)}
     views = {o.name: replace(_view(goals[o.name], tuple(parts.get(o.name, ())), known, numbers),
-                             in_loop=o.goal.kind == "class invariant" and (o.goal.span.line, o.goal.span.col) in loops)
+                             loops=tuple(sorted({at.line for at, name in report.broken if o.goal.kind == "class invariant" and name == o.goal.text})))
              for o in report.open if o.example is None}
 
     def relies(goal: Goal) -> tuple[Term, ...]:

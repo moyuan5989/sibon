@@ -101,21 +101,21 @@ def test_a_loop_that_breaks_an_invariant() -> None:
 class Shelf:
     def __init__(self) -> None:
         self.books: list[int] = []
-        self.count = 0
+        self.pages = 0
 
     @invariant
     def counted(self) -> bool:
-        return self.count == len(self.books)
+        return self.pages == sum(self.books)
 
     @mutating
-    def add(self, books: list[int]) -> None:
-        for book in books:
-            self.books.append(book)
-        self.count = len(self.books)
-""", "Shelf.add")
+    def count(self) -> None:
+        self.pages = 0
+        for pages in self.books:
+            self.pages += pages
+""", "Shelf.count")
     [goal] = report.open
-    assert goal.goal.text == "Shelf.counted" and goal.view is not None and goal.view.in_loop
-    assert "every round of this loop has to restore it" in proof_text(report)
+    assert goal.goal.text == "Shelf.counted" and goal.view is not None and len(goal.view.loops) == 1
+    assert f"the loop in line {goal.view.loops[0]} is not proved to keep it in every round" in proof_text(report)
 
 
 def test_nothing_is_explained_unless_somebody_asks() -> None:
