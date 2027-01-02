@@ -18,6 +18,7 @@
 - `[n for _, n in sorted((-len(n), n) for n in names)]` is known to be `sorted(names, key=lambda n: (-len(n), n))`.
 - `sorted(d) == sorted(e)` if the keys of two dictionaries, or the elements of two sets, are the same.
 - `time // width * width` as the name of a group: a goal that exhausts the solver is also tried without the meaning of products of two unknowns.
+- `[n for n in xs if len(n) == 5]` is known to be the same for `xs` and for `[n for n in xs if len(n) > 3]`.
 - If a list chosen by a condition has one element, only one place of the source satisfies the condition. So a group with a count can be dropped when its
   count comes to zero.
 - An `@invariant` can rely on the ones above it. One that divides by `self.width` needs no `self.width > 0 and ...` if another one says so before it.

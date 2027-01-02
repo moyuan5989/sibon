@@ -1,6 +1,6 @@
 # sibon: 2027
 """The same comprehension over the keys, the values and the items of a dictionary."""
-from sibon import SPEC, ensures
+from sibon import SPEC, ensures, requires
 
 
 def late(loans: dict[str, tuple[str, int]], day: int) -> list[str]:
@@ -61,3 +61,17 @@ def free(titles: dict[str, str], loans: dict[str, int], title: str) -> list[str]
     if SPEC:
         ensures(lambda r: r == sorted(b for b in titles if titles[b] == title and b not in loans))
     return sorted(b for b, name in titles.items() if name == title and b not in loans)
+
+
+def late_talks(talks: dict[str, int], hour: int, limit: int) -> dict[str, int]:
+    if SPEC:
+        requires(hour > limit)
+        ensures(lambda r: len([h for h in r.values() if h == hour]) == len([h for h in talks.values() if h == hour]))
+        ensures(lambda r: sum(h for h in r.values() if h > hour) == sum(h for h in talks.values() if h > hour))
+    return {name: h for name, h in talks.items() if h > limit}
+
+
+def long_names(names: list[str]) -> list[str]:
+    if SPEC:
+        ensures(lambda r: [n for n in r if len(n) == 5] == [n for n in names if len(n) == 5])
+    return [n for n in names if len(n) > 3]

@@ -53,6 +53,10 @@ class Choices:
                 self._cut(name, search)
         if not self.inside and not self.names[name]:
             self.names[name] = True
+            for other in [n for n, written in self.names.items() if written]:
+                self._again(name, other)
+                if other != name:
+                    self._again(other, name)
             for search in searches:
                 self._made(name, search)
 
@@ -90,6 +94,20 @@ class Choices:
         given = s if f.parts == (f.x,) and s.sort == whole.sort else self.image(s, f.x, TRUE, f.parts, whole.sort)
         theory.axiom(f"marks {name}", [s, *f.captured], and_((eq(whole, self._chosen(marks, given, self._origin(s))), eq(theory.length(whole), self._marked(marks, self._origin(s))))),
                      whole, late=True)
+
+    def _again(self, name: str, first: str) -> None:
+        """A comprehension over what `first` leaves of a list, `[x for x in s if p]`, if its own condition implies `p`."""
+        theory = self.theory
+        s, kept, p = self._function(first)
+        f = self.images[name]
+        if TRUE in (f.condition, p.condition) or p.parts != (p.x,) or kept.sort != s.sort or theory.functions[name][0][0] != s.sort:
+            return
+        captured = [var(f"d.{i}", c.sort) for i, c in enumerate(f.captured)]
+        item, i = theory.at(s, var("i", INT)), var("i", INT)
+        wanted = substitute(f.condition, {f.x: item, **dict(zip(f.captured, captured, strict=True))})
+        lost = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), wanted, not_(substitute(p.condition, {p.x: item})))), [(item,)])
+        whole = theory.call(name, kept, *captured)
+        theory.axiom(f"again {name} {first}", [s, *p.captured, *captured], or_((eq(whole, theory.call(name, s, *captured)), lost)), whole, late=True)
 
     def _origin(self, s: Term) -> Term:
         """A number for a list, the same for lists whose places belong together, such as a list and what a comprehension makes of all its elements.
