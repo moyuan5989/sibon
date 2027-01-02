@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, INT, Printer, Term, app, conjuncts, is_product, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, variables,
+    BOOL, INT, Printer, Term, app, conjuncts, eq, implies, is_product, not_, num, numbered, offset, quantify, rewrite, substitute, subterms, symbol,
+    uses, var, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 
@@ -71,6 +72,8 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     printer = _Printer()
     if not multiply:
         terms = [rewrite(t, _product) for t in terms]
+        if any(name.startswith("floor") for t in terms for name in uses(t).symbols):
+            terms = [*terms, *MULTIPLES]
     names = {len(axioms) + i: symbol(name) for i, name in named.items()}
     if marks is not None:
         return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, printer) \
@@ -101,6 +104,17 @@ def _unfolded_too(theory: Theory, fact: Term) -> Term:
 
     known.unfolded = visit(fact)
     return known.unfolded
+
+
+def _multiples() -> tuple[Term, ...]:
+    """What dividing a product gives. The product is only a name, so patterns can contain it."""
+    q, d = var("q", INT), var("d", INT)
+    product = Term(PRODUCT, (q, d), INT)
+    parts = (Term("floordiv", (product, d), INT), q), (Term("floormod", (product, d), INT), num(0))
+    return tuple(quantify("forall", [q, d], implies(not_(eq(d, num(0))), eq(part, value)), [(part,)]) for part, value in parts)
+
+
+MULTIPLES = _multiples()
 
 
 def _product(term: Term) -> Term | None:

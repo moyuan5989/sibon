@@ -415,7 +415,7 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
             fewer = (near, theory.about_fields(facts, claim)) if exhausted else ()
             again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
             if exhausted and len(settled := theory.before_changes(facts, claim)) < len(facts):
-                again.append((i, query(theory, settled, claim, axioms)))
+                again += [(i, query(theory, settled, claim, axioms)), (i, query(theory, settled, claim, axioms, answers[i], multiply=False))]
             if exhausted and len(own := [a for a in axioms if related(a.formula)]) < len(axioms):
                 again.append((i, query(theory, near, claim, own)))
             if exhausted and any(a.unfolds for a in axioms):

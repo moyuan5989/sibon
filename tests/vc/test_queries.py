@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.stages import deep_recursion
 from sibon.tool.types.check import check_types
 from sibon.tool.vc.module import Context
-from sibon.tool.vc.solver import query
+from sibon.tool.vc.solver import MULTIPLES, query
 from sibon.tool.vc.terms import BOOL, INT, Printer, Term, app, eq, not_, smt, subterms, symbol, value_of, var
 from sibon.tool.vc.theory import Axiom, Theory
 from sibon.tool.vc.verify import obligations
@@ -77,3 +78,13 @@ def test_a_query_does_not_depend_on_the_numbers_of_names() -> None:
         a, b = (app(f"n!{i}", (), INT) for i in numbers)
         return query(theory, [a <= b, b <= a + 1], eq(a, b), ())
     assert about(3, 7) == about(40, 2) != about(3, 3)
+
+
+def test_products_as_names() -> None:
+    """What a query without multiplication knows about `m * n` holds for it."""
+    q, d = var("q", INT), var("d", INT)
+    for rule in MULTIPLES:
+        divided, value = rule.args[0].args[1].args
+        for a, b in product(range(-4, 5), repeat=2):
+            if b:
+                assert rule.bound == (q, d) and (a * b // b if divided.op == "floordiv" else a * b % b) == (a if value == q else 0)

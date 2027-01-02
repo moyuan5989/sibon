@@ -212,3 +212,10 @@ def any_number_with_digits(n: int) -> str:
     if SPEC:
         requires(abs(n) < 10**4300)
     return str(n)
+
+
+def start(time: int, width: int) -> int:
+    if SPEC:
+        requires(width > 0 and time >= 0)
+        ensures(lambda r: 0 <= r <= time and r // width * width == r and r % width == 0)
+    return time // width * width

@@ -266,6 +266,7 @@ class Theory:
             near = and_(implies(and_((mul(num(q), d) <= n, n < mul(num(q + 1), d))), and_((eq(quotient, num(q)), eq(remainder, n - mul(num(q), d)))))
                         for q in (-1, 0, 1))
             self.axiom("division_near", [n, d], implies(zero < d, near), quotient, remainder, late=True)
+            self.axiom("division_sign", [n, d], implies(zero < d, eq(zero <= n, zero <= mul(quotient, d))), quotient, late=True)
         return self.call("floordiv", a, b), self.call("floormod", a, b)
 
     # --- operations on sequences and dictionaries --------------------------------------------------------------------------
