@@ -61,3 +61,16 @@ def in_order(xs: tuple[int, ...]) -> None:
     if SPEC:
         requires(all(xs[i] <= xs[j] for i in range(len(xs)) for j in range(i, len(xs))))
         ensures(sorted(xs) == list(xs))
+
+
+def powers(n: int) -> tuple[int, int]:
+    if SPEC:
+        requires(n >= 0)
+    return power(2, n), power(3, n)
+
+
+def in_kib(size: int) -> int:
+    if SPEC:
+        ensures(lambda r: r == size // 1024)
+        ensures(powers(3) == (8, 27))
+    return size // powers(10)[0]

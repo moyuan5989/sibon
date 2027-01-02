@@ -411,6 +411,14 @@ class Context:
             body = self._definition(fn, bound, guard, depth)
             if body is None:
                 break
+            cases = self.theory.datatypes.get(body.sort, ())
+            if not recursive and len(cases) == 1 and body.op == cases[0].name:
+                # A caller that needs one item of a tuple or one field of an object does not have to look at the others.
+                for (field, sort), part in zip(cases[0].fields, body.args, strict=True):
+                    item = app(field, (applied.term,), sort)
+                    formula = quantify("forall", variables_, implies(returns, eq(item, part)), [(item,)])
+                    found.append(Axiom(f"definition {name}", formula, (frozenset({field, applied.term.op}),)))
+                break
             add("definition", implies(returns, eq(applied.term, body)), recursive)
             if recursive:
                 add("folding", eq(applied.term, self.apply(name, args, depth - 1)), recursive)

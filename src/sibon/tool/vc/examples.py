@@ -22,7 +22,10 @@ _ARITHMETIC: Mapping[str, Callable[[Term, Term], Term]] = {
 
 def instances(theory: Theory, terms: Sequence[Term], axioms: Sequence[Axiom]) -> list[Term]:
     """What the definitions say about the calls in `terms` that have only literals as arguments."""
-    definitions = {a.formula.patterns[0][0].op: a.formula for a in axioms if a.label.startswith("definition ") and a.formula.bound}
+    definitions: dict[str, list[Term]] = {}
+    for axiom in axioms:
+        if axiom.label.startswith("definition ") and axiom.formula.bound:
+            definitions.setdefault(_called(axiom.formula).op, []).append(axiom.formula)
     if not definitions:
         return []
     evaluation = _Evaluation(theory, definitions)
@@ -49,8 +52,14 @@ def rows(theory: Theory, terms: Sequence[Term]) -> list[Term]:
     return found
 
 
+def _called(definition: Term) -> Term:
+    """The call that a definition is about. The items of a tuple and the fields of an object each have a definition."""
+    defined = definition.patterns[0][0]
+    return defined if defined.op.startswith("fn.") else defined.args[0]
+
+
 class _Evaluation:
-    def __init__(self, theory: Theory, definitions: Mapping[str, Term]) -> None:
+    def __init__(self, theory: Theory, definitions: Mapping[str, Sequence[Term]]) -> None:
         self.theory = theory
         self.definitions = definitions
         self.used: dict[Term, None] = {}
@@ -100,15 +109,19 @@ class _Evaluation:
         args = [self.value(a) for a in t.args]
         if len(self.used) >= MOST or not all(map(self.literal, args)):
             return t
-        formula = self.definitions[t.op]
         # A number is as good as the expression for it. The solver may not see that for anything larger.
         given = [new if new.sort in (INT, BOOL) else old for new, old in zip(args, t.args, strict=True)]
-        params = formula.patterns[0][0].args
-        instance = rewrite(substitute(formula.args[0], dict(zip(params, given, strict=True))), self._outermost)
-        self.used.setdefault(instance)
         call = Term(t.op, tuple(given), t.sort)
-        equation = instance.args[1] if instance.op == "=>" else instance
-        return self.value(equation.args[1]) if equation.op == "=" and equation.args[0] == call else call
+        parts: list[Term] = []
+        for formula in self.definitions[t.op]:
+            instance = rewrite(substitute(formula.args[0], dict(zip(_called(formula).args, given, strict=True))), self._outermost)
+            self.used.setdefault(instance)
+            equation = instance.args[1] if instance.op == "=>" else instance
+            if equation.op != "=" or call not in (equation.args[0], *equation.args[0].args[:1]):
+                return call
+            parts.append(self.value(equation.args[1]))
+        return parts[0] if _called(self.definitions[t.op][0]) == self.definitions[t.op][0].patterns[0][0] \
+            else Term(self.theory.datatypes[t.sort][0].name, tuple(parts), t.sort)
 
     def _outermost(self, t: Term) -> Term | None:
         """`f`, where a definition has the `f` that can be unfolded less often. They are equal."""
