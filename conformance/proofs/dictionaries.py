@@ -303,3 +303,13 @@ def days_with_talks(talks: dict[str, int]) -> list[int]:
         ensures(lambda r: r == sorted({day for day in talks.values() if day > 0}))
     days = {day: True for day in talks.values()}
     return [day for day in sorted(days) if day > 0]
+
+
+def visits_of(days: dict[int, list[str]], day: int) -> int:
+    """The value of `get` is a view of the dictionary."""
+    if SPEC:
+        ensures(lambda r: r == (len(days[day]) if day in days else 0))
+    n = 0
+    for _ in days.get(day, []):
+        n += 1
+    return n

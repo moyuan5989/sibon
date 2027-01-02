@@ -13,6 +13,7 @@
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
+- `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.
 - The variable of a `for` loop can be used again after an assignment: `for i in xs: ...`, then `i = ready.pop()`. This was error S126.

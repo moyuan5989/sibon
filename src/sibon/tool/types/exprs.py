@@ -1903,6 +1903,8 @@ class Expressions:
                                           f"an element of one")
         if func.attr in ("index", "count", "remove") and (name := self._without_equality(base)) is not None:
             self.report("S411", expr, f"`{name}` has an `__init__` and no equality, so `{func.attr}` would look for the same object")
+        if func.attr == "get" and (view := self._looked_up(expr, func.value, base)) is not None:
+            return self.infer(view)
         if method.copies and func.attr == "get" and not table.copy_is_safe(base):
             self._shares(expr, f"the result would be a second reference to a mutable value of `{show(base)}`; "
                                f"test `in` first and use the index form")
@@ -1921,6 +1923,20 @@ class Expressions:
         if func.attr == "sort" and not expr.keywords and isinstance(base, ListOf):
             self._require_ordered(expr, base.elem)
         return method.result
+
+    def _looked_up(self, expr: ast.Call, source: ast.expr, base: Ty) -> ast.expr | None:
+        """`d.get(k, [])` as `d[k] if k in d else []`, where the value can change: so it is a view of the dictionary."""
+        if not isinstance(base, (DictOf, MapView)) or isinstance(base, DictOf) and base.filling or table.copy_is_safe(base) or expr.keywords or len(expr.args) not in (1, 2):
+            return None
+        key, *rest = expr.args
+        other = rest[0] if rest else ast.Constant(None)
+        if not self.is_place(source) or not (is_empty(other) or is_none(other) or isinstance(other, ast.Name)) \
+                or any(isinstance(n, ast.Call) or n in self.meant for part in (source, key) for n in ast.walk(part)):
+            return None
+        made = ast.IfExp(ast.Compare(key, [ast.In()], [source]), ast.Subscript(source, key, ast.Load()), other)
+        placed(made, expr)
+        self.meant[expr] = made
+        return made
 
     def _own_method(self, expr: ast.Call, func: ast.Attribute, fn: Function, statement: bool) -> Ty:
         if fn.static:

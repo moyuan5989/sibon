@@ -347,6 +347,7 @@ There is no other builtin function or method. A call that can fail needs a proof
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
   Searches take an optional start and end. `splitlines` takes no argument.
 - `xs[::-1]` is a reversed copy; no other slice has a step.
+- `for x in d.get(k, []):` and `row = d.get(k, [])` read a list in `d` without a copy. To change it: `d.setdefault(k, []).append(x)` or `d[k].append(x)`.
 - `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`, `{**d, **({"n": 1} if c else {})}`. No stars in calls or targets.
 - f-string fields can have a literal format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:x}"`, `f"{name:>10.5}"`. No `!r`, no `=`.
 - Builtin exceptions to raise: ValueError, TypeError, KeyError, IndexError, LookupError, ZeroDivisionError,
