@@ -446,6 +446,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S506 | S | element taken out of its container by plain assignment | `xs.pop(i)`, `xs[i], xs[j] = xs[j], xs[i]` with plain indices, or `clone(xs[i])` |  |
 | S507 | S | name owns its value on one path and borrows it on another | use two names |  |
 | S508 | S | name bound to a temporary pair that refers to a mutable value | unpack it: `for k, v in d.items():` |  |
+| S509 | S | method changes its object without `@mutating` | put `@mutating` above the method; properties, invariants, ghost functions and special methods only read `self` | yes |
 | D301 | D | generators and `yield` | build and return a list or tuple |  |
 | D302 | D | nested function or class definition | define it at module top level |  |
 | D303 | D | map, filter, iter, next | use a comprehension or a for loop |  |

@@ -39,6 +39,8 @@ WITNESSES = {
     "S506": "def f(grid: Mut[list[list[int]]]) -> None:\n    grid[0] = grid[1]",
     "S507": "def f(xs: list[int], c: bool) -> int:\n    ys = [1] if c else xs\n    ys.append(1)\n    return 0",
     "S508": "def f(grid: Mut[list[list[int]]]) -> None:\n    for pair in enumerate(grid):\n        pair[1].append(1)",
+    "S509": "class Box:\n    def __init__(self) -> None:\n        self.size = 0\n\n    def grow(self) -> int:\n        self.size += 1\n        return 0\n\n\n"
+            "def f(xs: list[int]) -> int:\n    box = Box()\n    return box.grow() + box.size",
 }
 
 

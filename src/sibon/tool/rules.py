@@ -198,6 +198,8 @@ _ALL: tuple[Rule, ...] = (
          stage="borrow"),
     Rule("S508", "S", "name bound to a temporary pair that refers to a mutable value",
          "unpack it: `for k, v in d.items():`", stage="borrow"),
+    Rule("S509", "S", "method changes its object without `@mutating`", "put `@mutating` above the method; properties, invariants, ghost "
+         "functions and special methods only read `self`", autofix=True, stage="borrow"),
     # --- deferred ---------------------------------------------------------------------------------
     Rule("D301", "D", "generators and `yield`", "build and return a list or tuple"),
     Rule("D302", "D", "nested function or class definition", "define it at module top level"),

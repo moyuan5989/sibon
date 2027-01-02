@@ -11,7 +11,7 @@ from functools import cache, lru_cache, partial
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.lower import lower_module
-from sibon.tool.diag import Diagnostic, Fix
+from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.invariants import guesses, strongest, weakened
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.triage import Outcome, Task, proved_by_running, recursive_callees, refute, run_callers, screened, search_all
@@ -19,10 +19,12 @@ from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.suggest import Advice, Stages, Suggestion, infer, suggest
 from sibon.tool.surface import agree
 from sibon.tool.surface.blocks import contract_block, is_spec_block
+from sibon.tool.surface.fixes import ensure_import
 from sibon.tool.surface.link import FOUND, Packed, load_imports, packed, parts, unpacked
+from sibon.tool.surface.names import SPECIAL_METHODS
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import TypedModule, check_types
-from sibon.tool.types.symbols import Function
+from sibon.tool.types.symbols import Function, decorator_names
 from sibon.tool.types.ty import NONE, Record, Union
 from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.execute import Goal
@@ -67,8 +69,21 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
     if found:
         return found
     typed = check_types(linked)
-    found = list(typed.diagnostics) or check_borrows(linked, lower_module(linked, typed).values())[0]
+    found = list(typed.diagnostics) or check_borrows(linked, lower_module(linked, typed).values(), readers(linked, typed))[0]
     return [replace(d, message=linked.shown(d.message), fix=d.fix if d.fix is None or _writable(linked, d.fix) else None) for d in found]
+
+
+def readers(src: SourceFile, typed: TypedModule) -> dict[str, Fix | None]:
+    """The methods that only read their object although it can change, each with the edit that makes it `@mutating`, if it can be."""
+    found: dict[str, Fix | None] = {}
+    for name, fn in typed.module.written.items():
+        owner, marks = typed.module.records.get(name.rpartition(".")[0]), {*decorator_names(fn.node)}
+        if owner is not None and owner.mutable and fn.params and fn.params[0].mode == "ro" and "staticmethod" not in marks:
+            start = src.node_range(fn.node)[0]
+            edits = Edit(start, start, "@mutating\n" + " " * fn.node.col_offset), *ensure_import(src, typed.tree, "sibon", "mutating")
+            only_reads = marks & {"property", "invariant", "ghost", "lemma"} or fn.node.name in SPECIAL_METHODS
+            found[name] = None if only_reads else Fix(f"put `@mutating` above `{fn.node.name}`", edits)
+    return found
 
 
 def _writable(src: SourceFile, fix: Fix) -> bool:

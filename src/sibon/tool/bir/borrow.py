@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from sibon.tool.bir import ir
-from sibon.tool.diag import Diagnostic
+from sibon.tool.diag import Diagnostic, Fix
 from sibon.tool.source import SourceFile, Span
 
 type Overlap = Literal["no", "maybe", "yes"]
@@ -128,11 +128,14 @@ def join(states: Iterable[State | None]) -> State | None:
     return result
 
 
-def check_borrows(src: SourceFile, bodies: Iterable[ir.FunctionBody]) -> tuple[list[Diagnostic], list[Disjoint]]:
+def check_borrows(src: SourceFile, bodies: Iterable[ir.FunctionBody], methods: Mapping[str, Fix | None] | None = None) -> tuple[list[Diagnostic], list[Disjoint]]:
+    """`methods`: the methods that only read their object, each with the edit that lets it change the object, if it may."""
     diagnostics: list[Diagnostic] = []
     obligations: list[Disjoint] = []
     for body in bodies:
         checker = BorrowChecker(src)
+        if methods is not None and body.name in methods:
+            checker.reader = body.params[0].name, body.name.rpartition(".")[2], methods[body.name]
         checker.check(body)
         diagnostics += checker.diagnostics
         obligations += checker.obligations
@@ -146,6 +149,7 @@ class BorrowChecker:
         self.diagnostics: list[Diagnostic] = []
         self.obligations: list[Disjoint] = []
         self.silent = False
+        self.reader: tuple[str, str, Fix | None] | None = None      # `self`, the name of the method, and its edit
         self.state: State | None = {}
         self.loop_borrows: list[LoopBorrow] = []
         self.loops: list[_Loop] = []
@@ -163,9 +167,9 @@ class BorrowChecker:
 
     # --- reporting --------------------------------------------------------------------------------------
 
-    def report(self, code: str, span: Span, message: str) -> None:
+    def report(self, code: str, span: Span, message: str, fix: Fix | None = None) -> None:
         if not self.silent:
-            self.diagnostics.append(Diagnostic(code, span, message))
+            self.diagnostics.append(Diagnostic(code, span, message, fix))
 
     @contextmanager
     def quiet(self) -> Generator[None]:
@@ -226,6 +230,11 @@ class BorrowChecker:
         if status.owner is not None:
             self.report("S507", span, f"{name} is a value of its own on one path and a borrowed one on another, so it "
                                       f"cannot be changed or handed over; use two names")
+        elif self.reader is not None and place.root == self.reader[0]:
+            _, method, fix = self.reader
+            if not any(d.code == "S509" for d in self.diagnostics):     # once for each method
+                self.report("S509", span, f"`{method}` changes {name}, so it has to be `@mutating`" if fix is not None
+                            else f"`{method}` only reads {name}; make the change in a `@mutating` method", fix)
         elif any(v.root.startswith("@") for v in status.views):
             self.report("S505", span, f"{name} is read-only here: it belongs to the caller. Take a `Mut[...]` "
                                       f"parameter to change it")

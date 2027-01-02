@@ -35,6 +35,7 @@ from sibon.tool.bir.model import (
     DictValue, FunctionValue, Interpreter, ListValue, OutOfFuel, Raised, RecordValue, SetValue, Value, Violated,
 )
 from sibon.tool.source import SourceFile
+from sibon.tool.stages import readers
 from sibon.tool.surface.subset import check_source
 from sibon.tool.types.check import check_types
 from sibon.tool.types.symbols import Function, Module
@@ -60,7 +61,7 @@ def accept(text: str, without: frozenset[str] = frozenset()) -> Program | None:
     if typed.diagnostics:
         return None
     bodies = lower_module(src, typed)
-    if any(d.code not in without for d in check_borrows(src, bodies.values())[0]):
+    if any(d.code not in without for d in check_borrows(src, bodies.values(), readers(src, typed))[0]):
         return None
     return Program(typed.module, bodies, "S503" not in without)
 

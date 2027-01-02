@@ -8,6 +8,7 @@ import pytest
 from sibon.tool.bir import ir
 from sibon.tool.bir.borrow import Disjoint, check_borrows, overlap
 from sibon.tool.bir.lower import lower_module
+from sibon.tool.cli import fix_text
 from sibon.tool.rules import RULES
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check
@@ -117,6 +118,25 @@ GRID = "grid: Mut[list[list[int]]]"
 OWN = "xs: Own[list[int]]"
 
 # (code, rejected, accepted)
+SHELF = """\
+class Shelf:
+    def __init__(self) -> None:
+        self.books: list[str] = []
+        self.full = False
+
+    def _put(self, book: str) -> None:
+        self.books.append(book)
+
+    def add(self, book: str) -> None:
+        if book == "":
+            self.books.clear()
+        else:
+            self._put(book)
+        self.full = len(self.books) > 9
+
+    def size(self) -> int:
+        return len(self.books)
+"""
 PAIRS: list[tuple[str, str, str]] = [
     ("S501", "async " + f(OWN, "n = await keep(xs)", "return n + len(xs)"), "async " + f(OWN, "n = len(xs)", "m = await keep(xs)", "return n + m")),
     ("S503", "async " + f("xs: Mut[list[int]]", "await gather(add(xs, 1), add(xs, 2))", "return 0"),
@@ -205,6 +225,7 @@ PAIRS: list[tuple[str, str, str]] = [
      f(f"{GRID}, c: bool", "row = [1] if c else grid[0]", "return len(row)")),
     ("S508", f("d: dict[str, list[int]]", "n = 0", "for kv in d.items():", "    n += len(kv[1])", "return n"),
      f("d: dict[str, list[int]]", "n = 0", "for _, v in d.items():", "    n += len(v)", "return n")),
+    ("S509", SHELF, SHELF.replace("    def add", "    @mutating\n    def add").replace("    def _put", "    @mutating\n    def _put")),
 ]
 
 
@@ -292,3 +313,17 @@ def test_a_loop_that_follows_links(body: str) -> None:
     assert [d.code for d in check(SourceFile("t.py", text + after))] == []
     after = "    t.value = 1\n    return node.value\n"
     assert [d.code for d in check(SourceFile("t.py", text + after))] == ["S502"]
+
+
+def test_a_method_that_changes_its_object_becomes_mutating() -> None:
+    source = module(SHELF)
+    assert [d.message for d in check(source)] == ["`_put` changes `self`, so it has to be `@mutating`", "`add` changes `self`, so it has to be `@mutating`"]
+    fixed, applied = fix_text(source)
+    assert len(applied) == 2 and check(SourceFile("t.py", fixed)) == []
+    assert fixed == module(SHELF.replace("    def _put", "    @mutating\n    def _put").replace("    def add", "    @mutating\n    def add")).text
+
+
+def test_a_property_cannot_change_its_object() -> None:
+    text = SHELF.replace("    def size(self) -> int:\n        return len(self.books)", "    @property\n    def last(self) -> str:\n        return self.books.pop()")
+    (found,) = [d for d in check(module(text)) if d.fix is None]
+    assert found.code == "S509" and found.message.startswith("`last` only reads `self`")
