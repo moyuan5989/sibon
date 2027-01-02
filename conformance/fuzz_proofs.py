@@ -655,6 +655,7 @@ def _defects() -> dict[str, Callable[[], None]]:
             return original_unproved(context, only, wanted) if only is not None else set[tuple[str, str]]()
         original_evidence, original_unproved = verify.evidence, verify.unproved
         setattr(stages, "screened", screened)
+        setattr(stages, "_all_kept", lambda _: True)
         setattr(stages, "evidence", evidence)
         setattr(stages, "unproved", unproved)
 

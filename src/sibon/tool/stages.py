@@ -204,8 +204,13 @@ def _needed(path: str, key: _Key) -> tuple[tuple[Found, ...], frozenset[Found]]:
         except Unsupported:                                     # nobody knows what that function does with the objects
             break
         if more:
-            return (*found, *more), frozenset(broken)
+            return (*found, *more) if _all_kept(replace(src, found=(*found, *more))) else found, frozenset(broken)
     return found, frozenset(broken)
+
+
+def _all_kept(src: SourceFile) -> bool:
+    """Whether every invariant that was found has a proof, with all others. One without would only be another open goal."""
+    return all(_is_visible(o.goal) for r in _all_verified(src) for o in r.open)
 
 
 def _unbroken(guessed: Sequence[Found], broken: set[Found]) -> tuple[Found, ...]:
