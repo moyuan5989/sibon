@@ -397,7 +397,7 @@ def symbol(name: str) -> str:
 
 def numbered(name: str) -> bool:
     """Whether a query numbers a name by its first use."""
-    return "!" in name or name.partition(".")[0] in ("image", "function", "text")
+    return "!" in name or name.partition(".")[0] in ("image", "function", "text") or ".image." in name
 
 
 class Printer:

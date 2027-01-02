@@ -217,7 +217,10 @@ class _Printer(Printer):
         self.count = 0
 
     def name(self, name: str) -> str:
-        if name not in self.names and numbered(name):
+        helper, dot, owner = name.partition(".image.")
+        if name not in self.names and dot and helper:               # `from.image.3` belongs to `image.3`
+            self.names[name] = symbol(f"{helper}.{self.name(f'image.{owner}')}")
+        elif name not in self.names and numbered(name):
             self.count += 1
             kind, separator, _ = name.partition("!" if "!" in name else ".")
             self.names[name] = symbol(f"{kind}{separator}{self.count}")
