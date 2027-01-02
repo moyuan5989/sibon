@@ -28,11 +28,12 @@ class Status:
     owner: Literal["own", "mut"] | None = "own"
     views: frozenset[ir.Place] = frozenset()
     moved: Span | None = None           # where the value was handed over
-    broken: Span | None = None          # where a place that the name views was changed
+    broken: Span | None = None          # where a place that the name views was changed, so that it can refer to something else
+    old: Span | None = None             # where the object was changed to which the name still refers
 
     def join(self, other: Status) -> Status:
         return Status(self.owner or other.owner, self.views | other.views, self.moved or other.moved,
-                      self.broken or other.broken)
+                      self.broken or other.broken, self.old or other.old)
 
 
 OWNED = Status()
@@ -59,6 +60,13 @@ class Borrow:
 class LoopBorrow:
     places: tuple[ir.Place, ...]
     span: Span
+    element: ir.Place | None = None     # the one of this round, which can change itself
+
+    def allows(self, place: ir.Place, inside: bool) -> bool:
+        """Whether the loop goes on as before after this change."""
+        if (own := self.element) is not None and place.root == own.root and place.path[:len(own.path)] == own.path:
+            return inside or len(place.path) > len(own.path)
+        return not any(overlap(place, p) != "no" for p in self.places)
 
 
 @dataclass
@@ -202,25 +210,36 @@ class BorrowChecker:
         if status.moved is not None:
             self.report("S501", span, f"{name} was handed over on line {status.moved.line}; use a copy, or give the "
                                       f"name a new value first")
-        elif status.broken is not None:
-            self.report("S502", span, f"{name} refers to part of a value that was changed on line {status.broken.line}; "
+        elif (changed := status.broken or status.old) is not None:
+            self.report("S502", span, f"{name} refers to part of a value that was changed on line {changed.line}; "
                                       f"read it again, or finish using it before the change")
         else:
             return True
         self.set(place.root, OWNED)             # one report per mistake
         return False
 
-    def write(self, place: ir.Place, span: Span, what: str) -> None:
-        """A change, move or rebinding of an owner's place."""
+    def write(self, place: ir.Place, span: Span, what: str, inside: bool = False) -> None:
+        """A move or rebinding of an owner's place, or a change `inside` the object there.
+
+        Names for the objects around what changes still refer to them, and so do those for an object that changes itself. Names
+        for something in it can refer to what it no longer has.
+        """
         for borrow in self.loop_borrows:
-            if any(overlap(place, p) != "no" for p in borrow.places):
+            if not borrow.allows(place, inside):
                 self.report("S502", span, f"{_shown(place.root)} is {what} while the loop on line {borrow.span.line} "
                                           f"iterates over it; iterate over a copy such as `tuple(...)`")
                 break
         assert self.state is not None
         for name, status in self.state.items():
-            if status.broken is None and any(overlap(place, v) != "no" for v in status.views):
-                self.set(name, replace(status, broken=span))
+            if status.broken is None and (reached := [v for v in status.views if overlap(place, v) != "no"]):
+                refers = all(not v.open and len(v.path) < len(place.path) + inside for v in reached)
+                self.set(name, replace(status, old=span) if refers else replace(status, broken=span))
+
+    def again(self, name: str, place: ir.Place) -> None:
+        """A name is read again. That is what it refers to if this is its only place, and if the place is not one of a name that is old."""
+        status, root = self.status(name), self.status(place.root)
+        if status.owner is None and status.views <= {_forget_indices(p) for p in self.resolve(place)} and root.broken is root.old is root.moved is None:
+            self.set(name, replace(status, old=None))
 
     def writable(self, place: ir.Place, span: Span) -> bool:
         status = self.status(place.root)
@@ -239,8 +258,8 @@ class BorrowChecker:
             self.report("S505", span, f"{name} is read-only here: it belongs to the caller. Take a `Mut[...]` "
                                       f"parameter to change it")
         else:
-            self.report("S505", span, f"{name} is a read-only view; make the change through the full path from the "
-                                      f"variable that owns it")
+            self.report("S505", span, f"{name} can refer to more than one object here, so it is read-only; make the change through the full "
+                                      f"path from the variable that owns it")
         return False
 
     def consumable(self, use: ir.Use, span: Span) -> bool:
@@ -261,8 +280,8 @@ class BorrowChecker:
 
     # --- operands -----------------------------------------------------------------------------------------
 
-    def activate(self, args: Sequence[ir.Arg], span: Span) -> None:
-        """Read all operands, then start their borrows and moves together."""
+    def activate(self, args: Sequence[ir.Arg], span: Span, replaced: bool = False) -> None:
+        """Read all operands, then start their borrows and moves together. `replaced`: what changes gets another object."""
         borrows: list[Borrow] = []
         for arg in args:
             self.operand(arg, span, borrows)
@@ -273,7 +292,7 @@ class BorrowChecker:
             if borrow.kind == "ro":
                 continue
             for place in borrow.places:
-                self.write(place, borrow.span, "changed" if borrow.kind == "mut" else "handed over")
+                self.write(place, borrow.span, "changed" if borrow.kind == "mut" else "handed over", borrow.kind == "mut" and not replaced)
                 if borrow.kind == "move":
                     self.set(place.root, Status(None, moved=borrow.span))
 
@@ -359,7 +378,7 @@ class BorrowChecker:
             return OWNED
         status = self.status(arg.place.root)
         if arg.mode == "take" and arg.place.root.startswith("%") and not arg.place.path \
-                and status.moved is None and status.broken is None:
+                and status.moved is status.broken is status.old is None:
             return status              # the temporary is not used again, so the name takes its place
         borrowed = arg.mode == "ro" or (arg.mode == "take" and not self.is_owned_name(arg.place))
         places = frozenset(_forget_indices(p) for p in self.resolve(arg.place))
@@ -427,11 +446,16 @@ class BorrowChecker:
             case ir.Probe(place, _, span):
                 if self.tracked(place.root):
                     self.read(place, span)
+            case ir.Reached(name, _, span):
+                if self.tracked(name):
+                    self.read(ir.Place(name), span)
+            case ir.Again(name, place):
+                self.again(name, place)
             case ir.Store(place, arg, _, span):
-                self.activate((ir.Use(place, "mut", span), arg), span)
+                self.activate((ir.Use(place, "mut", span), arg), span, replaced=True)
             case ir.Swap(first, second, span):
                 for place in (first, second):
-                    self.activate((ir.Use(place, "mut", span),), span)
+                    self.activate((ir.Use(place, "mut", span),), span, replaced=True)
             case ir.If(condition, then, orelse, span):
                 self.activate((condition,), span)
                 before = self.state
@@ -442,7 +466,7 @@ class BorrowChecker:
             case ir.While():
                 self.while_loop(stmt)
             case ir.For(target, source, ghost, body, span):
-                self.iterate(target, source, lambda: self.loop_body(ghost, body), span)
+                self.iterate(target, source, lambda: self.loop_body(ghost, body), span, stmt.element)
             case ir.Match():
                 self.match(stmt)
             case ir.Try():
@@ -520,12 +544,13 @@ class BorrowChecker:
 
     # --- loops --------------------------------------------------------------------------------------------
 
-    def iterate(self, target: ir.Target, source: ir.Iterator, body: Callable[[], None], span: Span) -> None:
+    def iterate(self, target: ir.Target, source: ir.Iterator, body: Callable[[], None], span: Span,
+                element: ir.Element | None = None) -> None:
         borrows: list[Borrow] = []
         for arg in ir.operands(source):
             self.operand(arg, span, borrows)
         elements = self.elements(source)
-        self.loop_borrows = [*self.loop_borrows, LoopBorrow(tuple(p for b in borrows for p in b.places), span)]
+        self.loop_borrows = [*self.loop_borrows, LoopBorrow(tuple(p for b in borrows for p in b.places), span, None if element is None else element.place)]
 
         def once() -> None:
             self.bind_target(target, elements, span)

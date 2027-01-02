@@ -24,8 +24,9 @@ from sibon.tool.types.ty import (
 )
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
+from sibon.tool.vc.elements import Elements
 from sibon.tool.vc.history import History, handed_on, mentions
-from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, path_condition, repeating, writes
+from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, common_place, path_condition, repeating, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
     FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
@@ -428,12 +429,13 @@ class Executor:
 
     def check_subscript(self, value: Val, index: Val, asserts: bool, span: Span) -> None:
         """The obligation of `value[index]`."""
-        text = self.context.source(span)
+        error = "IndexError" if self.mapping(value) is None else "KeyError"
+        self.succeeds(self.has_element(value, index), error, asserts, span, self.context.source(span))
+
+    def has_element(self, value: Val, index: Val) -> Term:
         table = self.mapping(value)
-        if table is not None:
-            self.succeeds(self.theory.on("has", table.term, self.key(table, index)), "KeyError", asserts, span, text)
-        else:
-            self.succeeds(self.in_range(value, self.values.coerce(index, INT).term), "IndexError", asserts, span, text)
+        return self.in_range(value, self.values.coerce(index, INT).term) if table is None else \
+            self.theory.on("has", table.term, self.key(table, index))
 
     def location(self, value: Val, index: Val) -> Term:
         """The key, or the index counted from the start. Two subscripts reach the same element if theirs are equal."""
@@ -471,6 +473,15 @@ class Executor:
             if isinstance(projection, ir.At) and not (stored and i == len(place.path) - 1 and self.mapping(value) is not None):
                 assert projection.index is not None
                 self.check_subscript(value, self.value(projection.index), asserts, span)
+            value = self.project(value, projection)
+
+    def reached(self, place: ir.Place) -> None:
+        """A name still refers to this place, so its subscripts have their elements."""
+        value = self.root(place.root)
+        for projection in place.path:
+            if isinstance(projection, ir.At):
+                assert projection.index is not None
+                self.assume(self.has_element(value, self.value(projection.index)))
             value = self.project(value, projection)
 
     def update(self, place: ir.Place, new: Val) -> None:
@@ -2074,6 +2085,10 @@ class Executor:
                 self.bind_target(targets, self.value(arg))
             case ir.Probe(place, asserts, span):
                 self.check_place(place, asserts, span)
+            case ir.Reached(_, place):
+                self.reached(place)
+            case ir.Again(name, place):
+                self.store(name, self.load(place))
             case ir.Store(place, arg, asserts, span):
                 new = self.value(arg)
                 self.check_place(place, asserts, span, stored=True)
@@ -2138,17 +2153,36 @@ class Executor:
 
     # --- loops ----------------------------------------------------------------------------------------------------------------------
 
-    def forget(self, names: set[str]) -> None:
-        """Replace the variables that a loop changes by unknown values of their declared types."""
+    def forget(self, names: set[str], done: Collection[Write]) -> None:
+        """Replace the variables that a loop changes, or the parts that it changes, by unknown values of their declared types."""
         declared = self.context.local_types(self.function)
         live = [n for n in sorted(names) if n in self.now.env]
         state = self.now
-        self.state = state.without(live)
+        parts = {n: path for n in live if (path := common_place([w for w in done if w.name == n], names)) and self.is_there(n, path)}
+        self.state = state.without(n for n in live if n not in parts)
         for name in live:
-            if name in declared:
+            if name in parts:
+                part = self.unknown(name, self.load(ir.Place(name, parts[name])).ty)
+                value = self.named(name, self.replaced(self.root(name), parts[name], part))
+                self.state = self.now.bind(name, value)
+            elif name in declared:
                 value = self.unknown(name, declared[name])
                 self.assume(*(self.context.refinements.of_annotation(a, value) for a in self.refined.get(name, ())))
                 self.state = self.now.bind(name, value)
+            elif name.startswith("%") and isinstance(own := state.env[name], Val):           # a temporary with the elements of a loop
+                value = self.unknown(name, own.ty)
+                self.state = self.now.bind(name, value)
+
+    def is_there(self, name: str, path: Sequence[ir.Projection]) -> bool:
+        """Whether the facts say that a place exists. It is a part of a collection, and not only of an object."""
+        value, found = self.root(name), False
+        for step in path:
+            if isinstance(step, ir.At) and step.index is not None:
+                found = True
+                if isinstance(value.ty, Union) or not {*conjuncts(self.has_element(value, self.value(step.index)))} <= {*self.now.facts}:
+                    return False
+            value = self.project(value, step)
+        return found
 
     def kept(self, loop: ir.While | ir.For, changed: Iterable[str]) -> dict[str, tuple[Val, frozenset[str]]]:
         """The objects of which a loop changes only a part: what they are before it, and the fields that it leaves alone."""
@@ -2228,7 +2262,9 @@ class Executor:
             self.intact_owner(span)
         for invariant in invariants:
             self.establish("invariant on entry", invariant, at(self.now, "entry").env)
-        self.forget(changed)
+        self.forget(changed, [*writes((rounds,))])
+        for view in stmt.views:
+            self.state = self.now.bind(view.name, self.load(view.place))
         self.assume(*(self.same(old, self.root(n), names) for n, (old, names) in kept.items()))
         self.assume(*(claim() for claim in filled))
         self.interleave(entry.env, (n for n, h in self.context.histories(self.function).items() if h.owner in passed))
@@ -2248,7 +2284,7 @@ class Executor:
         leaving += [e.state.knowing(earlier) for e in exits if e.kind == "break"]
         self.sinks[-1].extend(replace(e, state=e.state.knowing(earlier)) for e in exits if e.kind in ("return", "raise"))
         for end in ends:
-            self.state = at(end, "end")
+            self.state = at(end.knowing(earlier) if isinstance(stmt, ir.For) and stmt.element is not None else end, "end")
             if changes_owner:
                 self.intact_owner(span)
             for name, (old, names) in kept.items():
@@ -2310,26 +2346,44 @@ class Executor:
         before = self.context.counter
         known: set[Term] = set()
         outer = self.now.env.get(stmt.done)
+        collection = self.load(stmt.element.of) if stmt.element is not None else None
         whole: Ty | None = TupleOf(same.ty) if same.term == x else None         # the type of `done(...)`, if it can be expressed
         if isinstance(stmt.source, ir.Elements) and raw.sort == TEXT:
             whole = STR
+
+        own: Elements | None = None
+        head = self.now
+
+        def sequence(state: State) -> Term:
+            if stmt.element is None:
+                return raw
+            with self.aside(state, pure=True):
+                return self.view(stmt.source).whole()                           # its elements can be others now
 
         def consumed(state: State, n: Term) -> State:
             """With the meaning of `done(...)` and of the counter after `n` rounds."""
             if stmt.counter is not None:
                 item = view.item(n)
                 state = state.bind(stmt.counter, item if item.ty == INT else self.values.component(item, 0))
-            return state.bind(stmt.done, Val(self.theory.take(raw, n), whole)) if whole is not None else state.without((stmt.done,))
+            if whole is None:
+                return state.without((stmt.done,))
+            return state.bind(stmt.done, Val(self.theory.take(sequence(state), n), whole))
 
         def at(state: State, point: str) -> State:
+            nonlocal own, head
             if point == "entry":
                 return consumed(state, num(0))
             if point == "head":
+                if stmt.element is not None and collection is not None:
+                    own = self.elements(collection, self.load(stmt.element.of), k)
+                    head = state = state.knowing(*own.untouched())
                 return consumed(state.knowing(num(0) <= k, k <= view.count), k)
+            if own is not None:
+                state = state.knowing(*own.ended(sequence(head), sequence(state)))
             return consumed(state, k + 1)
 
         def round_() -> State | None:
-            head = self.now
+            start = self.now
             self.assume(k < view.count, self.theory.step(raw, k))
             item = view.item(k)
             self.assume(self.context.refinements.of_type(item))
@@ -2337,33 +2391,64 @@ class Executor:
             if (columns := self.theory.columns_of(raw)) is not None:
                 self.assume(*(self.theory.step(c, k) for c in (*columns[1:], self.theory.paired(*columns[1:])) if c != raw))
             self.bind_target(stmt.target, item)
+            if (own := stmt.element) is not None and collection is not None:
+                table = self.mapping(collection)
+                self.store(own.at, Val(k, INT) if table is None else self.view_of(self.values.columns(table)[0]).item(k))
+                self.store(own.name, self.load(own.place))
             known.update(self.now.facts)
             self.block(proof)
             self.block(stmt.body)
-            return consumed(head.knowing(eq(k, view.count)), view.count)
+            return consumed(start.knowing(eq(k, view.count)), view.count)
 
         def completed(ends: Sequence[State]) -> tuple[Term, Term]:
             if not ends:
                 return eq(k, num(0)), eq(view.count, num(0))
-            learned = or_(and_(self.lasting([f for f in end.facts if f not in known], before)) for end in ends)
-            return self.for_rounds(k, k, learned), self.for_rounds(k, view.count, learned)
+            if own is None or stmt.element is None:
+                learned = or_(and_(self.lasting(end.facts, known, before)) for end in ends)
+                return self.for_rounds(k, k, learned), self.for_rounds(k, view.count, learned)
+            found: list[Term] = []
+            for end in ends:
+                with self.aside(end, pure=True):
+                    new = self.load(stmt.element.place).term
+                found.append(and_(self.lasting(end.facts, known, before, (own, new))))
+            learned = or_(found)
+            said = own.rounds(learned)
+            return self.for_rounds(k, k, said), and_((self.for_rounds(k, view.count, said), *own.by_key(learned)))
 
         self.loop(stmt, invariants, round_, at, completed)
         if self.state is not None:
             self.state = self.state.without((stmt.done,)) if outer is None else self.state.bind(stmt.done, outer)
 
-    def lasting(self, facts: Sequence[Term], before: int) -> Iterator[Term]:
-        """The facts about values that are older than the constant with the number `before`, without what follows from others."""
+    def elements(self, before: Val, now: Val, k: Term) -> Elements:
+        table = self.mapping(before)
+        if table is None:
+            return Elements(self.theory, self.indexable(before).term, self.indexable(now).term, k, None)
+        return Elements(self.theory, before.term, now.term, k, self.values.columns(table)[0].term)
+
+    def lasting(self, facts: Sequence[Term], known: Collection[Term], before: int, own: tuple[Elements, Term] | None = None) -> Iterator[Term]:
+        """The facts about values that are older than the constant with the number `before`, without what follows from others.
+
+        `own`: the elements that the loop changes, and the one of this round at its end.
+        """
+        def is_old(term: Term) -> bool:
+            return all((number_of(t) or 0) <= before for t in subterms([term]))
+
         meaning: dict[Term, Term] = {}
+        others: list[Term] = []
         for fact in facts:
+            if fact in known:
+                continue
             if fact in self.context.definitions:
                 meaning[fact.args[0]] = substitute(fact.args[1], meaning)
                 continue
             if fact in self.context.implied:
                 continue
-            fact = substitute(fact, meaning)
-            if all((number_of(t) or 0) <= before for t in subterms([fact])):
-                yield fact
+            others.append(fact)
+        told: Callable[[Term], Term] = partial(substitute, mapping=meaning)
+        if own is not None:
+            new, told = own[0].becomes(own[1], meaning, is_old)
+            yield from new
+        yield from (f for f in map(told, others) if f != TRUE and is_old(f))
 
     def for_rounds(self, k: Term, count: Term, learned: Term) -> Term:
         """What was learned in round `k` of a loop, for each of the first `count` rounds."""

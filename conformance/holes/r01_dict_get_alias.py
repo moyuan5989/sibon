@@ -2,9 +2,9 @@
 # id: R1
 # title: the result of `dict.get` is a second reference to a mutable value
 # cause: non-name-reference
-# stage: types
-# expect: S425
-# fix: `dict.get` needs immutable values
+# stage: borrow
+# expect: S507
+# fix: the result of `dict.get` is a view where there is an entry
 # run: main()
 # cpython: 2
 # model: 1

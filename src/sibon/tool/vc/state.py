@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import takewhile
 
 from sibon.tool.bir import ir
 from sibon.tool.source import Span
@@ -137,6 +138,7 @@ class Write:
     call: tuple[str, int] | None = None
     inside: bool = False
     heap: bool = False
+    within: ir.Place | None = None      # a place that is there before and after, and outside of which nothing changes
 
 
 def assigned(block: ir.Block) -> set[str]:
@@ -154,10 +156,12 @@ def writes(block: ir.Block) -> Iterator[Write]:
                 yield from _changed(value)
             case ir.Unpack(targets):
                 yield from map(Write, bound(targets))
+            case ir.Again(name):
+                yield Write(name)
             case ir.Store(place):
-                yield _write(place)
+                yield replace(_write(place), within=_holder(place))
             case ir.Swap(first, second):
-                yield from (_write(first), _write(second))
+                yield from (replace(_write(p), within=_holder(p)) for p in (first, second))
             case ir.If(_, then, orelse):
                 yield from writes((*then, *orelse))
             case ir.While(test, _, ghost, body):
@@ -165,7 +169,7 @@ def writes(block: ir.Block) -> Iterator[Write]:
                 yield from map(Write, proof_names(ghost))
             case ir.For(target, _, ghost, body):
                 yield from writes(body)
-                yield from map(Write, bound(target) | proof_names(ghost))
+                yield from map(Write, bound(target) | proof_names(ghost) | ({stmt.element.at} if stmt.element is not None else set()))
             case ir.Match(_, cases):
                 for case in cases:
                     yield from map(Write, captured(case.pattern))
@@ -240,8 +244,28 @@ def _write(place: ir.Place, call: tuple[str, int] | None = None) -> Write:
     first = place.path[0] if place.path else None
     within = place.path[isinstance(first, ir.Field):]
     inside = bool(within) and isinstance(within[0], ir.At) and not place.open
-    return Write(place.root, first.name, inside=inside) if isinstance(first, ir.Field) else \
-        Write(place.root, call=call if first is None else None, inside=inside)
+    return Write(place.root, first.name, inside=inside, within=place) if isinstance(first, ir.Field) else \
+        Write(place.root, call=call if first is None else None, inside=inside, within=place)
+
+
+def _holder(place: ir.Place) -> ir.Place:
+    """The object that holds a place. An assignment can make a new entry of a dictionary."""
+    return replace(place, path=place.path[:-1])
+
+
+def common_place(own: Sequence[Write], changed: Collection[str]) -> tuple[ir.Projection, ...]:
+    """The path to the part of a variable in which all changes of a loop are. `changed`: what the loop changes."""
+    paths: list[tuple[ir.Projection, ...]] = []
+    for write in own:
+        if write.within is None or write.within.open:
+            return ()
+        steps = takewhile(lambda p: not (isinstance(p, ir.At) and not _is_fixed(p.index, changed)), write.within.path)
+        paths.append(tuple(steps))
+    return tuple(steps[0] for steps in takewhile(lambda steps: len({*steps}) == 1, zip(*paths, strict=False)))
+
+
+def _is_fixed(index: ir.Arg | None, changed: Collection[str]) -> bool:
+    return isinstance(index, (ir.Const, ir.Global)) or isinstance(index, ir.Use) and index.place.root not in changed
 
 
 def _changed(value: ir.Value) -> Iterator[Write]:

@@ -324,10 +324,14 @@ Python does not keep the type arguments of an object, so `Stack[int] | Stack[str
 Every mutable value has one owner. This is what makes a proof about values true for Python's references.
 
 - `ys = xs` hands the list over. After that, `xs` cannot be used. `ys = clone(xs)` makes a second list.
-- `row = grid[i]`, loop variables and parameters without `Mut` or `Own` are views: they can be read, but not changed,
-  stored or returned.
-- An element is changed through its full path: `grid[i].append(x)`.
-- A container cannot be changed while a loop goes over it or a view of it is in use. Loop over `tuple(xs)` instead.
+- `row = grid[i]`, `row = d.setdefault(k, [])` and the variable of `for row in grid:` are names for a part. `row.append(x)` changes
+  the part where it is, if the function may change `grid`. A part cannot be stored elsewhere or returned.
+- A parameter without `Mut` or `Own` belongs to the caller. It can be read, but not changed, stored or returned.
+- After `grid.pop()`, `grid[i] = []` or `del d[k]`, a name for a part may refer to something that the container no longer has. It
+  cannot be used until it is assigned again.
+- A name that is assigned on two paths, as in `if c: row = grid[1]`, can only be read where the paths have met. The same holds for
+  the variables of `zip`. Change the element through its full path: `grid[i].append(x)`.
+- A loop can change the elements that it goes over, but not add or remove any. Loop over `tuple(xs)` for that.
 - One call cannot get the same value twice if it changes one of them.
 
 ## Statements and expressions
@@ -347,7 +351,7 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
   but not before a function or method of the program, which could put another object there.
 - `a, b = parts` also unpacks a list, a text or a `tuple[T, ...]` of immutable parts. That there are as many parts as names has to be
   proved, or `ValueError` handled.
-- `d.setdefault(k, []).append(x)` changes the list in the dictionary. In general a method cannot return a reference to
+- `d.setdefault(k, []).append(x)` and `row = d.setdefault(k, [])` refer to the list in the dictionary. In general a method cannot return a reference to
   a part of an object.
 - The value that `for`, `except` or `case` gives a name ends with the block. The name can be used again after an assignment.
 - Stars can stand in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. Like `xs.copy()` they require immutable elements.

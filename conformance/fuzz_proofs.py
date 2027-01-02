@@ -6,7 +6,7 @@ A failure is a function that the verifier accepts and that breaks its contract, 
 fails an `assert`, an invariant or a precondition, or does not end in CPython. If some goals of a function are not
 proved, its runs may fail, but not at a goal that is proved. It is also a failure if the solver is asked something else
 about the function when the rest of its module is verified too. `--generate` takes programs without contracts from another
-generator: a proof then says that a function ends without an exception. `--infer` takes away what the changed function
+generator: a proof then says that a function ends without an exception. Those of "views" also claim something, which can be wrong. `--infer` takes away what the changed function
 ensures and the clauses of its loops, and lets the checker look for the ones that it needs. `--trust` marks functions that the changed one
 calls as trusted: the proof must then hold for everything that their contracts allow. Programs of the generators
 "ownership" and "names" only call functions with mutable parameters, which cannot be trusted. `--defect` breaks the
@@ -33,6 +33,7 @@ from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from sibon.tool.bir import ir  # noqa: E402
 from sibon.tool.replay.failure import Claim, Failure  # noqa: E402
 from sibon.tool.replay.instrument import FUNCTIONS  # noqa: E402
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped  # noqa: E402
@@ -53,9 +54,11 @@ import families  # noqa: E402
 import flow  # noqa: E402
 import names  # noqa: E402
 import programs  # noqa: E402
+import views  # noqa: E402
 from fuzz_types import change_arguments, change_pattern  # noqa: E402
 
-GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program, "families": families.program}
+GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program, "families": families.program,
+              "views": views.one}
 PROOFS = sorted((Path(__file__).parent / "proofs").glob("*.py"))
 RUNS = 150
 STEPS, FEW_STEPS = 1_000_000, 10_000            # of a run that should end, and of one that may not
@@ -336,8 +339,12 @@ def generated(kind: str, rng: random.Random) -> tuple[str, str]:
     """A function of a program without contracts."""
     for _ in range(100):
         text = GENERATORS[kind](rng)
-        if not check(SourceFile("program.py", text)):
+        if check(SourceFile("program.py", text)):
+            continue
+        if kind != "views":
             return rng.choice(functions_of(ast.parse(text)))[0], text
+        if (claimed := views.claim(text, rng)) is not None:
+            return "claimed", claimed
     return "", ""
 
 
@@ -621,10 +628,17 @@ def _defects() -> dict[str, Callable[[], None]]:
         context.restart = restart
 
     def rounds_share_variables() -> None:
-        def lasting(self: Any, facts: Any, before: int) -> Any:
-            return original_lasting(self, facts, sys.maxsize)
+        def lasting(self: Any, facts: Any, known: Any, before: int, *own: Any) -> Any:
+            return original_lasting(self, facts, known, sys.maxsize, *own)
         original_lasting = executor.lasting
         executor.lasting = lasting
+
+    def names_keep_old_values() -> None:
+        def statement(self: Any, stmt: Any) -> None:
+            if not isinstance(stmt, ir.Again):
+                original_statement(self, stmt)
+        original_statement = executor._statement
+        executor._statement = statement
 
     def methods_keep_invariants() -> None:
         path = next(p for p in PROOFS if p.stem == "stores")
@@ -647,7 +661,7 @@ def _defects() -> dict[str, Callable[[], None]]:
     return {f.__name__: f for f in (loops_change_nothing, no_index_check, no_key_check, no_termination,
                                     procedures_change_nothing, first_exception_wins, finally_runs_once,
                                     trusted_bodies_are_known, callee_never_raises, facts_of_other_functions,
-                                    rounds_share_variables, methods_keep_invariants)}
+                                    rounds_share_variables, names_keep_old_values, methods_keep_invariants)}
 
 
 DEFECTS = _defects()

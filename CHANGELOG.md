@@ -15,6 +15,10 @@
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
 - `sibon test` and the search for counterexamples no longer call a function with a `grid` whose rows are the same list, which no caller can pass.
 - What `xs[i], xs[j] = xs[j], xs[i]` raises for mutable elements can be caught: `try: ... except KeyError:`.
+- A name for a part can change it: `rows = self.rooms[room]`, then `rows.append(x)`. Also `rows = d.setdefault(k, [])` and the variable of a
+  loop, as in `for item in items: item.paid = True`. This was error S505.
+- What a loop does to each element is known without an invariant, if the new value can be said in terms of the old one: after
+  `for row in grid: row.append(1)`, `grid[i] == old(grid)[i] + [1]`. What a loop does not change in a container is known to stay.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.

@@ -23,7 +23,8 @@ def fuzz(script: str, *options: str) -> tuple[int, str, dict[str, int]]:
 
 
 @pytest.mark.parametrize("command", [("fuzz_types.py",), ("fuzz_values.py",), ("fuzz_values.py", "--generate", "ownership"),
-                                     ("fuzz_values.py", "--generate", "names"), ("fuzz_values.py", "--generate", "flow")])
+                                     ("fuzz_values.py", "--generate", "names"), ("fuzz_values.py", "--generate", "flow"),
+                                     ("fuzz_values.py", "--generate", "views")])
 def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None:
     code, output, counts = fuzz(*command, "--programs", "1500")
     assert code == 0, output
@@ -32,7 +33,7 @@ def test_accepted_programs_behave_as_specified(command: tuple[str, ...]) -> None
 
 @pytest.mark.parametrize("options", [("--programs", "2500"), ("--generate", "ownership", "--programs", "300"),
                                      ("--generate", "names", "--programs", "60"), ("--generate", "flow", "--programs", "600"),
-                                     ("--generate", "families", "--programs", "120"),
+                                     ("--generate", "families", "--programs", "120"), ("--generate", "views", "--programs", "200"),
                                      ("--trust", "--generate", "flow", "--programs", "1000"),
                                      ("--deep", "--programs", "1500"), ("--deep", "--generate", "flow", "--programs", "600"),
                                      ("--objects", "--programs", "40", "--seconds", "300"), ("--infer", "--programs", "1000"), ("--infer", "--generate", "flow", "--programs", "400")])
@@ -48,7 +49,7 @@ SHOWN_BY = {
     "loops_change_nothing": "loops", "no_index_check": "sequences", "no_key_check": "dictionaries", "no_termination": "integers",
     "procedures_change_nothing": "constructors", "first_exception_wins": "records", "finally_runs_once": "records",
     "trusted_bodies_are_known": "integers", "callee_never_raises": "records", "methods_keep_invariants": "stores",
-    "facts_of_other_functions": "same_names", "rounds_share_variables": "rounds",
+    "facts_of_other_functions": "same_names", "rounds_share_variables": "rounds", "names_keep_old_values": "part_names",
 }
 
 

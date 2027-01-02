@@ -593,11 +593,15 @@ class Checker(Expressions):
     def _by_default(self, stmt: ast.stmt) -> ast.stmt | None:
         """`d.setdefault(k, []).append(x)` is `if k not in d: d[k] = []` and `d[k].append(x)`: the reference is used at once.
 
-        The same holds for `heappush(d.setdefault(k, []), x)` and `insort`.
+        The same holds for `heappush(d.setdefault(k, []), x)` and `insort`, and for `row = d.setdefault(k, [])`.
         """
         function: ast.expr | None = None
         method = ""
+        args: list[ast.expr] = []
+        keywords: list[ast.keyword] = []
         match stmt:
+            case ast.Assign([ast.Name()], ast.Call(ast.Attribute(place, "setdefault"), [key, new], [])):
+                pass
             case ast.Expr(ast.Call(ast.Attribute(ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), method), args, keywords)):
                 pass
             case ast.Expr(ast.Call(ast.Name(name) as function, [ast.Call(ast.Attribute(place, "setdefault"), [key, new], []), *args], keywords)) \
@@ -608,17 +612,31 @@ class Checker(Expressions):
         with self.reporter.captured():
             ty = self.infer(place)
             self.infer(key)                                     # then a property is no path, and is evaluated once
-        if not isinstance(ty, DictOf) or is_value(ty.value) or self.path(place) is None or not is_empty(new):
+        simple = self.path(place) is not None or self.path(key) is not None or isinstance(key, ast.Constant)
+        if not isinstance(ty, DictOf) or is_value(ty.value) or not simple or not self._is_steady(place) or not is_empty(new):
             return None
         first, again = self._once(key)
         entry = ast.Subscript(place, again, ast.Load())
-        call = ast.Call(ast.Attribute(copy.deepcopy(entry), method, ast.Load()), args, keywords) if function is None else \
-            ast.Call(function, [copy.deepcopy(entry), *args], keywords)
+        use: ast.stmt = ast.Assign(stmt.targets, entry) if isinstance(stmt, ast.Assign) else \
+            ast.Expr(ast.Call(ast.Attribute(copy.deepcopy(entry), method, ast.Load()), args, keywords)) if function is None else \
+            ast.Expr(ast.Call(function, [copy.deepcopy(entry), *args], keywords))
         made = ast.If(ast.Compare(first, [ast.NotIn()], [place]), [ast.Assign([ast.Subscript(place, again, ast.Store())], new)], [])
-        both = ast.If(ast.Constant(True), [made, ast.Expr(call)], [])
+        both = ast.If(ast.Constant(True), [made, use], [])
         placed(both, stmt)
         self.meant[stmt] = both
         return both
+
+    def _is_steady(self, place: ast.expr) -> bool:
+        """Whether a place is the same one each time that it is evaluated: `self.rooms[n].notes`."""
+        match place:
+            case ast.Subscript(value, ast.Constant()):
+                return self._is_steady(value)
+            case ast.Subscript(value, index):
+                return self.path(index) is not None and self._is_steady(value)
+            case ast.Attribute(value) if place not in self.meant:
+                return self._is_steady(value)
+            case _:
+                return self.path(place) is not None
 
     def _with_defaults(self, stmt: ast.stmt) -> ast.stmt | None:
         """`d[k] += 1` for a `defaultdict` is `if k not in d: d[k] = 0` and `d[k] += 1`.

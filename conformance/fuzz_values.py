@@ -27,6 +27,7 @@ from fuzz_types import CALL_SECONDS, Report, TooSlow, arguments, call_functions,
 import flow
 import names
 import programs
+import views
 
 from sibon.tool.bir.borrow import check_borrows
 from sibon.tool.bir.ir import FunctionBody
@@ -41,7 +42,7 @@ from sibon.tool.types.check import check_types
 from sibon.tool.types.symbols import Function, Module
 from sibon.tool.types.ty import Fn, Member
 
-GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program}
+GENERATORS = {"ownership": programs.program, "names": names.program, "flow": flow.program, "views": views.program}
 FUEL = 5_000
 ABORTS = (TooSlow, RecursionError, MemoryError, OverflowError)
 

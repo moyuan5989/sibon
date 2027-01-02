@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Literal
 
 from sibon.tool.bir import ir
+from sibon.tool.bir.aliases import follow
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface import formats
 from sibon.tool.surface.blocks import LoopNode, body_after_docstring, bound_names, contract_block, is_spec_block, loop_block
@@ -64,7 +65,7 @@ class Lowerer:
             body = body[1:]
         self.names = {n: n for n in (*(p.name for p in fn.params), *bound_names(body))}
         params = tuple(ir.Param(p.name, p.mode, is_mutable(p.ty)) for p in fn.params)
-        return ir.FunctionBody(fn.name, params, self.block(body))
+        return follow(ir.FunctionBody(fn.name, params, self.block(body)))
 
     def formula(self, expr: ast.expr, names: Mapping[str, str]) -> ir.Formula:
         """A specification expression, in which every failure is an obligation."""
@@ -703,6 +704,9 @@ class Lowerer:
             case ast.If():
                 if is_spec_block(stmt):
                     self.out.append(self.ghost(stmt.body, stmt))
+                elif isinstance(stmt.test, ast.Constant) and stmt.test.value is True and not stmt.orelse:
+                    for inner in stmt.body:                                     # several statements that stand for one
+                        self.statement(inner)
                 else:
                     condition = self.value(stmt.test)
                     self.out.append(ir.If(condition, self.block(stmt.body), self.block(stmt.orelse), span))

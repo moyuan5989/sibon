@@ -356,6 +356,22 @@ class Probe:
 
 
 @dataclass(frozen=True, slots=True)
+class Reached:
+    """A change through a name for a part follows. The name still refers to the part, so the place exists."""
+    name: str
+    place: Place
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Again:
+    """Read a name for a part from its place, after a change of the object that it is a part of."""
+    name: str
+    place: Place
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Store:
     place: Place
     arg: Arg
@@ -380,11 +396,13 @@ class If:
 
 @dataclass(frozen=True, slots=True)
 class While:
+    """`views`: names from before the loop for parts of what a round changes."""
     test: Block
     condition: Arg
     ghost: Ghost | None
     body: Block
     span: Span = field(compare=False)
+    views: tuple[Again, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,6 +410,7 @@ class For:
     """`done` is the name under which specifications see the elements already consumed.
 
     `counter` is the variable that counts the rounds, if there is one: invariants see the number of the coming round.
+    `element` is the place of the element if a round changes it. The last index is a variable of the loop.
     """
     target: Target
     source: Iterator
@@ -400,6 +419,20 @@ class For:
     span: Span = field(compare=False)
     done: str = field(default="", compare=False)
     counter: str | None = field(default=None, compare=False)
+    views: tuple[Again, ...] = ()
+    element: Element | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Element:
+    """The variable `name` of a loop refers to the element of `of` at `at`, an index or a key."""
+    name: str
+    of: Place
+    at: str
+
+    @property
+    def place(self) -> Place:
+        return self.of.then(At(Use(Place(self.at))))
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,7 +509,7 @@ class Ghost:
     span: Span = field(compare=False)
 
 
-type Statement = (Let | Unpack | Probe | Store | Swap | If | While | For | Match | Try | Raise | Return | Assert
+type Statement = (Let | Unpack | Probe | Reached | Again | Store | Swap | If | While | For | Match | Try | Raise | Return | Assert
                   | Unreachable | Break | Continue | Ghost)
 type Block = tuple[Statement, ...]
 

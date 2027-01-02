@@ -326,8 +326,9 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - Before a call that changes something, its statement reads only variables and constants: `out.append(queue.popleft())`, `n - xs.pop()` and
   `return d.pop(k, None) is not None`, but not `xs[0] - xs.pop()`. It cannot be in the test of a `while` or in an `assert`.
 - `ys = xs` hands the list over: `xs` cannot be used afterwards. A second copy is `clone(xs)`.
-- `row = grid[i]` and loop variables are read-only views. Change an element through its full path:
-  `grid[i].append(x)`. Do not change a container while you loop over it or hold a view of it.
+- `row = grid[i]`, `row = d.setdefault(k, [])` and `for row in grid:` name a part, and `row.append(x)` changes it there. Not after
+  `grid.pop()`, `grid[i] = []` or `del d[k]`: assign the name again. A name assigned on two paths, or by `zip`, is read-only: write
+  `grid[i].append(x)`. A loop can change its elements, but not add or remove any. A part cannot be returned or stored: `clone(row)`.
 - A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
 
 ## Operations
@@ -347,7 +348,7 @@ There is no other builtin function or method. A call that can fail needs a proof
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
   Searches take an optional start and end. `splitlines` takes no argument.
 - `xs[::-1]` is a reversed copy; no other slice has a step.
-- `for x in d.get(k, []):` and `row = d.get(k, [])` read a list in `d` without a copy. To change it: `d.setdefault(k, []).append(x)` or `d[k].append(x)`.
+- `for x in d.get(k, []):` and `row = d.get(k, [])` read a list in `d` without a copy. To change it: `row = d.setdefault(k, [])` or `row = d[k]`.
 - `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`, `{**d, **({"n": 1} if c else {})}`. No stars in calls or targets.
 - f-string fields can have a literal format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:x}"`, `f"{name:>10.5}"`. No `!r`, no `=`.
 - Builtin exceptions to raise: ValueError, TypeError, KeyError, IndexError, LookupError, ZeroDivisionError,

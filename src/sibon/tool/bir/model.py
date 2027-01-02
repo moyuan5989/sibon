@@ -764,6 +764,13 @@ class Interpreter:
                 self.bind(targets, self.arg(arg, env), env)
             case ir.Probe(place, asserts):
                 self.probe(place, asserts, env)
+            case ir.Reached(name, place):
+                assert env[name] == self.load(place, env), f"{name} is not what it stands for"
+            case ir.Again(name, place):
+                try:
+                    env[name] = self.load(place, env)
+                except Raised:
+                    pass                                            # the name refers to something else, and is not used
             case ir.Store(place, arg, asserts):
                 new = self.arg(arg, env)
                 container = self.load(ir.Place(place.root, place.path[:-1]), env)
@@ -812,8 +819,11 @@ class Interpreter:
     def loop(self, stmt: ir.While | ir.For, env: Env) -> None:
         def rounds() -> Iterable[None]:
             if isinstance(stmt, ir.For):
-                for item in self.iterate(stmt.source, env):
+                places = self.sequence(self.load(stmt.element.of, env)) if stmt.element is not None else ()
+                for i, item in enumerate(self.iterate(stmt.source, env)):
                     self.bind(stmt.target, item, env)
+                    if stmt.element is not None:
+                        env[stmt.element.at] = places[i] if isinstance(self.load(stmt.element.of, env), DictValue) else i
                     yield
                 return
             while True:
