@@ -25,7 +25,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
 from sibon.tool.vc.history import History, handed_on, mentions
-from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, path_condition, writes
+from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, path_condition, repeating, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
     FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
@@ -2220,8 +2220,9 @@ class Executor:
         if self.pure:
             raise Unsupported("a loop in a definition")
         entry, span = self.now, self.where
-        changed, passed = assigned((stmt,)), handed_on(stmt)
-        kept, filled = self.kept(stmt, changed), self.filled(stmt, changed)
+        rounds, passed = repeating(stmt), handed_on(stmt)
+        changed = assigned((rounds,))
+        kept, filled = self.kept(rounds, changed), self.filled(rounds, changed)
         changes_owner = self.owner is not None and self.owner.name in changed
         if changes_owner:
             self.intact_owner(span)

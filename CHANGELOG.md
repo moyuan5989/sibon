@@ -21,6 +21,7 @@
 - `sorted(d) == sorted(e)` if the keys of two dictionaries, or the elements of two sets, are the same.
 - `time // width * width` as the name of a group: a goal that exhausts the solver is also tried without the meaning of products of two unknowns.
 - `[n for n in xs if len(n) == 5]` is known to be the same for `xs` and for `[n for n in xs if len(n) > 3]`.
+- What a loop changes only on its way out, before a `return`, `raise` or `break`, is known to be as it was while the loop goes on.
 - Two comprehensions that have to be equal are also compared round by round: the same source, then the same condition and item for any element.
 - `"".join(letters)` for a list of single characters has their number and order, and `"".join(a + b) == "".join(a) + "".join(b)`. So a text can be kept as
   a list of characters.

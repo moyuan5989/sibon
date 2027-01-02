@@ -182,6 +182,60 @@ def writes(block: ir.Block) -> Iterator[Write]:
                 pass
 
 
+def repeating(loop: ir.While | ir.For) -> ir.While | ir.For:
+    """The loop without the branches that always leave it. What they change is not seen by another round."""
+    return replace(loop, body=_staying(loop.body))
+
+
+def _staying(block: ir.Block) -> ir.Block:
+    if _leaves(block):
+        return ()
+    found: list[ir.Statement] = []
+    for stmt in block:
+        match stmt:
+            case ir.If(_, then, orelse):
+                found.append(replace(stmt, then=_staying(then), orelse=_staying(orelse)))
+            case ir.Match(_, cases):
+                found.append(replace(stmt, cases=tuple(replace(c, body=_staying(c.body)) for c in cases)))
+            case _:                                     # also a `try`, which can catch what is raised in it
+                found.append(stmt)
+    return tuple(found)
+
+
+def _leaves(block: ir.Block) -> bool:
+    """Whether no execution of the block is followed by another round of the loop around it."""
+    for stmt in block:
+        match stmt:
+            case ir.Return() | ir.Raise() | ir.Break():
+                return True
+            case ir.If(_, then, orelse) if _leaves(then) and _leaves(orelse):
+                return True
+            case _ if _continues((stmt,)):
+                return False
+            case _:
+                pass
+    return False
+
+
+def _continues(block: ir.Block) -> bool:
+    """Whether the block has a `continue` for the loop around it."""
+    for stmt in block:
+        match stmt:
+            case ir.Continue():
+                return True
+            case ir.If(_, then, orelse):
+                inner = [then, orelse]
+            case ir.Match(_, cases):
+                inner = [c.body for c in cases]
+            case ir.Try(body, handlers, orelse, final):
+                inner = [body, orelse, final, *(h.body for h in handlers)]
+            case _:
+                continue
+        if any(map(_continues, inner)):
+            return True
+    return False
+
+
 def _write(place: ir.Place, call: tuple[str, int] | None = None) -> Write:
     first = place.path[0] if place.path else None
     within = place.path[isinstance(first, ir.Field):]

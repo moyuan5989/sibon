@@ -246,3 +246,32 @@ def common_divisor(a: int, b: int) -> int:
                 decreases(b)
             b -= a
     return a
+
+
+def first_big(xs: list[int], limit: int) -> tuple[int, int]:
+    if SPEC:
+        ensures(lambda r: r[0] in (0, 7))
+    count = 0
+    for x in xs:
+        if x > limit:
+            count = 7
+            return count, x
+        assert count == 0
+    return count, 0
+
+
+def stops(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r in (1, 2, 3))
+    state = 1
+    for x in xs:
+        if x == 0:
+            state = 2
+            break
+        if x < 0:
+            state = 3
+            if x < -5:
+                return 2
+            break
+        assert state == 1
+    return state
