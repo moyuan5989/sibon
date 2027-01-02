@@ -42,6 +42,18 @@ class NoValues(Exception):
     """There is no way to make values of this annotation."""
 
 
+class _Forgetful(dict[int, Any]):
+    """What `deepcopy` has copied already. It stays empty."""
+
+    def __setitem__(self, key: int, value: Any) -> None:
+        pass
+
+
+def separate[T](value: T) -> T:
+    """A copy whose parts are objects of their own, also if one object is several parts of the value, as in `[row, row]`."""
+    return copy.deepcopy(value, _Forgetful())
+
+
 class Table:
     """A function: the results for some arguments, and one for all others. It prints as a lambda."""
 

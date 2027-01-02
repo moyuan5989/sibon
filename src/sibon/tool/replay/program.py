@@ -24,7 +24,7 @@ from sibon.tool.replay.contract import Arguments, Clause, Contract, Raises, shor
 from sibon.tool.replay.failure import Claim, Failure, contains
 from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, reading
 from sibon.tool.replay.trusted import Lines, StandIns
-from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, meaning, weight
+from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, meaning, separate, weight
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import is_rule, parse
 from sibon.tool.surface.names import ERRORS
@@ -550,7 +550,7 @@ class Program:
     def run(self, args: Sequence[Any], steps: int = RUN_STEPS) -> list[Failure]:
         """Call the function and check everything. Raises `Skipped` or `OutOfSteps` if that says nothing."""
         self.given = list(args)
-        now = copy.deepcopy(self.given)
+        now = separate(self.given)
         for i, hint in enumerate(self.watching.hints):
             if capability_of(hint) is not None:                 # different parameters have different histories
                 now[i] = type(now[i])()
@@ -689,7 +689,7 @@ class Program:
     def _again(self, args: Arguments, first: tuple[str, Any]) -> None:
         """Proofs treat a trusted function as a function of its arguments."""
         try:
-            second = "returns", self.watching.call(copy.deepcopy(args))
+            second = "returns", self.watching.call(separate(args))
         except LIMITS:
             raise
         except Exception as error:

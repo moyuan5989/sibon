@@ -17,7 +17,7 @@ from sibon.tool.cli import main
 from sibon.tool.replay import search, triage
 from sibon.tool.replay.program import OutOfSteps, Program, Skipped
 from sibon.tool.replay.triage import Outcome
-from sibon.tool.replay.values import Values, conforms
+from sibon.tool.replay.values import Values, conforms, separate
 from sibon.tool.source import SourceFile
 from sibon.tool.stages import check, run_contracts
 
@@ -400,6 +400,20 @@ def test_a_negative_exponent() -> None:
     kind = "exponent is not negative"
     assert failures("def f(n: int) -> int:\n    return 2 ** n\n") == [(kind, "f(-1)", "has the exponent -1")]
     assert failures("def f(n: int) -> int:\n    n **= n - 1\n    return n\n") == [(kind, "f(0)", "has the exponent -1")]
+
+
+def test_no_object_is_two_parts_of_an_argument() -> None:
+    text = """\
+def f(grid: Mut[list[list[int]]]) -> None:
+    if SPEC:
+        ensures(len(grid) < 2 or grid[0] == old(grid)[0] + [1] and grid[1] == old(grid)[1])
+    if len(grid) > 0:
+        grid[0].append(1)
+"""
+    assert outcome(text).failures == ()
+    row = [1]
+    first, second = separate([row, row])
+    assert first == second == [1] and first is not second
 
 
 def test_arguments_that_the_contract_excludes_are_not_tried() -> None:

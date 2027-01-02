@@ -21,7 +21,7 @@ from sibon.tool.replay.contract import Contract
 from sibon.tool.replay.failure import Failure
 from sibon.tool.replay.instrument import decorated
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped, Stop, finished
-from sibon.tool.replay.values import Values, capability_of, conforms, heap_ordered, record_of, resolved
+from sibon.tool.replay.values import Values, capability_of, conforms, heap_ordered, record_of, resolved, separate
 
 OBJECTS = 50                                    # the last ones after each method are kept, to go on from
 CALLS = 6                                       # to get from one object to the next
@@ -128,14 +128,14 @@ class Histories:
         for _ in range(10 if init is not None else 0):
             assert init is not None
             args = self._fitting(init.hints)
-            returned, value = self._call(init, copy.deepcopy(args))
+            returned, value = self._call(init, separate(args))
             if returned and conforms(value, hint):
                 return Made(value, hint, (init, args))
         return Made(self._random(hint, others), hint, None)
 
     def _after(self, made: Made, method: Contract, args: list[Any]) -> Made | None:
         """The object after one more call, if the call returns."""
-        now = copy.deepcopy([made.value, *args])
+        now = separate([made.value, *args])
         if self._call(method, now)[0] and conforms(now[0], made.hint):
             return replace(made, value=now[0], calls=(*made.calls, (method, args)))
         return None
@@ -190,7 +190,7 @@ class Histories:
     def _again(self, made: Made, calls: Sequence[tuple[Contract, list[Any]]]) -> Made | None:
         if made.init is None:
             return None
-        returned, value = self._call(made.init[0], copy.deepcopy(made.init[1]))
+        returned, value = self._call(made.init[0], separate(made.init[1]))
         now: Made | None = Made(value, made.hint, made.init) if returned else None
         for method, args in calls:
             now = self._after(now, method, args) if now is not None else None
