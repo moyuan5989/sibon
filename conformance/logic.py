@@ -354,6 +354,8 @@ class Model:
                 return sum(m is True for m in marks)
             case "count", [tuple(s), x]:
                 return s.count(x)
+            case "distinct", [tuple(s)]:
+                return all(x not in s[:i] for i, x in enumerate(s))
             case "reversed", [tuple(s)]:
                 return s[::-1]
             case "sorted", [tuple(s)]:

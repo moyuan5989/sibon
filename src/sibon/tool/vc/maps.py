@@ -46,6 +46,7 @@ def declare_map(theory: Theory, sort: str, key: str, value: str) -> None:
         theory.axiom(f"{label}.{sort}", bound, body, *patterns)
 
     # The keys are distinct: `place` is the position of a key.
+    rule("distinct_keys", [d], theory.distinct(keys(d)), theory.distinct(keys(d)))
     place = theory.on("place", d, k)
     inside = and_((zero <= i, i < size(keys(d))))
     listed = at(keys(d), i)

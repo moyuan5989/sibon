@@ -741,6 +741,13 @@ class Theory:
                                                                           [(here, following)]))), whole)
         return self.call(name, s)
 
+    def distinct(self, s: Term) -> Term:
+        """That no element occurs twice, as is known of the keys of a dictionary, the elements of a set, and what is chosen from them."""
+        name = f"distinct.{s.sort}"
+        if name not in self.functions:
+            self.declare(name, (s.sort,), BOOL)
+        return self.call(name, s)
+
     def same_elements(self, name: str, others: Sequence[Term], sort: str, less: Callable[[Term, Term], Term]) -> None:
         """Lists with the same elements are sorted to the same list. `others`: a key that tells all elements apart, if there is one."""
         t, u, i = var("s", sort), var("u", sort), var("i", INT)
@@ -750,6 +757,10 @@ class Theory:
         differs = quantify("exists", [i], and_((num(0) <= i, i < self.length(t), not_(eq(self.on("count", t, item), self.on("count", u, item))))),
                            [(item,)])
         self.axiom(f"permutation_{name}", [t, u], or_((eq(one, other), not_(eq(self.length(t), self.length(u))), differs)), (one, other))
+        # Without repeated elements nothing has to be counted.
+        absent = [quantify("exists", [i], and_((num(0) <= i, i < self.length(a), not_(self.contains(b, self.at(a, i))))), [(self.at(a, i),)])
+                  for a, b in ((t, u), (u, t))]
+        self.axiom(f"distinct_{name}", [t, u], or_((eq(one, other), not_(self.distinct(t)), not_(self.distinct(u)), *absent)), (one, other), late=True)
         # The sorted list when an element goes, comes in between, or changes: `bisect` finds the same places in it.
         j, x, size = var("j", INT), var("x", self.elements[sort]), self.length(t)
         within = and_((num(0) <= i, i < size))

@@ -291,3 +291,15 @@ def record_twice(counts: Mut[dict[str, int]], name: str) -> int:
     record(counts, name)
     record(counts, name)
     return counts[name]
+
+
+def same_keys(d: dict[str, int], e: dict[str, int]) -> None:
+    if SPEC:
+        ensures(implies(all(k in e for k in d) and all(k in d for k in e), sorted(d) == sorted(e)))
+
+
+def days_with_talks(talks: dict[str, int]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == sorted({day for day in talks.values() if day > 0}))
+    days = {day: True for day in talks.values()}
+    return [day for day in sorted(days) if day > 0]

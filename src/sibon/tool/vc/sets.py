@@ -105,6 +105,7 @@ def declare_set(theory: Theory, sort: str, element: str) -> None:
     rule("in_listed", [s, x], eq(theory.contains(row, x), has(s, x)), theory.contains(row, x))
     rule("count_listed", [s, x], eq(on("count", row, x), ite(has(s, x), one, zero)), on("count", row, x))
     rule("of_listed", [s], eq(of(row), s), of(row))
+    rule("distinct_listed", [s], theory.distinct(row), theory.distinct(row))
 
     if element == INT:
         def total(a: Term) -> Term:

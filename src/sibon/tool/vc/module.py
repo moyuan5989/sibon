@@ -461,6 +461,9 @@ class Context:
             define(name, source.sort, sort, self.images[name])
             if parts == [element] and condition != TRUE and source.sort == sort:
                 theory.commute(name, tuple(captured.values()), sort, sorts=False)
+                every = var("s", sort)
+                whole = theory.call(name, every, *captured.values())
+                theory.axiom(f"distinct {name}", [every, *captured.values()], implies(theory.distinct(every), theory.distinct(whole)), theory.distinct(whole))
         if len(parts) == 1:
             self.choices.comprehension(name)
         return theory.call(name, source, *captured)
