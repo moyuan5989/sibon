@@ -16,6 +16,7 @@ from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
+from sibon.tool.vc.rounds import steps
 from sibon.tool.vc.solver import PRODUCT, Answer, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
@@ -396,7 +397,18 @@ def _one_by_one(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]])
     return answers
 
 
-def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
+def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]], depth: int = 2) -> list[Answer]:
+    """Whether the facts imply each claim. Comprehensions are also compared round by round, and `depth` more times their sources."""
+    answers = _attempts(context, claims)
+    smaller = [(i, (*step, axioms)) for i, (facts, claim, axioms) in enumerate(claims) if depth and answers[i] != "proved"
+               for step in steps(context, facts, claim, axioms)]
+    if not smaller:
+        return answers
+    missing = {i for (i, _), answer in zip(smaller, _decide(context, [s for _, s in smaller], depth - 1), strict=True) if answer != "proved"}
+    return ["proved" if i in {i for i, _ in smaller} - missing else answer for i, answer in enumerate(answers)]
+
+
+def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
     out of resources, it also gets some with fewer facts: those that are related to the claim, also without the contracts of
     other functions, and those about the values that the function started with. Another one is without the definitions of
