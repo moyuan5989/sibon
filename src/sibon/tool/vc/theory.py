@@ -954,6 +954,31 @@ class Theory:
                 return tuple(kept)
             kept = left
 
+    def mention(self, term: Term) -> Term:
+        """A fact that says nothing about a term. An equation with a new constant would do, but Z3 removes it."""
+        name = f"mentioned.{term.sort}"
+        if name not in self.functions:
+            self.declare(name, (term.sort,), BOOL)
+        return self.call(name, term)
+
+    def below_quantifiers(self, term: Term, hidden: bool = False, given: Sequence[Term] = ()) -> tuple[Term, ...]:
+        """The parts that are below a quantifier and have no variables but `given`. `hidden`: also those that are not below one."""
+        found: dict[Term, None] = {}
+        seen: set[tuple[Term, bool]] = set()
+
+        def visit(t: Term, below: bool) -> None:
+            if not t.args or (t, below) in seen:
+                return
+            seen.add((t, below))
+            if below and t.op in self.functions and {*variables(t)}.issubset(given):
+                found.setdefault(t)
+            else:
+                for arg in t.args:
+                    visit(arg, below or bool(t.bound))
+
+        visit(term, hidden)
+        return tuple(found)
+
     def focus(self, claim: Term) -> Callable[[Term], bool]:
         """Whether a fact is about no derived function that the claim does not mention."""
         def derived(name: str) -> bool:

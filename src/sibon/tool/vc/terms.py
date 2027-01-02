@@ -176,8 +176,8 @@ def or_(parts: Iterable[Term]) -> Term:
 
 
 def implies(a: Term, b: Term) -> Term:
-    if a == TRUE or b == TRUE:
-        return b
+    if a == TRUE or b == TRUE or a == b:
+        return b if a == TRUE else TRUE
     if a == FALSE:
         return TRUE
     return not_(a) if b == FALSE else app("=>", (a, b), BOOL)

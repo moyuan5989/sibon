@@ -427,6 +427,8 @@ class Context:
                     found.append(Axiom(f"definition {name}", formula, (frozenset({field, applied.term.op}),)))
                 break
             add("definition", implies(returns, eq(applied.term, body)), recursive)
+            if not recursive:
+                add("parts", and_(self.theory.mention(t) for t in self.theory.below_quantifiers(body, given=variables_)))
             if recursive:
                 add("folding", eq(applied.term, self.apply(name, args, depth - 1)), recursive)
         return found

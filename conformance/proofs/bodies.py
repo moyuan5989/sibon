@@ -2,7 +2,7 @@
 """Rules about several operations. Callers know what the operations do from their bodies."""
 from dataclasses import dataclass
 
-from sibon import SPEC, Mut, invariant, mutating, raises
+from sibon import SPEC, Mut, ensures, invariant, mutating, raises
 
 
 class Short(Exception):
@@ -123,3 +123,21 @@ def example() -> None:
     assert total == 3 and store.available("bolt") == 0
     again = store.cancel("a")
     assert again and store.available("bolt") == 3
+
+
+def members(groups: dict[int, int], group: int) -> list[int]:
+    return sorted([k for k, g in groups.items() if g == group])
+
+
+def has_above(groups: dict[int, int], group: int, limit: int) -> bool:
+    return any(k > limit for k in members(groups, group))
+
+
+def is_above(groups: dict[int, int], group: int, limit: int, i: int) -> bool:
+    if SPEC:
+        raises(IndexError, i < 0)
+        ensures(lambda r: not r or has_above(groups, group, limit))
+    if i < 0:
+        raise IndexError(i)
+    rows = sorted([k for k, g in groups.items() if g == group])
+    return i < len(rows) and rows[i] > limit

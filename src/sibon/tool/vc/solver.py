@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, INT, Printer, Term, app, conjuncts, eq, implies, is_product, not_, num, numbered, offset, quantify, rewrite, substitute, subterms, symbol,
+    INT, Printer, Term, app, conjuncts, eq, implies, is_product, not_, num, numbered, offset, quantify, rewrite, substitute, subterms, symbol,
     uses, var, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
@@ -66,7 +66,7 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     if unfold:
         assertions += instances(theory, assertions, extra)
     assertions += rows(theory, assertions)
-    assertions += [_mention(theory, t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
+    assertions += [theory.mention(t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
     printer = _Printer()
@@ -141,14 +141,6 @@ def _opposite(claim: Term) -> list[Term]:
     return [*found, *(not_(p) for p in (claim.args if claim.op == "or" and claim.kind == "app" else (claim,)))]
 
 
-def _mention(theory: Theory, term: Term) -> Term:
-    """A fact that says nothing about a term. An equation with a new constant would do, but Z3 removes it."""
-    name = f"mentioned.{term.sort}"
-    if name not in theory.functions:
-        theory.declare(name, (term.sort,), BOOL)
-    return theory.call(name, term)
-
-
 def _hidden(theory: Theory, assertions: Sequence[Term]) -> list[Term]:
     """The closed terms that Z3 does not match triggers against: those below quantifiers, and those in the definition
     of a constant, which it replaces by the definition, also below quantifiers."""
@@ -159,21 +151,7 @@ def _hidden_in(theory: Theory, assertion: Term) -> tuple[Term, ...]:
     known = theory.about(assertion)
     if known.hidden is not None:
         return known.hidden
-    found: dict[Term, None] = {}
-    seen: set[tuple[Term, bool]] = set()
-
-    def visit(term: Term, below: bool) -> None:
-        if not term.args or (term, below) in seen:
-            return
-        seen.add((term, below))
-        if below and term.op in theory.functions and not variables(term):
-            found.setdefault(term)
-        else:
-            for arg in term.args:
-                visit(arg, below or bool(term.bound))
-
-    visit(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
-    known.hidden = tuple(found)
+    known.hidden = theory.below_quantifiers(assertion, assertion.op == "=" and assertion.args[0].sort == INT and not all(a.args for a in assertion.args))
     return known.hidden
 
 

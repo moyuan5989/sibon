@@ -30,6 +30,7 @@
   contract of its own.
 - Two loops over the same elements are compared round by round: `ensures(lambda r: r == slow(xs))` is proved without an invariant if both functions do the
   same in each round, whatever their variables are called. This also proves methods with a loop against their model.
+- What a helper returns is known where a contract or a model calls it inside of `any(...)` or a comprehension: `any(x > n for x in self._rows(day))`.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.
