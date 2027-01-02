@@ -296,7 +296,9 @@ class Monitor:
 
         if any(_object(a) is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
             wrong("disjoint")
-        wrongs = [a for a, hint in zip(args, contract.allowed, strict=True) if not conforms(a, hint)]
+        this = program.objects.get(caller.f_code)               # a method can call others on its own object in the middle of a change
+        own = this is not None and bool(args) and caller.f_locals.get(this) is args[0]
+        wrongs = [a for a, hint in zip(args, contract.midway if own else contract.allowed, strict=True) if not conforms(a, hint)]
         if wrongs:
             kind, text = broken(wrongs) or ("", "")
             wrong("refinement") if kind != "class invariant" else wrong(kind, text, f" while {text} is false")
@@ -469,7 +471,9 @@ class Program:
         self.monitor.running = False
         self._contracts: dict[str, Contract] = {}
         self.watching = self.contract(name)
-        self.codes = frozenset(c for n in (name, *parts) for c in self.contract(n).codes)
+        watched = [self.contract(n) for n in (name, *parts)]
+        self.codes = frozenset(c for w in watched for c in w.codes)
+        self.objects = {c: w.params[0] for w in watched if w.own for c in w.codes}
         self.lines = Lines(self.watching, self.nodes[name]) if self.watching.trusted else None
         self.exceptions = list(ERRORS) + [c for c in self.namespace.values() if isinstance(c, type) and issubclass(c, Exception)]
 

@@ -34,6 +34,7 @@ type Problem = tuple[ast.AST, str]
 
 IMPLEMENTS = "implements"
 COMPLETE = "_sibon_complete"                             # an attribute of functions whose contracts name all exceptions
+_ADDED = "_sibon_added"                                  # one of contract blocks that only have clauses of a model
 _GENERATED = re.compile(r"(\w+)%(\w+)%[\w%]+")
 _FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 MOST_SEARCHED = 12                                       # statements of a loop that becomes one condition
@@ -46,6 +47,12 @@ def complete(node: FunctionNode) -> str | None:
     """The method of a model that raises the same exceptions as this function."""
     found: str | None = getattr(node, COMPLETE, None)
     return found
+
+
+def has_contract(node: FunctionNode) -> bool:
+    """Whether somebody wrote a contract for a function."""
+    block = contract_block(node)
+    return block is not None and not hasattr(block, _ADDED)
 
 
 def is_opaque(node: FunctionNode) -> bool:
@@ -439,7 +446,9 @@ class _Model:
         if block is not None:
             block.body += stmts
         elif stmts:
-            node.body.insert(int(has_docstring(node.body)), _at(ast.If(_name("SPEC"), cast(list[ast.stmt], stmts), []), node.returns or node))
+            added = _at(ast.If(_name("SPEC"), cast(list[ast.stmt], stmts), []), node.returns or node)
+            setattr(added, _ADDED, True)
+            node.body.insert(int(has_docstring(node.body)), added)
 
 
 def _lambda(body: ast.expr, given: str = "%result") -> ast.Lambda:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Literal
@@ -15,6 +15,7 @@ from sibon.tool.surface.blocks import LoopNode, body_after_docstring, bound_name
 from sibon.tool.types import table
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.exprs import is_none
+from sibon.tool.types.helpers import helpers
 from sibon.tool.types.symbols import Function, ParamInfo, defaults_of, field_defaults, int_literal, loop_counter
 from sibon.tool.types.ty import (
     UNKNOWN, Cap, Choice, DictOf, Exc, Fn, MapView, Member, Record, SeqView, SetOf, TupleFix, Ty, element, is_value, runtime_class,
@@ -34,7 +35,8 @@ _TAKES_OWNERSHIP = frozenset({"list.append", "list.insert", "dict.pop"})
 
 
 def lower_module(src: SourceFile, typed: TypedModule) -> dict[str, ir.FunctionBody]:
-    return {n: Lowerer(src, typed).function(fn) for n, fn in typed.module.everything.items() if fn.supported and not fn.lemma and not fn.trusted}
+    known = helpers(typed)
+    return {n: Lowerer(src, typed, known).function(fn) for n, fn in typed.module.everything.items() if fn.supported and not fn.lemma and not fn.trusted}
 
 
 def conjunction(expr: ast.expr) -> list[ast.expr]:
@@ -49,11 +51,12 @@ def is_mutable(ty: Ty) -> bool:
 
 
 class Lowerer:
-    def __init__(self, src: SourceFile, typed: TypedModule) -> None:
+    def __init__(self, src: SourceFile, typed: TypedModule, known: Collection[str]) -> None:
         self.src = src
         self.module = typed.module
         self.types = typed.expr_types
         self.captures = typed.capture_types
+        self.helpers = known                # what fails in one of them can be an exception that its caller declares or handles
         self.out: list[ir.Statement] = []
         self.asserts = False                # a failing operation is an obligation here
         self.counter = 0
@@ -598,7 +601,8 @@ class Lowerer:
         if isinstance(base, (Record, Choice, Cap)):
             fn = self.module.everything[name]
             receiver = self.argument(func.value, fn.params[0])
-            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))), self.asserts or not fn.raises)
+            return ir.Call(name, (receiver, *self.arguments(expr, fn.params[1:], defaults_of(fn))),
+                           self.asserts or not fn.raises and name not in self.helpers)
         method = table.methods(base)[func.attr]
         receiver = ir.Use(self.place(func.value), "mut", self.span(func.value)) if method.procedure \
             else self.value(func.value)

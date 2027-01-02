@@ -216,7 +216,8 @@ class Op:
 class Call:
     """A call of a module function, with one argument per parameter.
 
-    `asserts`: it raises nothing, either by its contract or because that is an obligation here.
+    `asserts`: it raises nothing, either by its contract or because that is an obligation here. Not for a method that can be verified
+    as a part of this one: what fails there can be an exception of this function.
     """
     function: str
     args: tuple[Arg, ...]

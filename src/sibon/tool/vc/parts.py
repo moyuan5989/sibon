@@ -12,7 +12,7 @@ from dataclasses import replace
 from sibon.tool.replay.failure import contains
 from sibon.tool.source import SourceFile
 from sibon.tool.types.check import TypedModule
-from sibon.tool.types.helpers import helpers
+from sibon.tool.types.helpers import Helper, helpers
 from sibon.tool.vc.module import Context
 from sibon.tool.vc.verify import ACCEPTED, Open, Report, related, verify
 
@@ -28,13 +28,19 @@ def verify_all(src: SourceFile, typed: TypedModule, only: Collection[str] | None
     near = None if near is None else {*near, *(h for n in near for h in _reached(n, calls))}
     reports = verify(src, typed, near, ran)
     alone = {r.function: r for r in reports}
-    failing = {n: h.callers for n, h in known.items() if h.whole and n in alone and alone[n].open and not any(map(_is_result, alone[n].open))}
+    failing = _failing(known, alone)
     parts = {f: some for f, r in alone.items() if (some := _reached(f, calls))
              and (not some.isdisjoint(failing) or any(o.goal.kind == "class invariant" for o in r.open))}
     if parts:
         within = {r.function: r for r in verify(src, typed, parts, parts=parts) if r.verdict != "unsupported"}
+        failing |= _failing(known, within)          # a helper that calls one
         reports = related(Context(src, typed), _chosen(src, typed, alone, within, failing, parts))
     return [r for r in reports if only is None or r.function in only]
+
+
+def _failing(known: Mapping[str, Helper], reports: Mapping[str, Report]) -> dict[str, Collection[str]]:
+    """The helpers in which something is open, with their callers, if nobody else uses them."""
+    return {n: h.callers for n, h in known.items() if h.whole and n in reports and reports[n].open and not any(map(_is_result, reports[n].open))}
 
 
 def _reached(function: str, calls: Mapping[str, Collection[str]]) -> frozenset[str]:
@@ -54,16 +60,20 @@ def _chosen(src: SourceFile, typed: TypedModule, alone: Mapping[str, Report], wi
 
     A helper in which something is open for each of its callers has an error of its own.
     """
+    def roots(helper: str) -> frozenset[str]:
+        """The methods that are verified with the body of a helper, and are not parts of others themselves."""
+        return frozenset[str]().union(*(roots(c) if c in failing else {c} for c in failing[helper]))
+
     def fits(helper: str) -> bool:
         place = src.span(typed.module.written[helper].node)
-        return any(c in within and not any(contains(place, o.goal.span) for o in within[c].open) for c in failing[helper])
+        return any(c in within and not any(contains(place, o.goal.span) for o in within[c].open) for c in roots(helper))
 
     settled = {h for h in failing if fits(h)}
     found: list[Report] = []
     for name, report in alone.items():
         new = within.get(name)
         if name in settled:
-            report = replace(report, verdict="proved", open=(), part_of=tuple(sorted(failing[name])))
+            report = replace(report, verdict="proved", open=(), part_of=tuple(sorted(roots(name))))
         elif new is not None and (not settled.isdisjoint(parts[name]) or new.verdict in ACCEPTED or len(new.open) <= len(report.open)):
             report = replace(new, parts=tuple(sorted({*new.parts, *parts[name]})))
         found.append(report)

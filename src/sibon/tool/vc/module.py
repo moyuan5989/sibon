@@ -10,6 +10,7 @@ from sibon.tool.bir.lower import Lowerer, conjunction
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import body_after_docstring
 from sibon.tool.types.check import TypedModule, components
+from sibon.tool.types.helpers import helpers
 from sibon.tool.types.symbols import Function, has_loop
 from sibon.tool.types.ty import INT as INTEGER
 from sibon.tool.types.ty import ListOf, Record, Ty, begins, element
@@ -51,7 +52,7 @@ class Context:
         self.theory = Theory(typed.module)
         self.values = Values(self.theory)
         self.arrows = Functions(self.values)
-        self.lowerer = Lowerer(src, typed)
+        self.lowerer = Lowerer(src, typed, helpers(typed))
         self.functions = typed.module.everything
         self.refinements = Refinements(typed.module, self.values, lambda name: self.constant(name).term, self.invariant, self.invariant_parts)
         self._invariants: dict[str, tuple[Term, Term] | None] = {}

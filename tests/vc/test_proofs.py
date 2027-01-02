@@ -638,7 +638,7 @@ def test_wrong_programs_are_rejected(name: str) -> None:
 
 
 def test_where_a_method_must_restore_the_invariant() -> None:
-    """A method can break the invariants of `self`, but not while something else sees the object."""
+    """A method can break the invariants of `self`, but not while something else sees the object. `percent` has no contract, so its body counts."""
     found = reports(HEADER + BUCKET + """\
     @mutating
     def swap(self, capacity: int) -> None:
@@ -653,6 +653,18 @@ def test_where_a_method_must_restore_the_invariant() -> None:
         self.capacity = self.tokens + 1
         return n
 
+    def spare(self) -> int:
+        if SPEC:
+            ensures(lambda r: r >= 0)
+        return self.capacity - self.tokens
+
+    @mutating
+    def seen(self, capacity: int) -> int:
+        self.capacity = capacity
+        n = self.spare()
+        self.capacity = self.tokens + 1
+        return n
+
     @mutating
     def leaves(self, capacity: int) -> None:
         if SPEC:
@@ -663,8 +675,10 @@ def test_where_a_method_must_restore_the_invariant() -> None:
             raise ValueError
 """)
     assert found["Bucket.swap"].verdict == "proved"
-    for name in ("Bucket.early", "Bucket.leaves"):
+    for name in ("Bucket.seen", "Bucket.leaves"):
         assert (found[name].verdict, open_goals(found[name])) == ("refuted", ["class invariant: Bucket.valid"])
+    early = found["Bucket.early"]
+    assert early.verdict == "refuted" and [o.goal.kind for o in early.open] == ["no ZeroDivisionError"]
 
 
 def test_the_line_of_an_invariant_that_a_call_breaks() -> None:

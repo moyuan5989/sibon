@@ -15,7 +15,7 @@ from sibon.tool.replay.instrument import BEFORE, Formula, clauses, decorated, fu
 from sibon.tool.replay.values import Before, Table, is_capability
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.agree import complete
-from sibon.tool.surface.blocks import FunctionNode, contract_block, is_rule
+from sibon.tool.surface.blocks import FunctionNode, contract_block, is_private, is_rule
 
 SHOWN = 200                                     # characters of a value in a message
 type Arguments = list[Any]
@@ -94,7 +94,8 @@ class Contract:
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
                      typing.Annotated[cls, Before(method)] if decorated(node, "invariant") else cls, **hints}
         self.hints = [hints[p] for p in self.params]
-        self.allowed = [typing.Annotated[namespace[owner], Before("")], *self.hints[1:]] if helper else self.hints      # in the middle of a program
+        self.midway = [typing.Annotated[namespace[owner], Before("")], *self.hints[1:]] if helper else self.hints       # for a call on its own object
+        self.allowed = self.midway if is_private(name) else self.hints
         self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
         self.result = hints["return"]
         block = contract_block(node)

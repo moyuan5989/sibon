@@ -1080,6 +1080,7 @@ class Executor:
         inner.owner, inner.inside = fn.params[0], True
         inner.entry, inner.state = given, State(given, before.facts, before.path)
         inner.allow(fn)
+        inner.catching += self.catching if not asserts else []
         with inner.sink() as exits:
             inner.block(self.context.lowerer.function(fn).body)
         if inner.reachable:
@@ -1101,7 +1102,7 @@ class Executor:
                     call = Val(self.context.apply(fn.name, [given[p.name].term for p in fn.params]), fn.result)
                     self.assume(eq(call.term, result.term))
                     result = call
-                ends.append(self.now.bind("%result", result))
+                ends.append(self.now.bind("%made", result))
             elif not asserts and (exit_.exception in self.passing or any(exit_.exception in c for c in self.catching)):
                 self.leave("raise", exit_.value, exit_.exception)
             else:
@@ -1110,8 +1111,8 @@ class Executor:
             if goal.span != span:
                 self.goals[i] = replace(goal, text=f"{goal.text}, in {text}")
         self.state = self.merge(ends, before) or before.knowing(FALSE)
-        found = self.now.env.get("%result")
-        self.state = self.now.without(("%result",))
+        found = self.now.env.get("%made")
+        self.state = self.now.without(("%made",))
         if not isinstance(found, Val):
             return self.fresh(fn.name, fn.result)
         return self.named(fn.name, found) if fn.procedure else found

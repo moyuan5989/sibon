@@ -73,6 +73,8 @@ GONE = "        if self.sizes[place] == 0:\n            del self.sizes[place]\n"
 POP = "        height = self.books.pop(name)\n"
 COUNT = "        self.sizes[self._place(height)] += 1\n"
 STORE = "        self.books[name] = height\n"
+FIND = "        if name not in self.books:\n            raise KeyError(name)\n"
+SIZE = "    def size(self, height: int) -> int:\n"
 
 
 def reports(*changes: tuple[str, str], more: str = "") -> dict[str, Report]:
@@ -115,11 +117,49 @@ def test_groups_with_products_as_names() -> None:
     ("remove", "class invariant", GONE, ""),
     ("remove", "class invariant", "        self.sizes[place] -= 1\n", "        self.sizes[place] -= 2\n"),
     ("add", "class invariant", OPEN, OPEN + "            if place > 2:\n                raise ValueError(place)\n"),
-    ("remove", "class invariant", POP, POP + "        self.size(height)\n"),                 # not a helper
 ])
 def test_errors_are_found_in_the_caller(function: str, goal: str, old: str, new: str) -> None:
     left = reports((old, new))[function].open
     assert left and left[0].goal.kind == goal and left[0].example is not None and left[0].example.reached
+
+
+def test_a_public_method_in_the_middle_of_a_change() -> None:
+    """It is right on its own, and what it does for this caller is looked up in its body."""
+    found = reports((POP, POP + "        if self.size(height) < 1:\n            raise ValueError(height)\n"))
+    assert not open_functions(found) and not found["size"].part_of
+
+
+def test_a_method_with_a_contract_needs_the_invariant() -> None:
+    left = reports((POP, POP + "        self.size(height)\n"), (SIZE, SIZE + "        if SPEC:\n            ensures(lambda r: r >= 0)\n"),
+                   ("import SPEC,", "import SPEC, ensures,"))["remove"].open
+    assert left and left[0].goal.kind == "class invariant" and left[0].example is not None and left[0].example.reached
+
+
+def test_a_public_method_that_fails_in_the_middle_of_a_change() -> None:
+    """Alone it is right, because the invariant says that the size is there. Here it is not yet."""
+    asks = "\n    def count(self, name: str) -> int:\n        return self.sizes[self._place(self.books[name])] if name in self.books else 0\n"
+    assert not open_functions(reports(more=asks))
+    found = reports(("        self._open(self._place(height))\n", "        self.books[name] = height\n        self.count(name)\n        self._open(self._place(height))\n"), more=asks)
+    assert open_functions(found) == {"add"} and found["add"].open[0].goal.kind == "no KeyError" and found["add"].open[0].example is not None
+
+
+def test_an_example_is_made_by_calls_that_use_public_methods_in_a_change() -> None:
+    """`_open` asks for a size while `used` is false. That is no error of `add`, so its calls can lead to an example for `remove`."""
+    left = reports((OPEN, OPEN + "        self.size(place)\n"), (GONE, ""))["remove"].open
+    assert left and left[0].goal.kind == "class invariant" and left[0].example is not None and left[0].example.reached
+
+
+def test_an_error_of_a_helper_that_the_caller_declares() -> None:
+    """The subscript fails in the helper of a helper, and the method says when."""
+    found = reports((FIND, "        height = self._height(name)\n"), ("    def remove(self, name: str) -> None:\n", "    def remove(self, name: str) -> None:\n        if SPEC:\n            raises(KeyError, name not in self.books)\n"),
+                    (POP, "        self.books.pop(name)\n"), ("import SPEC,", "import SPEC, raises,"), more="""
+    def _height(self, name: str) -> int:
+        return self._look(name)
+
+    def _look(self, name: str) -> int:
+        return self.books[name]
+""")
+    assert not open_functions(found) and found["_look"].part_of == ("Shelf.remove",)
 
 
 @pytest.mark.parametrize("old, new", [(OPEN, OPEN + "        if SPEC:\n            assert False\n"), (COUNT, COUNT + "        if SPEC:\n            assert False\n")])
