@@ -912,7 +912,8 @@ class SubsetChecker:
                 self.report("D305", node, "only `[::-1]` can have a step")
 
     def visit_Starred(self, node: ast.Starred) -> None:
-        self.report("D308", node, "star unpacking is not in the 2027 edition")
+        if not isinstance(node.ctx, ast.Load) or not isinstance(self.parent.get(node), (ast.List, ast.Tuple, ast.Set)):
+            self.report("D308", node, "a star can stand only in a list, tuple or set display")
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
         if node.value is None:                          # pyright: ignore[reportUnnecessaryComparison]  since Python 3.15

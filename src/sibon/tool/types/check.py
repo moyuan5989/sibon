@@ -69,7 +69,7 @@ def _evaluated_first(stmt: ast.stmt) -> Iterator[tuple[ast.Call, bool]]:
             case ast.BinOp(left, _, right) | ast.Compare(left, [_], [right]) | ast.Subscript(left, right):
                 part = read((left, right))
             case ast.Attribute(value) | ast.Compare(value) | ast.UnaryOp(_, value) | ast.IfExp(value) | ast.BoolOp(_, [value, *_]) \
-                    | ast.FormattedValue(value):
+                    | ast.FormattedValue(value) | ast.Starred(value):
                 part = value
             case ast.Tuple(parts) | ast.List(parts):
                 part = read(parts)
@@ -690,6 +690,8 @@ class Checker(Expressions):
                     return harmless(left) and harmless(right) and False
                 case ast.Tuple(parts) | ast.List(parts):
                     return all(map(harmless, parts))
+                case ast.Starred(value):
+                    return harmless(value)
                 case ast.Call(func, args, keywords):
                     receiver = func.value if isinstance(func, ast.Attribute) else func
                     return harmless(receiver) and all(map(harmless, args)) and all(harmless(k.value) for k in keywords) and False
@@ -925,7 +927,7 @@ class Checker(Expressions):
     def _assign_tuple(self, target: ast.Tuple, value: ast.expr) -> None:
         targets = target.elts
         if isinstance(value, ast.Tuple) and len(value.elts) == len(targets) \
-                and not any(isinstance(t, ast.Tuple) for t in targets):
+                and not any(isinstance(t, ast.Tuple) for t in targets) and not any(isinstance(v, ast.Starred) for v in value.elts):
             # Every right side is evaluated before any target is stored, and each index after the targets before it.
             types: list[Ty] = []
             for t, v in zip(targets, value.elts, strict=True):

@@ -349,7 +349,10 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
   proved, or `ValueError` handled.
 - `d.setdefault(k, []).append(x)` changes the list in the dictionary. In general a method cannot return a reference to
   a part of an object.
-- Names from `for`, `except` and `case` end with their block.
+- The value that `for`, `except` or `case` gives a name ends with the block. The name can be used again after an assignment.
+- Stars can stand in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. Like `xs.copy()` they require immutable elements.
+  There are none in calls, parameters and targets.
+- `row[1:]` of a `tuple[str, int, int]` is a `tuple[int, int]`, so the bounds have to be literals.
 - `assert` is executed by Python, and has to be proved. `raise AssertionError(...)` means `assert False`: it has to be proved
   that the program does not get there.
 - `zip` needs `strict=True`. Loops have no `else`. The only slice with a step is `[::-1]`, a reversed copy.

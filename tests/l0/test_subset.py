@@ -193,6 +193,8 @@ REJECT: list[tuple[str, str, str]] = [
     ("D307", "def f(a: int, b: int) -> int:\n    return a / b\n", "true division"),
     ("D307", "def f() -> int:\n    x = 1.5\n    return 0\n", "float literal"),
     ("D308", "def f(*xs: int) -> int:\n    return 0\n", "varargs"),
+    ("D308", "def f(xs: list[int]) -> int:\n    a, *b = xs\n    return a\n", "star in a target"),
+    ("D308", "def f(xs: list[int]) -> int:\n    return max(*xs)\n", "star in a call"),
 ]
 
 

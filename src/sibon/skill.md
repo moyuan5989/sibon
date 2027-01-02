@@ -347,6 +347,7 @@ There is no other builtin function or method. A call that can fail needs a proof
   rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title upper zfill`.
   Searches take an optional start and end. `splitlines` takes no argument.
 - `xs[::-1]` is a reversed copy; no other slice has a step.
+- `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`, `{**d, **({"n": 1} if c else {})}`. No stars in calls or targets.
 - f-string fields can have a literal format: `f"{n:+08d}"`, `f"{n:,}"`, `f"{n:x}"`, `f"{name:>10.5}"`. No `!r`, no `=`.
 - Builtin exceptions to raise: ValueError, TypeError, KeyError, IndexError, LookupError, ZeroDivisionError,
   NotImplementedError and RuntimeError. `except LookupError` catches KeyError and IndexError. `except RuntimeError` is not allowed.
@@ -422,7 +423,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S411 | S | `==` or `in` between values that are not comparable | compare values of one type; compare Sequences with `tuple(a) == tuple(b)` |  |
 | S412 | S | ordering is not defined on this type | compare or sort by a key of type int, str or a fixed tuple of them |  |
 | C413 | C | condition that is not clear | write `len(xs) > 0`, `n != 0` or `x is not None` | yes |
-| S414 | S | operation not in the subset | use an operation that the type has |  |
+| S414 | S | operation not in the subset | use an operation that the type has, or name a value before its parts are read |  |
 | S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  |
 | S416 | S | a call that changes something, after another part of the statement | give the call a statement of its own, such as `y = xs.pop()`, or let it come first: `xs.pop() + len(ys)` |  |
 | S417 | S | function used as a value | pass it directly as an argument; if it can fail, call it in a lambda |  |
@@ -454,5 +455,5 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | D305 | D | unsupported slice step | use `[::-1]` to reverse, or a comprehension over indices |  |
 | D306 | D | `async for`, async comprehensions and async generators | use gather_all, or await calls one at a time |  |
 | D307 | D | floating point | use integers (for money, integer cents) and `//` |  |
-| D308 | D | `*args`, `**kwargs` and star unpacking | pass a tuple or a dataclass |  |
+| D308 | D | `*args`, `**kwargs`, or a star outside a list, tuple or set display | pass a tuple or a dataclass |  |
 <!-- rules:end -->

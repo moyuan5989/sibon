@@ -141,6 +141,8 @@ class Refusals:
                 return self._visit(value) and self._kind(expr) is not None         # and not a property
             case ast.Tuple(parts) | ast.List(parts) | ast.Set(parts):
                 return self._all(parts)
+            case ast.Starred(value):
+                return self._visit(value) and _head(self._kind(value)) in _BUILTIN
             case ast.Dict(keys, values):
                 return self._all([p for pair in zip(keys, values, strict=True) for p in pair])
             case ast.BinOp(left, op, right):

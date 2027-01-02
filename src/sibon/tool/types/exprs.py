@@ -280,6 +280,8 @@ class Expressions:
                 return self._conditional(expr)
             case ast.JoinedStr():
                 return self._fstring(expr)
+            case ast.List() | ast.Tuple() | ast.Set() | ast.Dict() if (made := self._spread(expr)) is not None:
+                return self.infer(made)
             case ast.Tuple(elts=elts):
                 return TupleFix(tuple(self.storable(e, self.infer(e)) for e in elts)) if elts else self._empty(expr)
             case ast.List(elts=elts):
@@ -562,10 +564,26 @@ class Expressions:
         self.expr_types[made] = NONE
         return NONE
 
+    def _some_items(self, expr: ast.Subscript, part: ast.Slice) -> ast.Tuple | None:
+        """A slice of a tuple of fixed length as a tuple of its items, if the bounds are literals."""
+        low, high = (None if b is None else int_literal(b) for b in (part.lower, part.upper))
+        if part.lower is not None and low is None or part.upper is not None and high is None:
+            return None
+        items = self._items(expr.value) or []
+        made = ast.Tuple(items[::-1] if part.step is not None else items[low:high], ast.Load())
+        placed(made, expr)
+        self.meant[expr] = made
+        return made
+
     def _subscript(self, expr: ast.Subscript) -> Ty:
         base = plain(self.infer(expr.value))
         if isinstance(expr.slice, ast.Slice):
             self._bounds(expr.slice)
+            if isinstance(base, TupleFix) and (made := self._some_items(expr, expr.slice)) is not None:
+                if made.elts:
+                    return self.infer(made)
+                self.report("S414", expr, f"this slice of a `{show(base)}` is always empty")
+                return UNKNOWN
             if isinstance(base, (DictOf, MapView, TupleFix)) or not (isinstance(base, SeqView) or base == STR
                                                                      or isinstance(base, (ListOf, TupleOf, Unknown))):
                 advice = "; annotate the variable as `tuple[T, ...]` to have a sequence" if isinstance(base, TupleFix) else \
@@ -659,6 +677,69 @@ class Expressions:
         if not table.copy_is_safe(ty):
             self._shares(node, f"this copies references to the mutable elements of `{show(ty)}`, so two "
                                f"containers would share them; use `clone(...)`, or build new elements")
+
+    def _spread(self, expr: ast.List | ast.Tuple | ast.Set | ast.Dict) -> ast.expr | None:
+        """What a display with `*xs` or `**d` in it means: `[1, *xs]` is `[1] + list(xs)`. None for other displays."""
+        if not any(k is None for k in expr.keys) if isinstance(expr, ast.Dict) else not any(isinstance(e, ast.Starred) for e in expr.elts):
+            return None
+        parts: list[ast.expr] = []
+        display: ast.expr | None = None                             # the last part, while it can take more items
+        empty = ast.Dict([], []) if isinstance(expr, ast.Dict) else ast.List([], ast.Load()) if isinstance(expr, ast.List) else \
+            ast.Set([]) if isinstance(expr, ast.Set) else ast.Tuple([], ast.Load())
+
+        def add(item: ast.expr, key: ast.expr | None = None) -> None:
+            nonlocal display
+            if display is None:
+                parts.append(display := copy.deepcopy(empty))
+            if isinstance(display, ast.Dict):
+                display.keys.append(key)
+                display.values.append(item)
+            elif isinstance(display, (ast.List, ast.Tuple, ast.Set)):
+                display.elts.append(item)
+
+        def spread(value: ast.expr, kind: type[Ty], name: str) -> None:
+            nonlocal display
+            display, ty = None, self.infer(value) if isinstance(value, ast.IfExp) else None
+            is_one = isinstance(ty, kind) and not (isinstance(ty, DictOf) and ty.filling or isinstance(ty, SetOf) and ty.frozen)
+            parts.append(value if is_one and not isinstance(expr, ast.Set) else ast.Call(ast.Name(name, ast.Load()), [value], []))
+
+        if isinstance(expr, ast.Dict):
+            for key, value in zip(expr.keys, expr.values, strict=True):
+                if key is None:
+                    spread(value, DictOf, "dict")
+                else:
+                    add(value, key)
+        else:
+            kind, name = (ListOf, "list") if isinstance(expr, ast.List) else (SetOf, "set") if isinstance(expr, ast.Set) else (TupleOf, "tuple")
+            for item in expr.elts:
+                if not isinstance(item, ast.Starred):
+                    add(item)
+                elif isinstance(expr, ast.Tuple) and (items := self._items(item.value)) is not None:
+                    for each in items:
+                        add(each)
+                else:
+                    spread(item.value, kind, name)
+        if not parts or len(parts) == 1 and isinstance(parts[0], ast.IfExp) and not isinstance(expr, ast.Set):
+            parts.append(empty)                                     # the result is a new object
+        made = parts[0]
+        for part in parts[1:]:
+            made = ast.BinOp(made, ast.BitOr() if isinstance(expr, (ast.Set, ast.Dict)) else ast.Add(), part)
+        placed(made, expr)
+        self.meant[expr] = made
+        return made
+
+    def _items(self, expr: ast.expr) -> list[ast.expr] | None:
+        """The items of a tuple of fixed length, each as an expression. The tuple has to have a name."""
+        if isinstance(expr, ast.Tuple) and not any(isinstance(e, ast.Starred) for e in expr.elts):
+            return expr.elts
+        ty = plain(self.infer(expr))
+        if not isinstance(ty, TupleFix):
+            return None
+        if isinstance(made := self.meant.get(expr), ast.Tuple):
+            return made.elts
+        if not self.is_place(expr) or any(isinstance(n, ast.Call) or n in self.meant for n in ast.walk(expr)):
+            self.report("S414", expr, f"give this `{show(ty)}` a name first; its items are read one by one")
+        return [ast.Subscript(expr, ast.Constant(n), ast.Load()) for n in range(len(ty.items))]
 
     def _dict(self, expr: ast.Dict) -> Ty:
         if not expr.keys:
@@ -1009,7 +1090,7 @@ class Expressions:
     def _membership(self, node: ast.expr, item: ast.expr, container: ast.expr) -> None:
         left = self.infer(item)
         hashed = text = False
-        if isinstance(container, (ast.Tuple, ast.List)) and container.elts:
+        if isinstance(container, (ast.Tuple, ast.List)) and container.elts and self._spread(container) is None:
             elem = union(self.infer(e) for e in container.elts)
         elif isinstance(container, ast.Call) and self._is_iterator_call(container):
             elem = self.iterable(container)
@@ -1121,6 +1202,9 @@ class Expressions:
                     self.check(expr.body, want)
                 with self.under(fails):
                     self.check(expr.orelse, want)
+                return True
+            case ast.List() | ast.Tuple() | ast.Set() | ast.Dict() if (made := self._spread(expr)) is not None:
+                self.check(made, want)
                 return True
             case ast.List(elts=elts):
                 for m in members(want):
@@ -1323,7 +1407,7 @@ class Expressions:
                     self.check(expr.elt, want)
                     return want
                 return self.infer(expr.elt)
-        if want is not None and isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        if want is not None and isinstance(expr, (ast.List, ast.Tuple, ast.Set)) and self._spread(expr) is None:
             for elt in expr.elts:
                 self.check(elt, want)
             self.expr_types[expr] = ListOf(want) if isinstance(expr, ast.List) else \

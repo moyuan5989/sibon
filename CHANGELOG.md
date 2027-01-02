@@ -13,6 +13,8 @@
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
+- Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
+- `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.
 - The variable of a `for` loop can be used again after an assignment: `for i in xs: ...`, then `i = ready.pop()`. This was error S126.
 - A method that changes `self` without `@mutating` is reported once, as S509, and `sibon fix` adds the decorator. Every change was an error S505.
 - A private method without a contract can be called while an invariant of `self` is broken, and can leave one broken. If it has no proof of its own, it is

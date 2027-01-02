@@ -148,7 +148,7 @@ _ALL: tuple[Rule, ...] = (
          "fixed tuple of them", stage="types"),
     Rule("C413", "C", "condition that is not clear", "write `len(xs) > 0`, `n != 0` or `x is not None`",
          autofix=True, stage="types"),
-    Rule("S414", "S", "operation not in the subset", "use an operation that the type has", stage="types"),
+    Rule("S414", "S", "operation not in the subset", "use an operation that the type has, or name a value before its parts are read", stage="types"),
     Rule("S415", "S", "arguments do not fit the parameters", "pass each parameter once; pass a variable to a "
          "Mut parameter", stage="types"),
     Rule("S416", "S", "a call that changes something, after another part of the statement",
@@ -209,7 +209,7 @@ _ALL: tuple[Rule, ...] = (
     Rule("D306", "D", "`async for`, async comprehensions and async generators",
          "use gather_all, or await calls one at a time"),
     Rule("D307", "D", "floating point", "use integers (for money, integer cents) and `//`"),
-    Rule("D308", "D", "`*args`, `**kwargs` and star unpacking", "pass a tuple or a dataclass"),
+    Rule("D308", "D", "`*args`, `**kwargs`, or a star outside a list, tuple or set display", "pass a tuple or a dataclass"),
 )
 
 RULES: dict[str, Rule] = {rule.code: rule for rule in _ALL}
