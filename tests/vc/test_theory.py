@@ -154,6 +154,16 @@ def chosen_keys(d: dict[str, int], k: int) -> bool:
     return [n for n in sorted(d) if d[n] > k] == [n for n in d if d[n] > k and n != ""]
 
 
+def looked_up(d: dict[int, int], e: dict[int, str], s: frozenset[int], xs: list[int], k: int, v: int, name: str) -> bool:
+    if SPEC:
+        requires(all(x in d for x in e) and all(x in d for x in xs) and k in e)
+    seen = [(v, d[x]) for x, v in e.items() if x not in s]
+    row = sorted(list(e), key=lambda x: d[x])
+    fallen = sorted(xs, key=lambda x: d[x], reverse=True)
+    chosen = {x: d[x] for x in row if x not in s}
+    return len(seen) + len(row) + len(fallen) + len(chosen) + sum(d[x] for x in xs) > 0
+
+
 def decorated(names: list[str], k: int) -> bool:
     return [n for _, n in sorted((len(n) * k, n) for n in names)] == sorted(names, key=lambda n: (len(n) * k, n))
 
@@ -279,7 +289,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
             "find_end", "rfind_start", "rfind_end", "count_missing", "rsplit_some", "rsplit_missing", "split_count", "partition_whole", "rpartition_whole",
             "ljust_length", "rjust_length", "center_length", "zfill_length", "isascii_empty", "isdecimal_empty", "isnumeric_empty", "isidentifier_empty",
-            "join_append", "join_characters", "join_character", "join_concat", "sorted_items", "sorted_column", "columns", "was_sorted_up", "stable_sorted_down", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "places", "first_key", "again", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
+            "join_append", "join_characters", "join_character", "join_concat", "sorted_items", "sorted_column", "columns", "was_sorted_up", "stable_sorted_down", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "places", "first_key", "again", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>", "through", "elsewhere", "beside", "moved", "gone_sorted_up", "last_sorted_up", "now_sorted_up", "alike_sorted_up", "update_twice", "same_cut", "keys", "has", "get"} <= labels
 
 
 @pytest.mark.parametrize(("context", "axiom"), CASES, ids=[a.label for _, a in CASES])

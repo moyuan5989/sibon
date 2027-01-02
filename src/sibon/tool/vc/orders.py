@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 
 from sibon.tool.types import ty as types
 from sibon.tool.types.ty import Fn, Ty
+from sibon.tool.vc.lookups import changes
 from sibon.tool.vc.terms import BOOL, INT, Term, and_, captures, eq, implies, ite, not_, num, or_, quantify, substitute, var
 from sibon.tool.vc.theory import TEXT, Theory
 from sibon.tool.vc.values import Val, Values
@@ -35,6 +36,7 @@ class Functions:
         self._columns: dict[str, tuple[str, Term, Term, tuple[Term, ...]]] = {}     # comprehensions without a condition
         self._related: set[tuple[str, str]] = set()
         self._matched: set[tuple[str, str, bool]] = set()
+        self._moved: set[tuple[str, str]] = set()
 
     def apply(self, function: Val, args: Sequence[Val]) -> Val:
         assert isinstance(function.ty, Fn)
@@ -56,6 +58,7 @@ class Functions:
             theory.declare(name, [t.sort for t in captured], sort)
             applied = theory.on("apply", theory.call(name, *captured.values()), *own.values())
             theory.axiom(f"result {name}", [*captured.values(), *own.values()], eq(applied, body), applied)
+            self._keys_change()
         return Val(theory.call(name, *captured), ty)
 
     def _less(self, key: Val, a: Term, b: Term, element: Ty) -> Term:
@@ -89,6 +92,7 @@ class Functions:
                                                             and_((num(0) <= earlier, earlier < theory.length(t), eq(theory.at(t, earlier), low)))), earlier, late=True)
             theory.axiom(f"stable_{name}", [f, t, i, j], implies(and_((num(0) <= i, i < j, j < theory.length(t))),
                                                                 or_((self._less(by, second, first, element), earlier < later))), (low, high), late=True)
+            self._one_more_or_less(name, by, descending)
             self._first(name, [f, t], theory.at(whole, num(0)), t, lambda a, b: self._less(by, *((b, a) if descending else (a, b)), element))
             theory.commute(name, (f,), s.sort, sorts=True)
             self._keyed[name] = by, descending
@@ -104,6 +108,59 @@ class Functions:
             self._plain[s.sort, descending] = name, key.term
             self._relate()
         return theory.call(name, key.term, s)
+
+    def _one_more_or_less(self, name: str, by: Val, descending: bool) -> None:
+        """What a list is sorted to when an element goes or comes last. `now.…(f, s, i)`: where the element `s[i]` is in the sorted list."""
+        theory = self.theory
+        assert isinstance(by.ty, Fn)
+        key, sort = theory.functions[name][0]
+        s, i, j, x = var("s", sort), var("i", INT), var("j", INT), var("x", theory.elements[sort])
+        now, size = f"now.{name}", theory.length(s)
+        theory.declare(now, (key, sort, INT), INT)
+        whole, place = theory.call(name, by.term, s), theory.call(now, by.term, s, i)
+        inside = and_((num(0) <= i, i < size))
+        theory.axiom(f"now_{name}", [by.term, s, i], implies(inside, and_((
+            num(0) <= place, place < size, eq(theory.at(whole, place), theory.at(s, i)),
+            implies(theory.distinct(s), eq(theory.first(whole, theory.at(s, i)), place))))), place)
+        less = theory.call(name, by.term, theory.concat(theory.take(s, i), theory.drop(s, j)))
+        theory.axiom(f"gone_{name}", [by.term, s, i, j], implies(and_((inside, eq(j, i + 1))), eq(less, theory.without(whole, place))), less)
+        longer = theory.append(s, x)
+        more, last = theory.call(name, by.term, longer), theory.call(now, by.term, longer, size)
+        following = theory.at(whole, last)
+        before = self._less(by, *((following, x) if descending else (x, following)), by.ty.params[0])
+        put = theory.concat(theory.append(theory.take(whole, last), x), theory.drop(whole, last))
+        theory.axiom(f"last_{name}", [by.term, s, x], and_((
+            num(0) <= last, last <= size, or_((and_((eq(last, size), eq(more, theory.append(whole, x)))), and_((last < size, before, eq(more, put))))))), more)
+
+    def _keys_change(self) -> None:
+        """Sorted by what a dictionary says: if it changes at one key, all other elements stay in the same order."""
+        theory = self.theory
+        for made, function in self.made.items():
+            arrow = theory.functions[made][1]
+            for name, (by, descending) in self._keyed.items():
+                key, sort = theory.functions[name][0]
+                if key != arrow or (made, name) in self._moved:
+                    continue
+                self._moved.add((made, name))
+                s, i = var("s", sort), var("i", INT)
+                f, item = theory.call(made, *function.captured), theory.at(s, i)
+                whole = theory.call(name, f, s)
+                for change in changes(theory, function.captured, (function.result,)):
+                    later = change.made(whole)
+                    asked = or_(tuple(eq(substitute(k, {function.params[0]: item}), change.key) for k in change.asked))
+                    hit = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), asked)), [(item,)])
+                    bound = [s, *change.bound, *function.captured]
+                    theory.axiom(f"elsewhere {made} {name} {change.name}", bound, or_((hit, eq(later, whole))), later)
+                    if change.asked == function.params:
+                        where, x = theory.first(s, change.key), change.key
+                        rest, place = theory.without(whole, theory.call(f"now.{name}", f, s, where)), theory.call(f"now.{name}", change.made(f), s, where)
+                        assert isinstance(by.ty, Fn)
+                        size, following, new = theory.length(rest), theory.at(rest, place), replace(by, term=change.made(f))
+                        ahead = not_(self._less(new, *((x, following) if descending else (following, x)), by.ty.params[0]))
+                        put = theory.concat(theory.append(theory.take(rest, place), x), theory.drop(rest, place))
+                        theory.axiom(f"moved {made} {name} {change.name}", bound, implies(and_((theory.distinct(s), theory.contains(s, x))), and_((
+                            num(0) <= place, place <= size,
+                            or_((and_((eq(place, size), eq(later, theory.append(rest, x)))), and_((place < size, ahead, eq(later, put)))))))), later)
 
     def column(self, name: str, source: str, x: Term, item: Term, captured: tuple[Term, ...]) -> None:
         """A comprehension `[item for x in s]`, the function `name` of `s` and what it captures."""
@@ -133,6 +190,7 @@ class Functions:
                 same = theory.equal(t, theory.call(name, s, *captured))
                 theory.axiom(f"sorted_items {name} {by}", [s, *captured, key.term, t], or_((eq(first, last), not_(same), other)), (first, last), late=True)
         self._match()
+        self._keys_change()
 
     def _match(self) -> None:
         """`[n for _, n in sorted((-f(n), n) for n in s)]` is `sorted(sorted(s), key=f, reverse=True)`.

@@ -100,6 +100,8 @@ class Choices:
         theory = self.theory
         s, kept, p = self._function(first)
         f = self.images[name]
+        if f.condition != TRUE and p.condition == TRUE and len(p.parts) == 1 and kept.sort == theory.functions[name][0][0]:
+            self._through(name, first)
         if TRUE in (f.condition, p.condition) or p.parts != (p.x,) or kept.sort != s.sort or theory.functions[name][0][0] != s.sort:
             return
         captured = [var(f"d.{i}", c.sort) for i, c in enumerate(f.captured)]
@@ -108,6 +110,18 @@ class Choices:
         lost = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), wanted, not_(substitute(p.condition, {p.x: item})))), [(item,)])
         whole = theory.call(name, kept, *captured)
         theory.axiom(f"again {name} {first}", [s, *p.captured, *captured], or_((eq(whole, theory.call(name, s, *captured)), lost)), whole, late=True)
+
+    def _through(self, name: str, column: str) -> None:
+        """What a condition chooses from a column, `[x for x in [f(y) for y in s] if p(x)]`, is `[f(y) for y in s if p(f(y))]`."""
+        s, made, c = self._function(column)
+        f, [item] = self.images[name], c.parts
+        if c.x not in variables(item):
+            return
+        captured = [var(f"d.{i}", t.sort) for i, t in enumerate(f.captured)]
+        given = {f.x: item, **dict(zip(f.captured, captured, strict=True))}
+        whole = self.theory.call(name, made, *captured)
+        direct = self.image(s, c.x, substitute(f.condition, given), [substitute(p, given) for p in f.parts], whole.sort)
+        self.theory.axiom(f"through {name} {column}", [s, *c.captured, *captured], eq(whole, direct), whole, late=True)
 
     def _origin(self, s: Term) -> Term:
         """A number for a list, the same for lists whose places belong together, such as a list and what a comprehension makes of all its elements.

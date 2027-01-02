@@ -20,6 +20,7 @@ from sibon.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contr
 from sibon.tool.vc.execute import Executor
 from sibon.tool.vc.folds import Folds
 from sibon.tool.vc.history import History, histories
+from sibon.tool.vc.lookups import changes
 from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
 from sibon.tool.vc.state import Known, State, writes
@@ -516,6 +517,7 @@ class Context:
             theory.declare(name, (source.sort, *(t.sort for t in captured)), sort)
             define = self._list_axioms if len(parts) == 1 else self._dict_axioms
             define(name, source.sort, sort, self.images[name])
+            self._elsewhere(name, source.sort, self.images[name])
             if parts == [element] and condition != TRUE and source.sort == sort:
                 theory.commute(name, tuple(captured.values()), sort, sorts=False)
                 every = var("s", sort)
@@ -580,15 +582,32 @@ class Context:
         there = and_((num(0) <= at, at < theory.length(before), eq(theory.at(before, at), of(item, old))))
         rule("without", [d, k], and_((implies(chosen, and_((there, eq(less, theory.without(before, at))))),
                                       implies(not_(chosen), eq(less, before)))), less)
-        if over == "keys":
-            return                                              # they stay as they are
-        new = of(item, v)
-        added = theory.concat(theory.append(theory.take(before, at), new), theory.drop(before, at))
-        rule("set", [d, k, v], and_((
-            implies(and_((chosen, still)), eq(changed, theory.update(before, at, new))),
-            implies(and_((chosen, not_(still))), eq(changed, theory.without(before, at))),
-            implies(and_((not_(chosen), still)), and_((num(0) <= at, at <= theory.length(before), eq(changed, added)))),
-            implies(not_(or_((chosen, still))), eq(changed, before)))), changed)
+
+        def replaced(after: Term, still: Term, new: Term) -> Term:
+            added = theory.concat(theory.append(theory.take(before, at), new), theory.drop(before, at))
+            return and_((
+                implies(chosen, there),
+                implies(and_((chosen, still)), eq(after, theory.update(before, at, new))),
+                implies(and_((chosen, not_(still))), eq(after, theory.without(before, at))),
+                implies(and_((not_(chosen), still)), and_((num(0) <= at, at <= theory.length(before), eq(after, added)))),
+                implies(not_(or_((chosen, still))), eq(after, before))))
+
+        if over != "keys":                                      # they stay as they are
+            rule("set", [d, k, v], replaced(changed, still, of(item, v)), changed)
+        its_key = None if over == "values" else function.x if over == "keys" else theory.part(function.x, 0)
+        for change in changes(theory, function.captured, (function.condition, item)):
+            if change.asked == (its_key,):
+                after, still, new = (substitute(change.made(t), {change.key: k}) for t in (before, chosen, of(item, old)))
+                rule(f"beside {change.name}", [d, k, *change.value], replaced(after, still, new), after)
+
+    def _elsewhere(self, name: str, source: str, function: Image) -> None:
+        """A comprehension stays the same if a dictionary or a set that it uses changes at a key that no element looks up."""
+        theory, s, i = self.theory, var("s", source), var("i", INT)
+        item, whole = theory.at(s, i), theory.call(name, s, *function.captured)
+        for change in changes(theory, function.captured, (function.condition, *function.parts)):
+            later, asked = change.made(whole), or_(tuple(eq(substitute(k, {function.x: item}), change.key) for k in change.asked))
+            hit = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), asked)), [(item,)])
+            theory.axiom(f"elsewhere {name} {change.name}", [s, *change.bound, *function.captured], or_((hit, eq(later, whole))), later)
 
     def _list_axioms(self, name: str, source: str, sort: str, function: Image) -> None:
         theory, x, condition, [item], captured = self.theory, function.x, function.condition, function.parts, function.captured
@@ -687,14 +706,20 @@ class Context:
             theory.axiom(f"{label} {name}", [*bound, *captured], body, *patterns)
 
         whole, item = image(s), at(s, i)
-        there = and_((num(0) <= i, i < size(s), substitute(condition, {x: item})))
+        inside = and_((num(0) <= i, i < size(s), substitute(condition, {x: item})))
         its_key, its_value = (substitute(p, {x: item}) for p in (key, value))
         rule("nil", [], eq(image(theory.nil(source)), theory.call(f"empty.{sort}")), image(theory.nil(source)))
         appended = ite(condition, theory.on("set", whole, key, value), whole)
         rule("append", [s, x], implies(fits(source, x), eq(image(theory.append(s, x)), appended)), image(theory.append(s, x)))
         rule("concat", [s, t], eq(image(theory.concat(s, t)), theory.on("merged", whole, image(t))), image(theory.concat(s, t)))
         rule("len", [s], size(theory.on("keys", whole)) <= size(s), theory.on("keys", whole))
-        origin = and_((there, eq(its_key, k), eq(theory.on("get", whole, k), its_value)))
+        if key == x:
+            listed = s if condition == TRUE else self.image(s, x, condition, (x,), source)
+            rule("keys", [s], implies(theory.distinct(s), eq(theory.on("keys", whole), listed)), theory.on("keys", whole))
+            there, found = theory.on("has", whole, k), theory.on("get", whole, k)
+            rule("has", [s, k], eq(there, and_((theory.contains(s, k), substitute(condition, {x: k})))), there)
+            rule("get", [s, k], implies(there, eq(found, substitute(value, {x: k}))), found)
+        origin = and_((inside, eq(its_key, k), eq(theory.on("get", whole, k), its_value)))
         rule("origin", [s, k], implies(theory.on("has", whole, k), quantify("exists", [i], origin, [(item,)])),
              theory.on("has", whole, k))
-        rule("kept", [s, i], implies(there, theory.on("has", whole, its_key)), (whole, item))
+        rule("kept", [s, i], implies(inside, theory.on("has", whole, its_key)), (whole, item))

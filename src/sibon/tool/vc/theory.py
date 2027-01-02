@@ -418,6 +418,8 @@ class Theory:
              implies(and_((inside, zero <= n, n < size(s))), eq(at(update(s, i, x), n), ite(eq(n, i), x, at(s, n)))),
              at(update(s, i, x), n), (at(s, n), update(s, i, x)))
         rule("at_updated", [s, i, x], implies(inside, eq(at(update(s, i, x), i), x)), update(s, i, x))
+        twice = update(update(s, i, x), i, y)
+        rule("update_twice", [s, i, x, y], implies(inside, eq(twice, update(s, i, y))), twice)
 
         some = quantify("exists", [i], and_((inside, eq(at(s, i), x))), [(at(s, i),)])
         rule("contains", [s, x], eq(contains(s, x), some), contains(s, x))
@@ -693,6 +695,8 @@ class Theory:
                 self.axiom(f"{label}_{name}", bound, implies(and_((num(0) <= n, n < self.length(t))), body), pattern)
 
             rule("parts", [t, n], eq(whole, self.concat(self.take(t, n), self.drop(t, n + 1))), whole)
+            other = self.call(name, self.update(t, n, y), n)
+            rule("same", [t, n, y], eq(other, whole), other)
             count = self.on("count", whole, y)
             rule("count", [t, n, y], eq(count, self.on("count", t, y) - ite(eq(gone, y), num(1), num(0))), count)
             some = self.contains(whole, y)
@@ -814,6 +818,7 @@ class Theory:
         """`whole`, a function of `t` and `others`, has the elements of `t` in some order."""
         i = var("i", INT)
         self.axiom(f"len_{name}", [*others, t], eq(self.length(whole), self.length(t)), whole)
+        self.axiom(f"alike_{name}", [*others, t], eq(self.distinct(whole), self.distinct(t)), self.distinct(whole))
         for label, holds in ("count", self.on("count", whole, x)), ("contains", self.contains(whole, x)):
             same = self.on(label, t, x)
             self.axiom(f"{label}_{name}", [*others, t, x], eq(holds, same), holds, (same, whole))

@@ -123,7 +123,9 @@ class Model:
             tables += sets
             if not tables and variable.sort != INT:
                 raise NotImplementedError(f"a quantifier over {variable.sort}")
-            found = [(*f, v) for f in found for v in ((*keys, self.value(variable.sort, self.rng)) if tables else INTEGERS)]
+            some = (*keys, self.value(variable.sort, self.rng)) if tables else ()
+            values = tuple(dict.fromkeys((*some, *INTEGERS))) if variable.sort == INT else some     # a number can be a key or a position
+            found = [(*f, v) for f in found for v in values]
         return found
 
     def call(self, term: Term, args: list[Value]) -> Value:
@@ -157,13 +159,15 @@ class Model:
             *given, i = args
             places = [place for place, chosen in enumerate(self._rounds(op.removeprefix("from."), given)) if chosen is not None]
             return places[i] if isinstance(i, int) and 0 <= i < len(places) else 0
-        if op.startswith("was.sorted"):         # the place from which an element of a sorted list comes
+        if op.startswith(("was.sorted", "now.sorted")):     # where an element of a sorted list was, and where one of the list is then
             function, items, i = args
             assert isinstance(items, tuple)
-            kind, _, arrow = op.removeprefix("was.").partition(".")
+            kind, _, arrow = op[4:].partition(".")
             keys = [self._function("apply", f"apply.{arrow}", self.theory.arrows[arrow][1], [function, x]) for x in items]
             places = sorted(range(len(items)), key=lambda n: cast(Any, keys[n]), reverse=kind == "sorted_down")
-            return places[i] if isinstance(i, int) and 0 <= i < len(places) else 0
+            if not isinstance(i, int) or not 0 <= i < len(places):
+                return 0
+            return places[i] if op.startswith("was.") else places.index(i)
         if op.startswith("only."):              # the first place that a condition chooses
             return next((i for i, chosen in enumerate(self._rounds(op.removeprefix("only."), args)) if chosen is not None), 0)
         for cases in self.theory.datatypes.values():
@@ -249,8 +253,8 @@ class Model:
         match name, args[1:]:
             case "has", [k]:
                 return k in table
-            case "get", [k] if k in table:
-                return table[k]
+            case "get", [k]:                    # where nothing is, all dictionaries have the same value
+                return table[k] if k in table else self.arbitrary(sort, op, k)
             case "keys", _:
                 return tuple(table)
             case "values", _:
