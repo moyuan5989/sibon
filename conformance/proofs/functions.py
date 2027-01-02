@@ -211,3 +211,17 @@ def last_places(ages: list[int]) -> list[int]:
     if SPEC:
         ensures(lambda r: r == [i for _, i in sorted(((age, i) for i, age in enumerate(ages)), reverse=True)])
     return sorted(range(len(ages)), key=lambda i: (ages[i], i), reverse=True)
+
+
+def first_shortest(names: list[str]) -> str:
+    if SPEC:
+        requires(len(names) > 0)
+        ensures(lambda r: r == sorted(names, key=lambda n: len(n))[0])
+    return min(names, key=lambda n: len(n))
+
+
+def first_longest(names: list[str]) -> str:
+    if SPEC:
+        requires(len(names) > 0)
+        ensures(lambda r: r == sorted(names, key=lambda n: len(n), reverse=True)[0])
+    return max(names, key=lambda n: len(n))

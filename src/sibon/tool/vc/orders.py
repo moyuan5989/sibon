@@ -5,7 +5,7 @@ of a lambda see to it), so it can be a term. `apply` says what it returns.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from sibon.tool.types import ty as types
@@ -81,6 +81,8 @@ class Functions:
             falls = self._less(by, *((here, following) if descending else (following, here)), key.ty.params[0])
             theory.axiom(f"in_order_{name}", [f, t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < theory.length(t), falls)),
                                                                               [(here, following)]))), whole)
+            element = key.ty.params[0]
+            self._first(name, [f, t], theory.at(whole, num(0)), t, lambda a, b: self._less(by, *((b, a) if descending else (a, b)), element))
             theory.commute(name, (f,), s.sort, sorts=True)
             self._keyed[name] = by, descending
             self._relate()
@@ -136,19 +138,24 @@ class Functions:
         name = f"{which}_by.{key.term.sort}"
         if name not in theory.functions:
             theory.declare(name, (key.term.sort, s.sort), theory.elements[s.sort])
-            f, t, i, j = var("f", key.term.sort), var("s", s.sort), var("i", INT), var("j", INT)
+            f, t = var("f", key.term.sort), var("s", s.sort)
             best, by, element = theory.call(name, f, t), replace(key, term=f), key.ty.params[0]
 
             def better(a: Term, b: Term) -> Term:
                 return self._less(by, a, b, element) if which == "min" else self._less(by, b, a, element)
 
-            there, earlier = theory.at(t, i), theory.at(t, j)
-            inside = and_((num(0) <= i, i < theory.length(t)))
-            before = quantify("forall", [j], implies(and_((num(0) <= j, j < i)), better(best, earlier)), [(earlier,)])
-            first = quantify("exists", [i], and_((inside, eq(there, best), before)), [(there,)])
-            theory.axiom(f"element_{name}", [f, t], or_((eq(theory.length(t), num(0)), first)), best)
-            theory.axiom(f"bound_{name}", [f, t, i], implies(inside, not_(better(there, best))), (best, there))
+            self._first(name, [f, t], best, t, better)
         return theory.call(name, key.term, s)
+
+    def _first(self, name: str, params: list[Term], best: Term, s: Term, better: Callable[[Term, Term], Term]) -> None:
+        """`best` is the first of the best elements of `s`. So `min(s, key=f)` and `sorted(s, key=f)[0]` are the same."""
+        theory, i, j = self.theory, var("i", INT), var("j", INT)
+        there, earlier = theory.at(s, i), theory.at(s, j)
+        inside = and_((num(0) <= i, i < theory.length(s)))
+        before = quantify("forall", [j], implies(and_((num(0) <= j, j < i)), better(best, earlier)), [(earlier,)])
+        first = quantify("exists", [i], and_((inside, eq(there, best), before)), [(there,)])
+        theory.axiom(f"element_{name}", params, or_((eq(theory.length(s), num(0)), first)), best)
+        theory.axiom(f"bound_{name}", [*params, i], implies(inside, not_(better(there, best))), (best, there))
 
     def place(self, row: Val, x: Val, after: bool) -> Term:
         """`bisect_right(row, x)` if `after`, and `bisect_left(row, x)`.

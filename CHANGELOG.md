@@ -17,6 +17,7 @@
 - A private method without a contract can be called while an invariant of `self` is broken, and can leave one broken. If it has no proof of its own, it is
   proved as a part of the methods that call it: `self._close(day)` after `del self.talks[name]`.
 - `[n for _, n in sorted((-len(n), n) for n in names)]` is known to be `sorted(names, key=lambda n: (-len(n), n))`.
+- `sorted(names, key=len)[0]` is known to be `min(names, key=len)`, also if several names are equally short.
 - `sorted(d) == sorted(e)` if the keys of two dictionaries, or the elements of two sets, are the same.
 - `time // width * width` as the name of a group: a goal that exhausts the solver is also tried without the meaning of products of two unknowns.
 - `[n for n in xs if len(n) == 5]` is known to be the same for `xs` and for `[n for n in xs if len(n) > 3]`.
