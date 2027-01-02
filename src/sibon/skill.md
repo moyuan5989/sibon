@@ -388,7 +388,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S123 | S | specification clause in the wrong place | contracts (requires, ensures, raises, decreases, diverges) go in the `if SPEC:` block that starts the function; invariant and decreases in the block that starts a loop; proof steps come after them, or in a block of their own |  |
 | S124 | S | ghost code affects execution | proof blocks may not return, break, continue, raise, await or assign executable variables |  |
 | S125 | S | ghost variable name is not fresh | give the ghost variable a name not used by executable code, globals or builtins |  |
-| S126 | S | name bound by for, except, with or case is used outside its block | use a fresh name for each such binding and do not use it after the block |  |
+| S126 | S | value that for, except, with or case gave a name is used outside the block | assign to the name first, or keep the value in another variable inside the block |  |
 | S127 | S | `case NAME:` captures instead of comparing | write the qualified constant, such as `case Color.RED:` | yes |
 | S128 | S | type not in the 2027 edition | use int, bool, str, tuple, frozenset, dataclasses, Enum, list, dict, set |  |
 | S129 | S | class form not in the subset | use a class whose `__init__` gives every field a value, @dataclass or @dataclass(frozen=True) with no other option than slots=True, Enum, Exception, Protocol or (Capability, Protocol); no class attributes |  |

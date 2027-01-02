@@ -117,7 +117,7 @@ REJECT: list[tuple[str, str, str]] = [
              "    return x\n", "ghost shadows global (A9)"),
     ("S126", "def f(xs: list[int]) -> int:\n    for x in xs:\n        pass\n    return x\n", "loop variable after loop"),
     ("S126", "def f(x: int) -> int:\n    try:\n        return 1 // x\n    except ZeroDivisionError as e:\n"
-             "        pass\n    e = 1\n    return e\n", "except name reused"),
+             "        pass\n    return e\n", "except name after its block"),
     ("S127", "from enum import Enum\nclass Color(Enum):\n    RED = 1\n    BLUE = 2\nRED = Color.RED\n"
              "def f(c: Color) -> int:\n    match c:\n        case RED:\n            return 1\n", "capture pattern"),
     ("S128", "def f(x: bytearray) -> int:\n    return 0\n", "bytearray"),
@@ -323,3 +323,72 @@ def test_span_columns_are_characters() -> None:
     text = "# sibon: 2027\ndef f(x: int) -> str:\n    s = 'é'; return f'{x!r}'\n"
     (diag,) = check_source(SourceFile("t.py", text))
     assert (diag.code, diag.span.line, diag.span.col) == ("S122", 3, 23)
+
+
+REACHED = """\
+def some(xs: list[int], c: bool) -> int:
+    for i in xs:
+        pass
+    if c:
+        i = 1
+    return i
+
+
+def round_again(xs: list[int], n: int) -> int:
+    i = 0
+    for _ in range(n):
+        n += i
+        for i in xs:
+            pass
+    return n
+
+
+def handled(x: int) -> int:
+    e = 1
+    try:
+        x = 1 // x
+    except ZeroDivisionError as e:
+        pass
+    return e
+
+
+def other_part(x: int, xs: list[int]) -> int:
+    i = 1
+    try:
+        for i in xs:
+            x = x // i
+    except ZeroDivisionError:
+        x = i
+    return x
+
+
+def added(xs: list[int]) -> int:
+    for i in xs:
+        pass
+    i += 1
+    return 0
+
+
+def tested(xs: list[int]) -> int:
+    i = 5
+    while i > 0:
+        for i in xs:
+            pass
+    return 0
+
+
+def unpacked(rows: list[tuple[int, int]]) -> int:
+    for a, b in rows:
+        pass
+    a = 1
+    return a + b
+"""
+
+
+def test_a_value_from_a_block_can_still_be_there() -> None:
+    """A later or another assignment, or one that is not on every path, does not help."""
+    found = check_source(SourceFile("t.py", "# sibon: 2027\n" + REACHED))
+    names = [line.removeprefix("def ").partition("(")[0] for line in REACHED.split("\n") if line.startswith("def ")]
+    starts = [i for i, line in enumerate(REACHED.split("\n"), 2) if line.startswith("def ")]
+    assert {d.code for d in found} == {"S126"}
+    assert [names[sum(start <= d.span.line for start in starts) - 1] for d in found] == names

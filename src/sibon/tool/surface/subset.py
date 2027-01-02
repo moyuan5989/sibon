@@ -63,6 +63,21 @@ def _syntax_error(src: SourceFile, err: SyntaxError) -> Diagnostic:
     return Diagnostic("X001", Span(src.path, line, col, line, col), err.msg)
 
 
+def _before(stmt: ast.AST, parent: ast.AST) -> list[ast.stmt]:
+    """The statements before this one in the same block, the nearest first."""
+    for field in ("body", "orelse", "finalbody"):
+        block: list[ast.stmt] | ast.expr = getattr(parent, field, [])           # the body of a lambda is an expression
+        if isinstance(block, list) and (here := [i for i, s in enumerate(block) if s is stmt]):
+            return block[:here[0]][::-1]
+    return []
+
+
+def _assigns(stmt: ast.stmt, name: str) -> bool:
+    """Whether a statement is an assignment to the variable."""
+    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) and stmt.value is not None else []
+    return any(n.id == name and isinstance(n.ctx, ast.Store) for t in targets for n in _names_in_target(t))
+
+
 def _names_in_target(target: ast.expr) -> Iterator[ast.Name]:
     for node in ast.walk(target):
         if isinstance(node, ast.Name):
@@ -1146,9 +1161,29 @@ class SubsetChecker:
                     self.report("S126", binder, f"`{name}` is rebound inside the block that binds it")
         for node in nodes:
             if isinstance(node, ast.Name) and node.id in names and not self.locally_bound(node):
-                if not any(b_name == node.id and self.is_within(node, block) for b_name, block, _ in blocks):
-                    self.report("S126", node, f"`{node.id}` is bound by a for, except, with or case block and is "
-                                              f"used outside it")
+                binders = [block for name, block, _ in blocks if name == node.id]
+                if not any(self.is_within(node, b) for b in binders) and self._reached_by(node, binders):
+                    self.report("S126", node, f"`{node.id}` can still have the value that a for, except, with or case block gave it; "
+                                              f"assign to it first, or keep the value in another variable")
+
+    def _reached_by(self, node: ast.Name, blocks: list[ast.AST]) -> bool:
+        """Whether one of the blocks, which bind the name, can have been the last one to bind it when `node` is evaluated."""
+        above = [*self.ancestors(node)]
+        if isinstance(node.ctx, ast.Store) and not isinstance(above[0], ast.AugAssign):
+            return False
+        child: ast.AST = node
+        for parent in above:
+            for earlier in _before(child, parent):
+                if any(self.is_within(b, earlier) for b in blocks):
+                    return True
+                if _assigns(earlier, node.id):
+                    return False
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return False
+            if isinstance(parent, ast.stmt) and not isinstance(parent, ast.If) and any(self.is_within(b, parent) for b in blocks):
+                return True                                     # in an earlier round of a loop, or in another part of a `try`
+            child = parent
+        return False
 
     def _check_ghost_names(self, fn: FunctionNode, nodes: list[ast.AST]) -> None:
         params = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}

@@ -275,3 +275,31 @@ def stops(xs: list[int]) -> int:
             break
         assert state == 1
     return state
+
+
+def sum_again(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r == sum(xs))
+    total = 0
+    for x in xs:
+        if SPEC:
+            invariant(total == sum(done(xs)))
+        total += x
+    x = total
+    return x
+
+
+def emptied(xs: list[int]) -> int:
+    if SPEC:
+        ensures(lambda r: r == 0)
+    ready: list[int] = []
+    for i in xs:
+        ready.append(i)
+    n = 0
+    while ready:
+        if SPEC:
+            invariant(n == 0)
+            decreases(len(ready))
+        i = ready.pop()
+        n += i - i
+    return n
