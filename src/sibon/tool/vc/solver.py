@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from sibon.tool.vc.cache import Cache, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
-    BOOL, INT, Printer, Term, app, conjuncts, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, variables,
+    BOOL, INT, Printer, Term, app, conjuncts, is_product, not_, numbered, offset, rewrite, substitute, subterms, symbol, uses, variables,
 )
 from sibon.tool.vc.theory import UNFOLDINGS, Axiom, Theory
 
@@ -34,6 +34,7 @@ _PREAMBLE = f"""(set-option :auto_config false)
 """
 # Of the methods for products of unknowns, this one takes the most, and most goals do without it.
 _CHEAPER = "(set-option :smt.arith.nl.grobner false)\n"
+PRODUCT = "times.Int"                         # a product of two unknowns, for a solver that is not to multiply them
 
 
 class SolverMissing(Exception):
@@ -49,13 +50,13 @@ def find_solver() -> str:
 
 
 def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None,
-          *, unfold: bool = True, marks: Mapping[Term, str] | None = None) -> str:
+          *, unfold: bool = True, multiply: bool = True, marks: Mapping[Term, str] | None = None) -> str:
     """A script that is unsatisfiable exactly if the facts imply the claim.
 
     `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
     "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
-    the definitions of recursive functions; without them it depends on lemmas. `marks`: names for some of the facts. The
-    solver then says which of them its proof uses.
+    the definitions of recursive functions; without them it depends on lemmas. `multiply`: whether it knows what the product
+    of two unknowns is. `marks`: names for some of the facts. The solver then says which of them its proof uses.
     """
     named = {i: f"{marks[fact]}!{i}" for i, fact in enumerate(facts) if fact in marks} if marks is not None else {}
     assertions = [*facts, *_opposite(claim)]
@@ -68,13 +69,15 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
     terms = [*(a.formula for a in axioms), *assertions]
     printer = _Printer()
+    if not multiply:
+        terms = [rewrite(t, _product) for t in terms]
     names = {len(axioms) + i: symbol(name) for i, name in named.items()}
     if marks is not None:
         return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, printer) \
             + "".join(f"(assert (! {printer.text(t)} :named {names[i]}))\n" if i in names else f"(assert {printer.text(t)})\n" for i, t in enumerate(terms)) \
             + "(check-sat)\n(get-unsat-core)\n"
     return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, printer) \
-        + "".join(f"(assert {printer.text(t)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
+        + ("" if multiply else f"(declare-fun {PRODUCT} (Int Int) Int)\n") + "".join(f"(assert {printer.text(t)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
 
 
 def _unfolded_too(theory: Theory, fact: Term) -> Term:
@@ -98,6 +101,10 @@ def _unfolded_too(theory: Theory, fact: Term) -> Term:
 
     known.unfolded = visit(fact)
     return known.unfolded
+
+
+def _product(term: Term) -> Term | None:
+    return Term(PRODUCT, term.args, INT) if is_product(term) else None
 
 
 def _less(theory: Theory, depth: int, call: Term) -> Term | None:

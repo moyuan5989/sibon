@@ -1091,8 +1091,10 @@ class Executor:
             if exit_.kind == "return":
                 result = self.values.coerce(exit_.value, fn.result) if exit_.value is not None else self.values.constant(None)
                 self.prove("refinement", self.context.refinements.stated(fn.node.returns, result), span, "the returned value")
-                if not fn.procedure:
-                    self.assume(eq(self.context.apply(fn.name, [given[p.name].term for p in fn.params]), result.term))
+                if not fn.procedure:                # a term says what it is wherever the facts of this state are not known, as in `old(...)`
+                    call = Val(self.context.apply(fn.name, [given[p.name].term for p in fn.params]), fn.result)
+                    self.assume(eq(call.term, result.term))
+                    result = call
                 ends.append(self.now.bind("%result", result))
             elif not asserts and (exit_.exception in self.passing or any(exit_.exception in c for c in self.catching)):
                 self.leave("raise", exit_.value, exit_.exception)
@@ -1104,7 +1106,9 @@ class Executor:
         self.state = self.merge(ends, before) or before.knowing(FALSE)
         found = self.now.env.get("%result")
         self.state = self.now.without(("%result",))
-        return self.named(fn.name, found) if isinstance(found, Val) else self.fresh(fn.name, fn.result)
+        if not isinstance(found, Val):
+            return self.fresh(fn.name, fn.result)
+        return self.named(fn.name, found) if fn.procedure else found
 
     def admit(self, fn: Function, given: Mapping[str, Val], span: Span, params: Sequence[ParamInfo] | None = None) -> None:
         """What a caller owes for these arguments. `params`: only for some of them."""

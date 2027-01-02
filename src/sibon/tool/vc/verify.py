@@ -16,7 +16,7 @@ from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.solver import Answer, query, solve_all, used_marks
+from sibon.tool.vc.solver import PRODUCT, Answer, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom
@@ -400,8 +400,9 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
     out of resources, it also gets some with fewer facts: those that are related to the claim, also without the contracts of
     other functions, and those about the values that the function started with. Another one is without the definitions of
-    recursive functions, whose unfolding can grow exponentially. A lemma can also do with the hypothesis for `n - 1` and the
-    parts of a tree, instead of for all smaller arguments.
+    recursive functions, whose unfolding can grow exponentially, and one takes the product of two unknowns for a function that
+    it knows nothing about: `t // w * w` is often only the name of a group. A lemma can also do with the hypothesis for
+    `n - 1` and the parts of a tree, instead of for all smaller arguments.
     """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
@@ -419,6 +420,8 @@ def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seque
                 again.append((i, query(theory, near, claim, own)))
             if exhausted and any(a.unfolds for a in axioms):
                 again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
+            if exhausted and PRODUCT in (simpler := query(theory, facts, claim, axioms, answers[i], multiply=False)):
+                again.append((i, simpler))
             if exhausted and any(a.extra for a in axioms):
                 again.append((i, query(theory, facts, claim, [a for a in axioms if not a.extra], answers[i])))
     for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):

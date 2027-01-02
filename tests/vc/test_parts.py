@@ -94,6 +94,18 @@ def test_helpers_in_the_middle_of_a_change() -> None:
     assert not found["_place"].part_of and not any(r.relies_on for r in found.values())
 
 
+def test_groups_with_products_as_names() -> None:
+    """`height // step * step` is a product of two unknowns, but no proof depends on what a product is."""
+    text = SHELF.replace("// self.step", "// self.step * self.step").replace("import SPEC,", "import SPEC, ensures,") + """
+    def count(self, height: int) -> int:
+        if SPEC:
+            ensures(lambda r: r == len([h for h in self.books.values() if h // self.step * self.step == self._place(height)]))
+        return self.sizes.get(self._place(height), 0)
+"""
+    src = SourceFile("program.py", text)
+    assert not check(src) and not open_functions({r.function: r for r in prove(src)})
+
+
 @pytest.mark.parametrize("function, goal, old, new", [
     ("add", "class invariant", COUNT, ""),
     ("add", "class invariant", STORE, ""),
@@ -158,3 +170,51 @@ def test_a_contract_makes_a_method_stand_alone() -> None:
     found = reports(("    def _open(self, place: int) -> None:\n", "    def _open(self, place: int) -> None:\n        if SPEC:\n            ensures(place in self.sizes)\n"),
                     ("import SPEC,", "import SPEC, ensures,"))
     assert "_open" in open_functions(found) and not found["_open"].part_of
+
+
+COUNTED = """\
+# sibon: 2027
+from sibon import implements, invariant, mutating
+
+
+class Names:
+    def __init__(self) -> None:
+        self.books: dict[str, int] = {}
+
+    @mutating
+    def remove(self, name: str) -> None:
+        del self.books[name]
+
+
+@implements(Names)
+class Counted:
+    def __init__(self) -> None:
+        self.books: dict[str, int] = {}
+        self.size = 0
+
+    @invariant
+    def counted(self) -> bool:
+        return self.size == len(self.books)
+
+    def _names(self) -> Names:
+        names = Names()
+        names.books = self.books.copy()
+        return names
+
+    @mutating
+    def _less(self) -> None:
+        self.size -= 1
+
+    @mutating
+    def remove(self, name: str) -> None:
+        del self.books[name]
+        self._less()
+"""
+
+
+def test_the_model_of_the_old_object() -> None:
+    """A helper that only computes something is the same function inside and outside of its callers."""
+    src = SourceFile("counted.py", COUNTED)
+    assert not check(src)
+    found = {r.function: r for r in prove(src)}
+    assert not open_functions(found) and "Counted._less" in found["Counted.remove"].parts

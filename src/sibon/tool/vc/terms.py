@@ -122,6 +122,11 @@ def mul(a: Term, b: Term) -> Term:
     return app("*", (a, b), INT)
 
 
+def is_product(term: Term) -> bool:
+    """Whether it is a product of two unknowns. The solver has no complete method for these."""
+    return term.op == "*" and term.kind == "app" and value_of(term.args[0]) is None and value_of(term.args[1]) is None
+
+
 def compare(op: str, a: Term, b: Term) -> Term:
     x, y = value_of(a), value_of(b)
     if x is not None and y is not None:
