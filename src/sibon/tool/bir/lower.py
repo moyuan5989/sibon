@@ -861,11 +861,10 @@ class Lowerer:
                 or not (_is_stable_place(first) and _is_stable_place(second)):
             return None
         places: list[ir.Place] = []
-        with self.obligations():
-            for node in values:                                 # CPython evaluates the right side first
-                assert isinstance(node, ast.Subscript)
-                places.append(self.element_place(node))
-                self.out.append(ir.Probe(places[-1], True, self.span(node)))
+        for node in values:                                     # CPython evaluates the right side first
+            assert isinstance(node, ast.Subscript)
+            places.append(self.element_place(node))
+            self.out.append(ir.Probe(places[-1], self.asserts, self.span(node)))
         return places[1], places[0]
 
     def augmented_assign(self, stmt: ast.AugAssign, span: Span) -> None:

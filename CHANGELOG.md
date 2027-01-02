@@ -14,6 +14,7 @@
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
 - `sibon test` and the search for counterexamples no longer call a function with a `grid` whose rows are the same list, which no caller can pass.
+- What `xs[i], xs[j] = xs[j], xs[i]` raises for mutable elements can be caught: `try: ... except KeyError:`.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sibon import SPEC, ensures, raises
+from sibon import SPEC, Mut, ensures, old, raises
 
 
 class AppError(Exception):
@@ -92,3 +92,15 @@ def which(xs: dict[str, int], user: str) -> str:
         return "failed"
     except LookupError:
         return "other"
+
+
+def exchanged(rows: Mut[dict[str, list[list[int]]]], key: str) -> bool:
+    """What an exchange of mutable elements raises can be caught."""
+    if SPEC:
+        ensures(lambda r: r == (key in old(rows) and len(old(rows)[key]) > 1))
+        ensures(lambda r: r or rows == old(rows))
+    try:
+        rows[key][0], rows[key][1] = rows[key][1], rows[key][0]
+    except (KeyError, IndexError):
+        return False
+    return True
