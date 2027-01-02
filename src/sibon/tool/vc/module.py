@@ -40,8 +40,9 @@ def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
 
 
 class Context:
-    def __init__(self, src: SourceFile, typed: TypedModule, deep: bool = False) -> None:
+    def __init__(self, src: SourceFile, typed: TypedModule, deep: bool = False, parts: Mapping[str, frozenset[str]] | None = None) -> None:
         self.src = src
+        self.parts = parts or {}                          # the helpers that are a part of each function, see `types/helpers.py`
         self.deep = deep                                  # callers look at bodies even if there is a contract or a loop
         self.typed = typed
         self.module = typed.module

@@ -19,7 +19,7 @@ MOST = 12                                       # facts about one goal
 
 def explain(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
     """Add a view to the open goals that no counterexample explains."""
-    context = Context(src, typed)
+    context = Context(src, typed, parts={r.function: frozenset(r.parts) for r in reports})
     result: list[Report] = []
     for report in reports:
         if any(o.example is None for o in report.open):

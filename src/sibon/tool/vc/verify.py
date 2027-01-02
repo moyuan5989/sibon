@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -90,6 +90,8 @@ class Report:
     escapes: tuple[str, ...] = ()                   # the exceptions that it raises and that its contract does not declare
     ran: bool = False                               # its only run proves it
     bare: bool = False                              # nothing says what it returns or changes, so only errors are excluded
+    parts: tuple[str, ...] = ()                     # helpers that are verified as a part of it, see `parts.py`
+    part_of: tuple[str, ...] = ()                   # the functions that it is a part of, if that is its only proof
     conditional: tuple[str, ...] = ()               # goals whose proofs use an open one, if somebody asks for an explanation
 
 
@@ -265,9 +267,12 @@ def _assumes(context: Context, fn: Function) -> bool:
 
 
 def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = None, ran: Collection[str] = (),
-           wanted: Callable[[Goal], bool] | None = None) -> list[Report]:
-    """Verify a module that the earlier stages accept. `ran`: the functions that a run has proved. `wanted`: the goals that matter."""
-    context = Context(src, typed)
+           wanted: Callable[[Goal], bool] | None = None, parts: Mapping[str, frozenset[str]] | None = None) -> list[Report]:
+    """Verify a module that the earlier stages accept.
+
+    `ran`: the functions that a run has proved. `wanted`: the goals that matter. `parts`: the helpers that are parts of functions.
+    """
+    context = Context(src, typed, parts=parts)
     found = obligations(context, {MODULE, *context.functions}.difference(ran) if only is None else only)
     if wanted is not None:
         found = [replace(item, goals=tuple(g for g in item.goals if wanted(g))) for item in found]
@@ -279,11 +284,16 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     if ran:
         by_name = {r.function: r for r in reports} | {n: Report(n, src.header(context.functions[n].node), "proved", ran=True) for n in ran}
         reports = [by_name[n] for n in (MODULE, *context.functions) if n in by_name]
+    return related(context, reports)
+
+
+def related(context: Context, reports: Sequence[Report]) -> list[Report]:
+    """The reports with the functions that each proof relies on."""
     accepted = {r.function for r in reports if r.verdict in ACCEPTED}
     unproved = {n for n, fn in context.functions.items() if fn.trusted or _assumes(context, fn)}
-    others = {r.function: {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
+    others = {r.function: {*r.part_of} or {n for n in context.reached(r.function) if context.functions[n].origin is None} - {r.function} for r in reports}
     relied = {f: tuple(sorted(names - accepted)) for f, names in others.items()}
-    return [r if r.ran else replace(r, relies_on=relied[r.function], defined_at=tuple(src.span(context.functions[n].node) for n in relied[r.function]),
+    return [r if r.ran else replace(r, relies_on=relied[r.function], defined_at=tuple(context.src.span(context.functions[n].node) for n in relied[r.function]),
                     trusts=tuple(sorted(others[r.function] & unproved))) for r in reports]
 
 
@@ -327,7 +337,7 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
     names = {r.function for r in reports if waiting(r)}
     if not names:
         return [*reports]
-    context = Context(src, typed, deep=True)
+    context = Context(src, typed, deep=True, parts={r.function: frozenset(r.parts) for r in reports})
     found = {item.function: item for item in obligations(context, names) if not item.unsupported}
     same: dict[tuple[str, str], tuple[Goal, Sequence[Axiom]]] = {}
     for report in reports:

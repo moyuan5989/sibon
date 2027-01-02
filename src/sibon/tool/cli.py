@@ -22,11 +22,12 @@ from sibon.tool.diag import Diagnostic, to_json_lines
 from sibon.tool.rules import RULES, rules_markdown
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.replay.program import RUN_STEPS
-from sibon.tool.replay.triage import Outcome, is_private
+from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.stages import advise, check, deep_recursion, effects, imported, invariants, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
 from sibon.tool.surface import fixes
+from sibon.tool.types.helpers import is_private
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.solver import SolverMissing, remembering
 from sibon.tool.vc.verify import ACCEPTED, Open, Report, View
@@ -352,7 +353,7 @@ def trust_text(report: Report, others: Sequence[Report]) -> str:
 def proof_records(path: Path, report: Report) -> Iterator[dict[str, object]]:
     name = f"{path.stem}.{report.function}"
     yield {"schema": "sibon.verdict/1", "function": name, "verdict": report.verdict, "goals": report.goals,
-           "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on,
+           "open": len(report.open), "reason": report.reason or None, "relies_on": report.relies_on, "part_of": report.part_of,
            "trusts": report.trusts, "tried": report.tried, "raised": report.raised, "unfinished": report.unfinished,
            "fails": asdict(report.fails) if report.fails is not None else None,
            "assumptions": [asdict(s) for s in report.assumed],

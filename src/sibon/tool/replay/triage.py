@@ -17,6 +17,7 @@ from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.surface.blocks import is_spec_block
 from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
+from sibon.tool.types.helpers import helpers, is_private
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import Record
 from sibon.tool.vc.terms import MOST_BITS
@@ -37,6 +38,7 @@ class Task:
     share: int = 1
     vocabulary: bool = False                    # a contract uses the function, so its body is a definition
     kept: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])     # the fields of its parameters that it cannot change
+    parts: tuple[str, ...] = ()                 # helpers in which an error is one of this function, see `vc/parts.py`
     screened: tuple[str, ...] = ()              # claims about `self` to try with the objects that calls make, and nothing else to do
 
 
@@ -69,17 +71,12 @@ def refute(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> li
     """Look for a counterexample to every goal that is not proved."""
     functions = {n for n, fn in typed.module.written.items() if not fn.trusted}
     waiting = [r for r in reports if r.open and r.function in functions and r.verdict != "contradictory"]
-    tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open))
+    tasks = [Task(r.function, recursive_callees(typed, r.function), tuple(Claim(o.goal.kind, o.goal.span, o.goal.text) for o in r.open), parts=r.parts)
              for r in waiting]
     outcomes = {r.function: o for r, o in zip(waiting, search_all(src, typed, tasks), strict=True)}
     known = typed.module.written
     return [r if r.function not in outcomes else replace(r, verdict="proved", open=(), relies_on=(), defined_at=(), trusts=(), ran=True)
             if _settles(known[r.function], outcomes[r.function]) else _with_outcome(r, outcomes[r.function]) for r in reports]
-
-
-def is_private(function: str) -> bool:
-    name = function.rpartition(".")[2]
-    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
 def run_callers(src: SourceFile, typed: TypedModule, reports: Sequence[Report]) -> list[Report]:
@@ -145,7 +142,7 @@ def _requests(src: SourceFile, typed: TypedModule, tasks: Sequence[Task]) -> lis
     said = {id(n) for s in ast.walk(tree) if isinstance(s, ast.Raise) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for n in ast.walk(s)}
     constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in said]
     shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
-              "texts": sorted({c for c in constants if isinstance(c, str)}),
+              "texts": sorted({c for c in constants if isinstance(c, str)}), "helpers": sorted(helpers(typed)),
               "escapes": {n: fn.escapes for n, fn in typed.module.written.items() if fn.escapes}}
     return [json.dumps(shared | asdict(task)) for task in tasks]
 

@@ -296,8 +296,9 @@ class Monitor:
 
         if any(_object(a) is args[i] for i in contract.changed for j, a in enumerate(args) if i != j):
             wrong("disjoint")
-        if not all(map(conforms, args, contract.hints)):
-            kind, text = broken(args) or ("", "")
+        wrongs = [a for a, hint in zip(args, contract.allowed, strict=True) if not conforms(a, hint)]
+        if wrongs:
+            kind, text = broken(wrongs) or ("", "")
             wrong("refinement") if kind != "class invariant" else wrong(kind, text, f" while {text} is false")
         for clause in contract.requires:
             if not clause.holds(args, *args, None):
@@ -429,8 +430,10 @@ class Program:
     """
 
     def __init__(self, src: SourceFile, name: str, recursive: Collection[str] = (), values: Values | None = None,
-                 run_trusted: bool = False, escapes: Mapping[str, Sequence[str]] | None = None) -> None:
+                 run_trusted: bool = False, escapes: Mapping[str, Sequence[str]] | None = None, helpers: Collection[str] = (),
+                 parts: Collection[str] = ()) -> None:
         self.src = src
+        self.helpers = helpers                                  # their own object can be in the middle of a change
         self.name = name
         self.recursive = recursive
         self.escapes = escapes or {}                            # what functions raise without a clause
@@ -466,13 +469,14 @@ class Program:
         self.monitor.running = False
         self._contracts: dict[str, Contract] = {}
         self.watching = self.contract(name)
-        self.codes = frozenset(self.watching.codes)
+        self.codes = frozenset(c for n in (name, *parts) for c in self.contract(n).codes)
         self.lines = Lines(self.watching, self.nodes[name]) if self.watching.trusted else None
         self.exceptions = list(ERRORS) + [c for c in self.namespace.values() if isinstance(c, type) and issubclass(c, Exception)]
 
     def contract(self, name: str) -> Contract:
         if name not in self._contracts:
-            self._contracts[name] = Contract(self.src, name, self.nodes[name], self.namespace, escapes=self.escapes.get(name, ()))
+            self._contracts[name] = Contract(self.src, name, self.nodes[name], self.namespace, escapes=self.escapes.get(name, ()),
+                                             helper=name in self.helpers)
         return self._contracts[name]
 
     # --- positions --------------------------------------------------------------------------------------------
@@ -665,7 +669,7 @@ class Program:
     def _arguments(self, now: Arguments) -> None:
         """Whether the arguments still have their types. The rest of the contract relies on that."""
         contract = self.watching
-        for name, hint, value in zip(contract.params, contract.hints, now, strict=True):
+        for name, hint, value in zip(contract.params, contract.allowed, now, strict=True):
             if not conforms(value, hint):
                 kind, text = broken(value) or ("refinement", name)
                 self.monitor.fail(kind, self.header, text if kind == "class invariant" else name, f"leaves {name} = {shown(value)}")

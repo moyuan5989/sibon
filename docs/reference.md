@@ -130,6 +130,10 @@ Creating an object has to establish it, and every change has to keep it. A `@mut
 but it must hold again when the method calls something with `self`, at the head of a loop that changes `self`, and at the
 end.
 
+A private method without a contract, such as `_close(self, day)`, is different: it can be called while an invariant is broken, and it can leave one broken.
+If it is not proved on its own, its body counts as a part of each method that calls it on `self`, and so do its errors. This works for methods that do not
+call themselves and that nothing else uses. With a contract, or for another object, the rule above applies.
+
 A class can also have an `__init__` instead of `@dataclass`. The fields are what it assigns:
 
 ```python

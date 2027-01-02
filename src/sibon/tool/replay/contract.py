@@ -72,7 +72,7 @@ class Contract:
     """
 
     def __init__(self, src: SourceFile, name: str, node: FunctionNode, namespace: dict[str, Any], formula: type[Formula] = Formula,
-                 escapes: Sequence[str] = ()) -> None:
+                 escapes: Sequence[str] = (), helper: bool = False) -> None:
         self.src = src
         self.formula = formula
         self.name = name
@@ -94,6 +94,7 @@ class Contract:
             hints = {self.params[0]: Mut[cls] if decorated(node, "mutating") else
                      typing.Annotated[cls, Before(method)] if decorated(node, "invariant") else cls, **hints}
         self.hints = [hints[p] for p in self.params]
+        self.allowed = [typing.Annotated[namespace[owner], Before("")], *self.hints[1:]] if helper else self.hints      # in the middle of a program
         self.changed = [i for i, h in enumerate(self.hints) if typing.get_origin(h) is Mut]
         self.result = hints["return"]
         block = contract_block(node)

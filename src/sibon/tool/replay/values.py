@@ -245,12 +245,12 @@ NAMES = "a", "b", "c", "d", "e", ""                # few, so that they often mea
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Before:
-    """In `Annotated[C, Before(name)]`: an object of which only the invariants above this one have to hold."""
+    """In `Annotated[C, Before(name)]`: an object of which only the invariants above this one have to hold. Without a name, none has to."""
     invariant: str
 
     def of(self, record: type) -> list[Callable[[Any], bool]]:
         found = invariants(record)
-        return found[:next(i for i, m in enumerate(found) if m.__name__ == self.invariant)]
+        return found[:next((i for i, m in enumerate(found) if m.__name__ == self.invariant), 0)]
 
 
 

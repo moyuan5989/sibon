@@ -13,6 +13,8 @@
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
+- A private method without a contract can be called while an invariant of `self` is broken, and can leave one broken. If it has no proof of its own, it is
+  proved as a part of the methods that call it: `self._close(day)` after `del self.talks[name]`.
 - If a list chosen by a condition has one element, only one place of the source satisfies the condition. So a group with a count can be dropped when its
   count comes to zero.
 - An `@invariant` can rely on the ones above it. One that divides by `self.width` needs no `self.width > 0 and ...` if another one says so before it.

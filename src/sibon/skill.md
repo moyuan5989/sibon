@@ -304,6 +304,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   for every object: callers get it for free, and every change must keep it. It can rely on those above it: write `self.width > 0`
   before one that divides by `self.width`. A `@mutating` method can break it for a
   while, but not when it calls something with `self`, at the head of a loop that changes `self`, or when it ends.
+  A private method without a contract (`def _close(self, day)`) is a part of the methods that call it: call it while an invariant
+  is broken, and let it break one. It needs no `requires` that only repeats what its callers know.
 - `@property` works for a method that only reads `self`. `@classmethod` and `@staticmethod` are called with the class:
   `Money.of(3)`. `Self` is the class. Enum classes can have methods too.
 - One base class per class, a data class or an `ABC` with `@abstractmethod`, in the same module. The base as a type means all its

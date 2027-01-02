@@ -308,7 +308,8 @@ def main() -> None:
     claims = None if wanted is None else [Claim(c["kind"], Span(**c["span"]), c["text"]) for c in wanted]
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
-    program = Program(src, request["function"], request["recursive"], values, request["run_trusted"], request["escapes"])
+    program = Program(src, request["function"], request["recursive"], values, request["run_trusted"], request["escapes"],
+                      request["helpers"], request["parts"])
     if request["screened"]:
         json.dump(Histories(program, values, SEED).screened(request["screened"]), sys.stdout)
         return

@@ -1,0 +1,160 @@
+"""Private methods without a contract are parts of the methods that call them, while an invariant of their object is broken."""
+from __future__ import annotations
+
+import pytest
+
+from sibon.tool.source import SourceFile
+from sibon.tool.stages import check, prove
+from sibon.tool.vc.verify import Report
+
+SHELF = """\
+# sibon: 2027
+from sibon import SPEC, invariant, mutating
+
+
+class Shelf:
+    def __init__(self, step: int) -> None:
+        if step <= 0:
+            raise ValueError(step)
+        self.step = step
+        self.books: dict[str, int] = {}
+        self.sizes: dict[int, int] = {}
+
+    @invariant
+    def positive(self) -> bool:
+        return self.step > 0
+
+    @invariant
+    def counted(self) -> bool:
+        return all(self.sizes[s] == len([h for h in self.books.values() if h // self.step == s]) for s in self.sizes)
+
+    @invariant
+    def kept(self) -> bool:
+        return all(h // self.step in self.sizes for h in self.books.values())
+
+    @invariant
+    def used(self) -> bool:
+        return all(self.sizes[s] > 0 for s in self.sizes)
+
+    def _place(self, height: int) -> int:
+        return height // self.step
+
+    @mutating
+    def _open(self, place: int) -> None:
+        if place not in self.sizes:
+            self.sizes[place] = 0
+
+    @mutating
+    def _leave(self, place: int) -> None:
+        self.sizes[place] -= 1
+        if self.sizes[place] == 0:
+            del self.sizes[place]
+
+    @mutating
+    def add(self, name: str, height: int) -> None:
+        if name in self.books:
+            raise KeyError(name)
+        self._open(self._place(height))
+        self.sizes[self._place(height)] += 1
+        self.books[name] = height
+
+    @mutating
+    def remove(self, name: str) -> None:
+        height = self.books.pop(name)
+        self._leave(self._place(height))
+
+    def size(self, height: int) -> int:
+        return self.sizes.get(self._place(height), 0)
+""".replace("        height = self.books.pop(name)\n", "        if name not in self.books:\n            raise KeyError(name)\n        height = self.books.pop(name)\n")
+OPEN = "        if place not in self.sizes:\n            self.sizes[place] = 0\n"
+GONE = "        if self.sizes[place] == 0:\n            del self.sizes[place]\n"
+POP = "        height = self.books.pop(name)\n"
+COUNT = "        self.sizes[self._place(height)] += 1\n"
+STORE = "        self.books[name] = height\n"
+
+
+def reports(*changes: tuple[str, str], more: str = "") -> dict[str, Report]:
+    text = SHELF
+    for old, new in changes:
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    src = SourceFile("program.py", text + more)
+    assert not check(src)
+    return {r.function.removeprefix("Shelf."): r for r in prove(src)}
+
+
+def open_functions(found: dict[str, Report]) -> set[str]:
+    return {n for n, r in found.items() if r.verdict != "proved"}
+
+
+def test_helpers_in_the_middle_of_a_change() -> None:
+    found = reports()
+    assert not open_functions(found)
+    assert found["_open"].part_of == ("Shelf.add",) and found["_leave"].part_of == ("Shelf.remove",)
+    assert not found["_place"].part_of and not any(r.relies_on for r in found.values())
+
+
+@pytest.mark.parametrize("function, goal, old, new", [
+    ("add", "class invariant", COUNT, ""),
+    ("add", "class invariant", STORE, ""),
+    ("add", "no KeyError", OPEN, "        pass\n"),
+    ("remove", "class invariant", GONE, ""),
+    ("remove", "class invariant", "        self.sizes[place] -= 1\n", "        self.sizes[place] -= 2\n"),
+    ("add", "class invariant", OPEN, OPEN + "            if place > 2:\n                raise ValueError(place)\n"),
+    ("remove", "class invariant", POP, POP + "        self.size(height)\n"),                 # not a helper
+])
+def test_errors_are_found_in_the_caller(function: str, goal: str, old: str, new: str) -> None:
+    left = reports((old, new))[function].open
+    assert left and left[0].goal.kind == goal and left[0].example is not None and left[0].example.reached
+
+
+@pytest.mark.parametrize("old, new", [(OPEN, OPEN + "        if SPEC:\n            assert False\n"), (COUNT, COUNT + "        if SPEC:\n            assert False\n")])
+def test_nothing_contradictory_is_known(old: str, new: str) -> None:
+    assert "add" in open_functions(reports((old, new)))
+
+
+def test_every_caller_has_to_be_right() -> None:
+    found = reports(more="""
+    @mutating
+    def prepare(self, height: int) -> None:
+        self._open(self._place(height))
+""")
+    assert found["_open"].relies_on == ("Shelf.prepare",) and open_functions(found) == {"prepare"}
+
+
+@pytest.mark.parametrize("more", [
+    "\n\ndef open_it(shelf: Shelf) -> int:\n    return shelf._leave(1) or 0\n",
+    "\n    @mutating\n    def both(self, other: Mut[Shelf]) -> None:\n        other._leave(1)\n",
+    "\n    @mutating\n    def again(self) -> None:\n        self._leave(1)\n        self._leave(1)\n",
+])
+def test_an_error_of_its_own(more: str) -> None:
+    """Another object has to satisfy its invariants, and a helper that fails for some caller is not proved by the others."""
+    found = reports(("import SPEC,", "import SPEC, Mut,"), more=more.replace("shelf: Shelf) -> int:\n    return shelf._leave(1) or 0", "shelf: Mut[Shelf]) -> None:\n    shelf._leave(1)"))
+    assert found["_leave"].verdict != "proved" or found["_leave"].relies_on
+
+
+def test_helpers_of_helpers() -> None:
+    found = reports((COUNT, "        self._count(height)\n"), more="""
+    @mutating
+    def _count(self, height: int) -> None:
+        self.sizes[self._place(height)] += 1
+""")
+    assert not open_functions(found) and found["_count"].part_of == ("Shelf.add",)
+
+
+def test_an_exception_of_a_helper() -> None:
+    """The object is what the helper has made of it, so the caller can repair it."""
+    text = "        try:\n            self._check(height)\n        except ValueError:\n            self.sizes = {h // self.step: self.sizes[h // self.step] for h in self.books.values()}\n            return\n"
+    found = reports((COUNT, text + COUNT), more="""
+    @mutating
+    def _check(self, height: int) -> None:
+        if height > 9:
+            raise ValueError(height)
+""")
+    assert "add" not in open_functions(found) or all(o.goal.kind == "class invariant" and o.example is None for o in found["add"].open)
+
+
+def test_a_contract_makes_a_method_stand_alone() -> None:
+    found = reports(("    def _open(self, place: int) -> None:\n", "    def _open(self, place: int) -> None:\n        if SPEC:\n            ensures(place in self.sizes)\n"),
+                    ("import SPEC,", "import SPEC, ensures,"))
+    assert "_open" in open_functions(found) and not found["_open"].part_of

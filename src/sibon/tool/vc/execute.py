@@ -149,6 +149,8 @@ class Executor:
         self.depth = 0
         self.nested = 0                                 # how many calls were followed to get here
         self.scope = f"{function}." if fn is not None and fn.invariant else ""      # invariants become parts of other formulas
+        self.parts = context.parts.get(function, frozenset())       # the helpers whose bodies stand in the place of their calls
+        self.inside = False                             # whether this is such a body: then the object can be in the middle of a change
 
     # --- the current state --------------------------------------------------------------------------------
 
@@ -523,7 +525,8 @@ class Executor:
 
     def intact_owner(self, span: Span) -> None:
         if self.owner is not None and self.owner.mode == "mut" and not self.pure:
-            self.conform(self.root(self.owner.name), span, self.context.unchanged(self.function).get(self.owner.name, ()))
+            same = self.context.unchanged(self.function).get(self.owner.name, ()) if not self.inside else ()
+            self.conform(self.root(self.owner.name), span, same)
 
     def replaced(self, value: Val, path: tuple[ir.Projection, ...], new: Val) -> Val:
         if not path:
@@ -1048,6 +1051,8 @@ class Executor:
             raise Unsupported(f"a call of `{name}` in a definition")
         self.separate(args, span)
         given = {p.name: self.argument(a, p.ty) for p, a in zip(fn.params, args, strict=True)}
+        if name in self.parts and not self.pure and self.is_own(args[0], fn.params[0].mode):
+            return self.in_place(fn, given, _changed(fn, args), asserts, span)
         self.admit(fn, given, span)
         result = self.outcome(fn, given, _changed(fn, args), self.passed(fn, args), asserts, span, follow=self.follows(fn))
         if unused and not fn.procedure and not fn.lemma:            # its axioms need a term with the result
@@ -1055,10 +1060,56 @@ class Executor:
                 self.promise(fn, clause, {**given, RESULT: result}, given, span)
         return result
 
-    def admit(self, fn: Function, given: Mapping[str, Val], span: Span) -> None:
-        """What a caller owes for these arguments."""
+    def is_own(self, arg: ir.Arg, mode: str) -> bool:
+        """Whether an argument is the object of the method that is executed, which has to let it be changed for `mut`."""
+        this = self.context.functions[self.function].params[0]
+        return isinstance(arg, ir.Use) and arg.place == ir.Place(this.name) and this.mode in (mode, "mut")
+
+    def in_place(self, fn: Function, given: Mapping[str, Val], changed: Sequence[tuple[ir.Place, str]], asserts: bool, span: Span) -> Val:
+        """Execute the body of a helper as a part of this function, with its goals. Nothing is assumed about the invariants of the object."""
+        self.admit(fn, given, span, fn.params[1:])
+        before, text, known = self.now, self.context.source(span), len(self.goals)
+        inner = Executor(self.context, fn.name)
+        inner.goals, inner.assumed, inner.nested, inner.parts = self.goals, self.assumed, self.nested, self.parts
+        inner.owner, inner.inside = fn.params[0], True
+        inner.entry, inner.state = given, State(given, before.facts, before.path)
+        inner.allow(fn)
+        with inner.sink() as exits:
+            inner.block(self.context.lowerer.function(fn).body)
+        if inner.reachable:
+            exits.append(Exit("return", inner.now, self.values.constant(None)))
+        ends: list[State] = []
+        for exit_ in exits:
+            inner.state = exit_.state
+            after = {name: inner.root(name) for _, name in changed}
+            self.state = replace(exit_.state, env=before.env)
+            for clause in self.context.contract(fn.name).raises:
+                raised = self.context.raise_condition(self, fn.name, clause, given)
+                self.assume(raised if exit_.exception == clause.exception else not_(raised))
+            for place, name in changed:
+                self.update(place, after[name])
+            if exit_.kind == "return":
+                result = self.values.coerce(exit_.value, fn.result) if exit_.value is not None else self.values.constant(None)
+                self.prove("refinement", self.context.refinements.stated(fn.node.returns, result), span, "the returned value")
+                if not fn.procedure:
+                    self.assume(eq(self.context.apply(fn.name, [given[p.name].term for p in fn.params]), result.term))
+                ends.append(self.now.bind("%result", result))
+            elif not asserts and (exit_.exception in self.passing or any(exit_.exception in c for c in self.catching)):
+                self.leave("raise", exit_.value, exit_.exception)
+            else:
+                self.prove(f"no {exit_.exception}", FALSE, span, text)
+        for i, goal in enumerate(self.goals[known:], known):
+            if goal.span != span:
+                self.goals[i] = replace(goal, text=f"{goal.text}, in {text}")
+        self.state = self.merge(ends, before) or before.knowing(FALSE)
+        found = self.now.env.get("%result")
+        self.state = self.now.without(("%result",))
+        return self.named(fn.name, found) if isinstance(found, Val) else self.fresh(fn.name, fn.result)
+
+    def admit(self, fn: Function, given: Mapping[str, Val], span: Span, params: Sequence[ParamInfo] | None = None) -> None:
+        """What a caller owes for these arguments. `params`: only for some of them."""
         name, text = fn.name, self.context.source(span)
-        for param in fn.params:
+        for param in fn.params if params is None else params:
             self.prove("refinement", self.context.parameter_statement(fn, param.name, given[param.name]), span, text)
             if fn.invariant:
                 self.conform(given[param.name], span, before=fn)

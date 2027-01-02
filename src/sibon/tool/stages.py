@@ -29,6 +29,7 @@ from sibon.tool.vc.execute import Goal
 from sibon.tool.vc.explain import explain
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.terms import Unsupported
+from sibon.tool.vc.parts import verify_all
 from sibon.tool.vc.verify import ACCEPTED, Report, View, evidence, look_inside, unproved, verify
 
 
@@ -113,9 +114,9 @@ def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = Fa
 
 def _prove(src: SourceFile, linked: SourceFile, typed: TypedModule, only: Collection[str] | None, short: bool = False,
            explained: bool = False) -> list[Report]:
-    first = _all_verified(src) if only is None else verify(linked, typed, only)
+    first = _all_verified(src) if only is None else verify_all(linked, typed, only)
     reports = look_inside(linked, typed, refute(linked, typed, first), _waiting)
-    stages = Stages(check, _verified, partial(run_contracts, share=FEWER_RUNS))
+    stages = Stages(check, _with_parts(reports), partial(run_contracts, share=FEWER_RUNS))
     reports = [infer(src, typed, r, stages, short) if _waiting(r) else r for r in reports]
     reports = run_callers(linked, typed, reports)
     if explained:
@@ -335,7 +336,7 @@ def _all_verified(src: SourceFile) -> list[Report]:
 def _verified_once(path: str, key: _Key) -> tuple[Report, ...]:
     linked = unpacked(key)
     typed = check_types(linked)
-    return tuple(verify(linked, typed, None, proved_by_running(linked, typed)))
+    return tuple(verify_all(linked, typed, None, proved_by_running(linked, typed)))
 
 
 def forget() -> None:
@@ -344,9 +345,15 @@ def forget() -> None:
         known.cache_clear()
 
 
-def _verified(src: SourceFile, only: Collection[str], wanted: Callable[[Goal], bool]) -> list[Report]:
-    src = load_imports(src)[0]
-    return verify(src, check_types(src), only, wanted=wanted)
+def _with_parts(reports: Sequence[Report]) -> Callable[[SourceFile, Collection[str], Callable[[Goal], bool]], list[Report]]:
+    """The verifier for a program with more clauses, in which the same helpers are parts of the same functions."""
+    parts = {r.function: frozenset(r.parts) for r in reports}
+
+    def verified(src: SourceFile, only: Collection[str], wanted: Callable[[Goal], bool]) -> list[Report]:
+        src = load_imports(src)[0]
+        return verify(src, check_types(src), only, wanted=wanted, parts=parts)
+
+    return verified
 
 
 def _waiting(report: Report) -> bool:
@@ -379,7 +386,7 @@ def advise(src: SourceFile, reports: Sequence[Report]) -> dict[str, Advice]:
         return known
     with deep_recursion():
         typed = check_types(load_imports(src)[0])
-        found = {r.function: suggest(src, typed, r, Stages(check, _verified, run_contracts)) for r in waiting}
+        found = {r.function: suggest(src, typed, r, Stages(check, _with_parts(reports), run_contracts)) for r in waiting}
     return known | {name: advice for name, advice in found.items() if advice.clauses}
 
 
