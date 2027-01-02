@@ -619,6 +619,12 @@ class Context:
             rule("reversed", [s], eq(first, last), first, last)
         if value_of(item) is not None:
             rule("sum", [s], eq(theory.on("sum", whole), mul(item, size(whole))), theory.on("sum", whole))
+        for m in dict.fromkeys(t.args[0] for t in subterms([condition, item]) if t.op.startswith("get.") and t.args[1] == x and t.args[0] in captured):
+            keys = theory.on("keys", m)                         # in the form that it has if the dictionary is the source
+            if keys.sort == source:
+                columns, y, (kept, made) = theory.by_columns(keys, x, (condition, item))
+                listed = columns if kept == TRUE and made == y else self.image(columns, y, kept, (made,), sort)
+                rule(f"columns {m.op}", [], eq(image(keys), listed), image(keys))
         if condition == TRUE:
             rule("len", [s], eq(size(whole), size(s)), whole)
             rule("at", [s, i], implies(within(i, s), eq(at(whole, i), of(item, at(s, i)))), at(whole, i))

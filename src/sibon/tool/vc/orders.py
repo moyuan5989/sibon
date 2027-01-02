@@ -34,6 +34,7 @@ class Functions:
         self._keyed: dict[str, tuple[Val, bool]] = {}               # what sorts by a key
         self._columns: dict[str, tuple[str, Term, Term, tuple[Term, ...]]] = {}     # comprehensions without a condition
         self._related: set[tuple[str, str]] = set()
+        self._matched: set[tuple[str, str, bool]] = set()
 
     def apply(self, function: Val, args: Sequence[Val]) -> Val:
         assert isinstance(function.ty, Fn)
@@ -61,7 +62,7 @@ class Functions:
         return self.values.less(self.apply(key, [Val(a, element)]), self.apply(key, [Val(b, element)]), True)
 
     def sorted(self, s: Term, key: Val, descending: bool) -> Term:
-        """`sorted(s, key=key)`. Of elements with equal keys it is only said that they stay as they are if nothing has to move."""
+        """`sorted(s, key=key)`. Elements with equal keys keep their order: `was` says where the elements of the result were."""
         theory = self.theory
         assert isinstance(key.ty, Fn) and s.sort != TEXT
         name = f"sorted_{'down' if descending else 'up'}.{key.term.sort}"
@@ -82,6 +83,12 @@ class Functions:
             theory.axiom(f"in_order_{name}", [f, t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < theory.length(t), falls)),
                                                                               [(here, following)]))), whole)
             element = key.ty.params[0]
+            theory.declare(f"was.{name}", (key.term.sort, s.sort, INT), INT)
+            earlier, later = (theory.call(f"was.{name}", f, t, n) for n in (i, j))
+            theory.axiom(f"was_{name}", [f, t, i], implies(and_((num(0) <= i, i < theory.length(t))),
+                                                            and_((num(0) <= earlier, earlier < theory.length(t), eq(theory.at(t, earlier), low)))), earlier, late=True)
+            theory.axiom(f"stable_{name}", [f, t, i, j], implies(and_((num(0) <= i, i < j, j < theory.length(t))),
+                                                                or_((self._less(by, second, first, element), earlier < later))), (low, high), late=True)
             self._first(name, [f, t], theory.at(whole, num(0)), t, lambda a, b: self._less(by, *((b, a) if descending else (a, b)), element))
             theory.commute(name, (f,), s.sort, sorts=True)
             self._keyed[name] = by, descending
@@ -125,6 +132,49 @@ class Functions:
                 first, last = theory.call(name, theory.call(arrange, itself, s), *captured), theory.call(by, key.term, t)
                 same = theory.equal(t, theory.call(name, s, *captured))
                 theory.axiom(f"sorted_items {name} {by}", [s, *captured, key.term, t], or_((eq(first, last), not_(same), other)), (first, last), late=True)
+        self._match()
+
+    def _match(self) -> None:
+        """`[n for _, n in sorted((-f(n), n) for n in s)]` is `sorted(sorted(s), key=f, reverse=True)`.
+
+        More general: a column of a sorted list is what another list is sorted to by a key, if every two rows are in the same order as their
+        items are there. Items with equal keys are in the order in which they were.
+        """
+        theory = self.theory
+        for name, (source, x, item, captured) in self._columns.items():
+            for by, (key, descending) in self._keyed.items():
+                assert isinstance(key.ty, Fn)
+                elem = key.ty.params[0]
+                for falling in (False, True):
+                    plain = self._plain.get((source, falling))
+                    if plain is None or (name, by, falling) in self._matched or item.sort != theory.sort(elem) or by == plain[0]:
+                        continue
+                    self._matched.add((name, by, falling))
+                    arrange, itself = plain
+                    of_rows = self._keyed[arrange][0].ty
+                    assert isinstance(of_rows, Fn)
+                    row = of_rows.params[0]
+                    s, t, i, j = var("s", source), var("t", theory.functions[name][1]), var("i", INT), var("j", INT)
+                    one, other = theory.at(s, i), theory.at(s, j)
+
+                    def above(a: Term, b: Term) -> Term:
+                        """Whether the row `a` comes before `b`."""
+                        return self.values.less(Val(b if falling else a, row), Val(a if falling else b, row), True)
+
+                    def before(a: Term, b: Term) -> Term:
+                        """Whether the item of the row `a` comes before the one of `b`."""
+                        p, q = (substitute(item, {x: r}) for r in (a, b))
+                        ahead, behind = self._less(key, p, q, elem), self._less(key, q, p, elem)
+                        if descending:
+                            ahead, behind = behind, ahead
+                        return or_((ahead, and_((not_(behind), theory.first(t, p) < theory.first(t, q)))))
+
+                    first, last = theory.call(name, theory.call(arrange, itself, s), *captured), theory.call(by, key.term, t)
+                    foreign = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), not_(theory.contains(t, substitute(item, {x: one}))))), [(one,)])
+                    alike = or_((and_((above(one, other), before(one, other))), and_((above(other, one), before(other, one)))))
+                    unlike = quantify("exists", [i, j], and_((num(0) <= i, i < j, j < theory.length(s), not_(alike))), [(one, other)])
+                    theory.axiom(f"sorted_column {name} {by} {arrange}", [s, *captured, key.term, t],
+                                 or_((eq(first, last), not_(eq(theory.length(s), theory.length(t))), foreign, unlike)), (first, last), late=True)
 
     def arranged(self, s: Term, elem: Ty) -> Term:
         """`sorted(s)`."""

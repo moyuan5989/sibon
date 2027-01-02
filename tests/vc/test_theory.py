@@ -1,6 +1,6 @@
 """Every axiom holds for Python values, whatever the operations return outside their domain."""
 import random
-from itertools import product
+from itertools import combinations, product
 from collections import Counter
 
 import pytest
@@ -150,6 +150,10 @@ def letters(s: str, t: list[str]) -> bool:
     return "".join(t) + "".join(reversed(t)) == s and "".join(list(s)) == s
 
 
+def chosen_keys(d: dict[str, int], k: int) -> bool:
+    return [n for n in sorted(d) if d[n] > k] == [n for n in d if d[n] > k and n != ""]
+
+
 def decorated(names: list[str], k: int) -> bool:
     return [n for _, n in sorted((len(n) * k, n) for n in names)] == sorted(names, key=lambda n: (len(n) * k, n))
 
@@ -275,7 +279,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
             "find_end", "rfind_start", "rfind_end", "count_missing", "rsplit_some", "rsplit_missing", "split_count", "partition_whole", "rpartition_whole",
             "ljust_length", "rjust_length", "center_length", "zfill_length", "isascii_empty", "isdecimal_empty", "isnumeric_empty", "isidentifier_empty",
-            "join_append", "join_characters", "join_character", "join_concat", "sorted_items", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "places", "first_key", "again", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
+            "join_append", "join_characters", "join_character", "join_concat", "sorted_items", "sorted_column", "columns", "was_sorted_up", "stable_sorted_down", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "places", "first_key", "again", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 
 @pytest.mark.parametrize(("context", "axiom"), CASES, ids=[a.label for _, a in CASES])
@@ -329,3 +333,26 @@ def test_the_items_of_a_sorted_list(down: bool) -> None:
             keys = {item: (rank, item) for rank, item in rows}
             if all(keys[item] == (rank, item) for rank, item in rows):
                 assert [item for _, item in sorted(rows, reverse=down)] == sorted((item for _, item in rows), key=keys.__getitem__, reverse=down)
+
+
+@pytest.mark.parametrize(("falling", "down"), [*product([False, True], repeat=2)])
+def test_a_column_of_a_sorted_list(falling: bool, down: bool) -> None:
+    """`sorted_column`, for all small lists of rows, all orders of their items and all keys."""
+    agree = 0
+    for length in range(4):
+        for rows in product(product(range(2), range(3)), repeat=length):
+            for others in product(range(3), repeat=length):
+                for keys in product(range(2), repeat=3):
+                    def before(a: tuple[int, int], b: tuple[int, int]) -> bool:
+                        p, q = a[1], b[1]
+                        ahead = keys[p] > keys[q] if down else keys[p] < keys[q]
+                        return ahead or keys[p] == keys[q] and others.index(p) < others.index(q)
+
+                    def above(a: tuple[int, int], b: tuple[int, int]) -> bool:
+                        return a > b if falling else a < b
+
+                    if all(item in others for _, item in rows) and all(
+                            above(a, b) and before(a, b) or above(b, a) and before(b, a) for a, b in combinations(rows, 2)):
+                        agree += 1
+                        assert [item for _, item in sorted(rows, reverse=falling)] == sorted(others, key=keys.__getitem__, reverse=down)
+    assert agree > 50
