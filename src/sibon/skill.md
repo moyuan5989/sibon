@@ -113,7 +113,8 @@ class FastQueue:
 ```
 
 - Write the model first, from the request alone, and read it once more against every sentence: it is the specification. It has the same public methods with
-  the same parameters. Compute everything from the smallest state, with comprehensions and slices and without loops, however slow that is.
+  the same parameters. Compute everything from the smallest state, however slow that is, with comprehensions, slices and `sum` where they say it, and
+  otherwise with `for` loops. A proof cannot follow a `while` loop of a model.
 - A method of the model tests everything first, with one `if ...: raise ...` for each reason in the order of the request, and then changes the object.
   `return self.scores[name]` refuses an unknown name with a `KeyError` and needs no test of its own. `sibon contracts FILE`
   lists what each method can raise: compare it with the request. Neither class gets `requires` or `raises`.

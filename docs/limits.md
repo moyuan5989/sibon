@@ -36,7 +36,9 @@ There are no floating-point numbers, generators, nested functions, multiple inhe
   need an `invariant`.
 - **Classes.** The checker finds invariants about single keys and numbers. An `@invariant` has to say what depends on a condition, such as "every open
   order has stock", and how sums and lengths belong together. It finds none for data classes and generic classes.
-- **Models with loops.** The result of a method whose model has a loop is compared in runs, not in proofs. Comprehensions are no loops here.
+- **Loops in models.** A `for` loop of a model is compared with a loop over the same elements, round by round, or with a comprehension or `sum` that means
+  the same. If the other class goes through something else, the proof needs an invariant that says where it is. The result of a method whose model has a
+  `while` loop, or a loop that changes the elements it goes over, is compared in runs, not in proofs.
 - **Induction.** A claim about all lists of a recursive function often needs a lemma. The checker proves it by
   induction over `n - 1` and the parts of a tree; a lemma that needs another step has to call itself.
 - **Products of variables.** The solver has no complete method for them. Split the claim with `assert`.

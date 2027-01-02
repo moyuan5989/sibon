@@ -16,7 +16,7 @@ from sibon.tool.types.ty import NONE, Cap, Exc, Record
 from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
-from sibon.tool.vc.rounds import steps
+from sibon.tool.vc.rounds import loops, steps
 from sibon.tool.vc.solver import PRODUCT, Answer, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
@@ -412,12 +412,28 @@ def _one_by_one(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]])
 def _decide(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]], depth: int = 2) -> list[Answer]:
     """Whether the facts imply each claim. Comprehensions are also compared round by round, and `depth` more times their sources."""
     answers = _attempts(context, claims)
+    _compare_loops(context, claims, answers, depth)
     smaller = [(i, (*step, axioms)) for i, (facts, claim, axioms) in enumerate(claims) if depth and answers[i] != "proved"
                for step in steps(context, facts, claim, axioms)]
     if not smaller:
         return answers
     missing = {i for (i, _), answer in zip(smaller, _decide(context, [s for _, s in smaller], depth - 1), strict=True) if answer != "proved"}
     return ["proved" if i in {i for i, _ in smaller} - missing else answer for i, answer in enumerate(answers)]
+
+
+def _compare_loops(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]], answers: list[Answer], depth: int) -> None:
+    """Prove that loops compute the same, and with that what has no proof yet."""
+    found = [(i, same, steps_) for i, (facts, claim, axioms) in enumerate(claims) if depth and answers[i] != "proved"
+             for same, steps_ in loops(context, facts, claim, axioms)]
+    each = iter(_decide(context, [(*step, claims[i][2]) for i, _, steps_ in found for step in steps_], depth - 1) if found else [])
+    known: dict[int, list[Term]] = {}
+    for i, same, steps_ in found:
+        if all([next(each) == "proved" for _ in steps_]):
+            known.setdefault(i, []).append(same)
+    again = [((*claims[i][0], *equations), *claims[i][1:]) for i, equations in known.items()]
+    for i, answer in zip(known, _decide(context, again, depth - 1) if again else [], strict=True):
+        if answer == "proved":
+            answers[i] = answer
 
 
 def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
