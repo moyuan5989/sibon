@@ -149,6 +149,8 @@ class Model:
             return self._function(op.partition(".")[0], op, sort, args)
         if op in self.context.images:
             return self._image(op, args)
+        if op.startswith("only."):              # the first place that a condition chooses
+            return next((i for i, chosen in enumerate(self._rounds(op.removeprefix("only."), args)) if chosen is not None), 0)
         for cases in self.theory.datatypes.values():
             for case in cases:
                 if op == case.name:
@@ -183,13 +185,17 @@ class Model:
             return self.arbitrary(sort, op, *args)
         return min(items, key=rank) if name == "min_by" else max(items, key=rank)
 
-    def _image(self, op: str, args: list[Value]) -> Value:
+    def _rounds(self, op: str, args: list[Value]) -> list[dict[Term, Value] | None]:
+        """The variables of a comprehension in each round, or None if its condition is false."""
         image = self.context.images[op]
         source, *captured = args
         assert isinstance(source, tuple)
         env = dict(zip(image.captured, captured, strict=True))
-        rounds = [{**env, image.x: x} for x in source]
-        built = [tuple(self.run(p, e) for p in image.parts) for e in rounds if self.run(image.condition, e)]
+        return [e if self.run(image.condition, e) else None for e in ({**env, image.x: x} for x in source)]
+
+    def _image(self, op: str, args: list[Value]) -> Value:
+        image = self.context.images[op]
+        built = [tuple(self.run(p, e) for p in image.parts) for e in self._rounds(op, args) if e is not None]
         return tuple(parts[0] for parts in built) if len(image.parts) == 1 else tuple({k: v for k, v in built}.items())
 
     def _text_method(self, method: str, sort: str, op: str, args: list[Value]) -> Value:
