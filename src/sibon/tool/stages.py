@@ -10,6 +10,7 @@ from dataclasses import replace
 from functools import cache, lru_cache, partial
 
 from sibon.tool.bir.borrow import check_borrows
+from sibon.tool.bir.ir import FunctionBody
 from sibon.tool.bir.lower import lower_module
 from sibon.tool.diag import Diagnostic, Edit, Fix
 from sibon.tool.invariants import guesses, strongest, weakened
@@ -69,8 +70,13 @@ def _check(src: SourceFile, syntax_only: bool) -> list[Diagnostic]:
     if found:
         return found
     typed = check_types(linked)
-    found = list(typed.diagnostics) or check_borrows(linked, lower_module(linked, typed).values(), readers(linked, typed))[0]
+    found = list(typed.diagnostics) or check_borrows(linked, _bodies(linked, typed), readers(linked, typed))[0]
     return [replace(d, message=linked.shown(d.message), fix=d.fix if d.fix is None or _writable(linked, d.fix) else None) for d in found]
+
+
+def _bodies(src: SourceFile, typed: TypedModule) -> list[FunctionBody]:
+    """What the borrow checker reads. A function whose calls are replaced can return a part of an argument."""
+    return [body for name, body in lower_module(src, typed).items() if name not in typed.replaced]
 
 
 def readers(src: SourceFile, typed: TypedModule) -> dict[str, Fix | None]:
@@ -414,12 +420,12 @@ def run_contracts(src: SourceFile, only: Collection[str] | None = None, run_trus
         src = load_imports(src)[0]
         typed = check_types(src)
         functions = {n: fn for n, fn in typed.module.written.items() if src.owns(fn.node) and (only is None or n in only) and agree.shown(n) == n}
-        names = [n for n, fn in functions.items() if not fn.trusted or run_trusted and not fn.declared]
+        names = [n for n, fn in functions.items() if n not in typed.replaced and (not fn.trusted or run_trusted and not fn.declared)]
         used = _definitions(typed)
         context = Context(src, typed)
         found = search_all(src, typed, [Task(n, recursive_callees(typed, n), run_trusted=run_trusted, share=share, vocabulary=n in used, kept=context.unchanged(n))
                                  for n in names])
         outcomes = [replace(_shown_outcome(src, o), span=src.span(functions[n].node)) for n, o in zip(names, found, strict=True)]
-    skipped = {n: Outcome({}, (), 0, reason="implemented by the host" if fn.declared else "trusted and not run; `--run-trusted` runs it")
-               for n, fn in functions.items()}
+    skipped = {n: Outcome({}, (), 0, reason=f"runs as a part of {', '.join(typed.replaced[n])}" if n in typed.replaced else "implemented by the host"
+                          if fn.declared else "trusted and not run; `--run-trusted` runs it") for n, fn in functions.items()}
     return skipped | dict(zip(names, outcomes, strict=True))

@@ -17,7 +17,7 @@ import random
 import signal
 import zlib
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from types import ModuleType
@@ -52,6 +52,7 @@ class Program:
     module: Module
     bodies: Mapping[str, FunctionBody]
     disjoint: bool                      # whether overlapping arguments are an obligation
+    parts: Collection[str]              # functions that are only run as a part of their callers
 
 
 def accept(text: str, without: frozenset[str] = frozenset()) -> Program | None:
@@ -62,9 +63,10 @@ def accept(text: str, without: frozenset[str] = frozenset()) -> Program | None:
     if typed.diagnostics:
         return None
     bodies = lower_module(src, typed)
-    if any(d.code not in without for d in check_borrows(src, bodies.values(), readers(src, typed))[0]):
+    read = [body for name, body in bodies.items() if name not in typed.replaced]
+    if any(d.code not in without for d in check_borrows(src, read, readers(src, typed))[0]):
         return None
-    return Program(typed.module, bodies, "S503" not in without)
+    return Program(typed.module, bodies, "S503" not in without, typed.replaced.keys())
 
 
 # --- values ---------------------------------------------------------------------------------------
@@ -161,7 +163,7 @@ def from_value(value: Value, namespace: ModuleType) -> Any:
 # --- running --------------------------------------------------------------------------------------
 
 def run(text: str, program: Program, rng: random.Random) -> Report:
-    return call_functions(text, program.module, lambda fn, namespace: compare(fn, program, namespace, rng))
+    return call_functions(text, program.module, lambda fn, namespace: None if fn.name in program.parts else compare(fn, program, namespace, rng))
 
 
 def _limited[T](work: Callable[[], T]) -> T:

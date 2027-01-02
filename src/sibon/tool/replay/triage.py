@@ -14,10 +14,10 @@ from typing import Any
 
 from sibon.tool.replay.failure import Claim, Counterexample
 from sibon.tool.source import Found, SourceFile, Span
-from sibon.tool.surface.blocks import is_spec_block
+from sibon.tool.surface.blocks import is_private, is_spec_block
 from sibon.tool.surface.link import packed
 from sibon.tool.types.check import TypedModule, components
-from sibon.tool.types.helpers import helpers, is_private
+from sibon.tool.types.helpers import helpers
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import Record
 from sibon.tool.vc.terms import MOST_BITS

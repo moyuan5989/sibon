@@ -65,6 +65,6 @@ def _chosen(src: SourceFile, typed: TypedModule, alone: Mapping[str, Report], wi
         if name in settled:
             report = replace(report, verdict="proved", open=(), part_of=tuple(sorted(failing[name])))
         elif new is not None and (not settled.isdisjoint(parts[name]) or new.verdict in ACCEPTED or len(new.open) <= len(report.open)):
-            report = replace(new, parts=tuple(sorted(parts[name])))
+            report = replace(new, parts=tuple(sorted({*new.parts, *parts[name]})))
         found.append(report)
     return found

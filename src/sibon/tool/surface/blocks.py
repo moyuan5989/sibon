@@ -297,6 +297,11 @@ def is_spec_block(stmt: ast.stmt) -> TypeGuard[ast.If]:
     return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "SPEC"
 
 
+def is_private(function: str) -> bool:
+    name = function.rpartition(".")[2]
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
 def has_docstring(body: Sequence[ast.stmt]) -> bool:
     return bool(body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
         and isinstance(body[0].value.value, str)

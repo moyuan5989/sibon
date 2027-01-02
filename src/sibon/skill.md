@@ -329,6 +329,7 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
 - `row = grid[i]`, `row = d.setdefault(k, [])` and `for row in grid:` name a part, and `row.append(x)` changes it there. Not after
   `grid.pop()`, `grid[i] = []` or `del d[k]`: assign the name again. A name assigned on two paths, or by `zip`, is read-only: write
   `grid[i].append(x)`. A loop can change its elements, but not add or remove any. A part cannot be returned or stored: `clone(row)`.
+  Only a private lookup can return one, `def _shelf(self, n): return self.shelves[n]`, for calls `self._shelf(n)` with plain arguments.
 - A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
 
 ## Operations

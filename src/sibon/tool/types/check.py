@@ -17,6 +17,7 @@ from sibon.tool.surface.blocks import (
 from sibon.tool.surface.plain import is_made
 from sibon.tool.surface.names import CHANGING, RAISABLE, SPECIAL_OPERATORS
 from sibon.tool.types import table
+from sibon.tool.types.accessors import expand
 from sibon.tool.types.exprs import Expressions, is_a, is_empty, is_none, placed
 from sibon.tool.types.flow import BELOW, Path, State, join
 from sibon.tool.types.patterns import WILD, Built, Either, Pattern, member_key, missing, option_key
@@ -102,6 +103,7 @@ class TypedModule:
     local_types: Mapping[str, Mapping[str, Ty]]                     # declared types of the variables of each function
     calls: Mapping[str, set[str]]                                   # call graph, with mentions as a value
     diagnostics: tuple[Diagnostic, ...]
+    replaced: Mapping[str, tuple[str, ...]]                         # functions whose calls are replaced, and their callers, see `accessors.py`
 
 
 @dataclass
@@ -122,8 +124,10 @@ def check_types(src: SourceFile) -> TypedModule:
         reporter.report(code, node, message)
     collector = Collector(src, tree, reporter)
     module = collector.collect()
+    replaced = expand(module) if not diagnostics else {}
     checker = Checker(src, collector, reporter)
     checker.check_module()
+    mentioned = {name for called in checker.calls.values() for name in called}
     for call, name, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
     if (checker.meant or checker.tests) and not diagnostics:
@@ -134,7 +138,7 @@ def check_types(src: SourceFile) -> TypedModule:
         reporter.later(arg, "an argument that the checker did not look at")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
-                        tuple(ordered))
+                        tuple(ordered), {n: callers for n, callers in replaced.items() if n not in mentioned})
     return _erase(typed) if module.newtypes or not {"defaultdict", "deque"}.isdisjoint(module.vocabulary.values()) else typed
 
 

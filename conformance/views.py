@@ -48,6 +48,12 @@ def shrink(grid: Mut[list[list[int]]]) -> None:
         grid.pop(0)
 """
 
+LOOKUPS = {
+    ROW: ("_line", "def _line(shelf: Shelf, i: int) -> list[int]:\n    return shelf.grid[i]\n"),
+    BOX: ("_box", "def _box(shelf: Shelf, i: int) -> Box:\n    return shelf.boxes[i]\n"),
+    GRID: ("_grid", "def _grid(shelf: Shelf, i: int) -> list[list[int]]:\n    return _box(shelf, i).grid\n"),
+}
+
 
 class Generator:
     def __init__(self, rng: random.Random) -> None:
@@ -63,6 +69,8 @@ class Generator:
         names = [n for n, t in self.scope.items() if t == ty]
         if names and (depth == 0 or self.rng.random() < 0.55):
             return self.rng.choice(names[-4:])
+        if ty in LOOKUPS and self.rng.random() < 0.12:
+            return f"{LOOKUPS[ty][0]}(shelf, {self.index()})"
         if depth == 0:
             return {SHELF: "shelf", BOX: "shelf.spare", BOXES: "shelf.boxes", GRID: "shelf.grid", ROW: "shelf.grid[0]"}[ty]
         match ty:
@@ -76,6 +84,12 @@ class Generator:
                 return "shelf.boxes"
             case _:
                 return "shelf"
+
+    def target(self, ty: str) -> str:
+        """A path that an assignment can have on its left side."""
+        while (found := self.path(ty)).endswith(")"):
+            pass
+        return found
 
     def name(self, ty: str) -> str:
         """A new name, or one that gets another value."""
@@ -96,7 +110,7 @@ class Generator:
                 return [f"{name} = {path}"]
             case 6 | 7 | 8:
                 return [rng.choice((f"{self.path(ROW)}.append({n})", f"{self.path(ROW)}[{self.index()}] = {n}", f"{self.path(ROW)}[{self.index()}] += 1",
-                                    f"{self.path(ROW)}.insert(0, {n})", f"{self.path(ROW)}.clear()", f"{self.path(ROW)} += [{n}]"))]
+                                    f"{self.path(ROW)}.insert(0, {n})", f"{self.path(ROW)}.clear()", f"{self.target(ROW)} += [{n}]"))]
             case 9:
                 return [f"{self.path(BOX)}.n += {n}"]
             case 10:
@@ -114,9 +128,9 @@ class Generator:
             case 14:
                 return [f"{rng.choice('ik')} = {n % 3}"]
             case 15:
-                name = self.name(BOX)
+                path, name = self.path(BOX), self.name(BOX)
                 self.scope[name] = BOX
-                return [f"{name} = {self.path(BOX)}"]
+                return [f"{name} = {path}"]
             case 16:
                 first, second = self.name(ROW), self.path(ROW)
                 other = f"w{self.fresh}"
@@ -156,15 +170,15 @@ class Generator:
                 continue
             before = dict(self.scope)
             inner = [f"    {line}" for line in self.block(self.rng.randint(1, 4), depth - 1)]
-            self.scope = before
+            self.scope = dict(before)
             if kind < 0.87:
                 found += [f"if {self.rng.choice(('i == k', 'i > 0', f'len({self.path(ROW)}) > 1'))}:", *inner]
                 if self.rng.random() < 0.4:
                     found += ["else:", *(f"    {line}" for line in self.block(2, 0))]
-                    self.scope = before
+                    self.scope = dict(before)
             elif kind < 0.92:
                 found += self.elements(depth)
-                self.scope = before
+                self.scope = dict(before)
             elif kind < 0.96:
                 self.fresh += 1
                 found += [f"for j{self.fresh} in range({self.rng.randint(1, 3)}):", *inner]
@@ -176,13 +190,21 @@ class Generator:
         return found
 
 
+def _header(text: str) -> str:
+    """The start of a program, with the private functions that the text needs."""
+    used = {name for name, _ in LOOKUPS.values() if f"{name}(" in text}
+    used |= {"_box"} if "_grid" in used else set()
+    return "\n\n".join((HEADER, *(function for name, function in LOOKUPS.values() if name in used)))
+
+
 def program(rng: random.Random) -> str:
-    functions = [HEADER]
+    functions: list[str] = []
     for i in range(3):
         lines = Generator(rng).block(rng.randint(3, 9), 2)
         functions.append(f"def f{i}(i: int, k: int) -> tuple[list[int], Shelf]:\n    shelf = Shelf()\n    out: list[int] = []\n"
                          + "".join(f"    {line}\n" for line in lines) + "    return out, shelf\n")
-    return "\n\n".join(functions)
+    text = "\n\n".join(functions)
+    return f"{_header(text)}\n\n{text}"
 
 
 SEEN = ("out", "shelf.grid", "shelf.spare.row", "shelf.spare.grid", "shelf.boxes[0].grid", "shelf.boxes[1].row", "shelf.boxes[2].n")
@@ -192,7 +214,8 @@ def one(rng: random.Random) -> str:
     """A program with one function, which has no parameters."""
     lines = Generator(rng).block(rng.randint(3, 8), 1)
     start = (f"i = {rng.randrange(3)}", f"k = {rng.randrange(3)}", "shelf = Shelf()", "out: list[int] = []")
-    return f"{HEADER}\n\ndef claimed() -> None:\n" + "".join(f"    {line}\n" for line in (*start, *lines))
+    body = "".join(f"    {line}\n" for line in (*start, *lines))
+    return f"{_header(body)}\n\ndef claimed() -> None:\n{body}"
 
 
 def claim(text: str, rng: random.Random) -> str | None:

@@ -325,7 +325,8 @@ Every mutable value has one owner. This is what makes a proof about values true 
 
 - `ys = xs` hands the list over. After that, `xs` cannot be used. `ys = clone(xs)` makes a second list.
 - `row = grid[i]`, `row = d.setdefault(k, [])` and the variable of `for row in grid:` are names for a part. `row.append(x)` changes
-  the part where it is, if the function may change `grid`. A part cannot be stored elsewhere or returned.
+  the part where it is, if the function may change `grid`. A part cannot be stored elsewhere or returned, see
+  below for private functions.
 - A parameter without `Mut` or `Own` belongs to the caller. It can be read, but not changed, stored or returned.
 - After `grid.pop()`, `grid[i] = []` or `del d[k]`, a name for a part may refer to something that the container no longer has. It
   cannot be used until it is assigned again.
@@ -351,8 +352,9 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
   but not before a function or method of the program, which could put another object there.
 - `a, b = parts` also unpacks a list, a text or a `tuple[T, ...]` of immutable parts. That there are as many parts as names has to be
   proved, or `ValueError` handled.
-- `d.setdefault(k, []).append(x)` and `row = d.setdefault(k, [])` refer to the list in the dictionary. In general a method cannot return a reference to
-  a part of an object.
+- `d.setdefault(k, []).append(x)` and `row = d.setdefault(k, [])` refer to the list in the dictionary.
+- A function cannot return a part of an object, except a private one that only looks it up: `def _shelf(self, n): return self.shelves[n]`.
+  A call of it on `self`, with names and constants as arguments, means `self.shelves[n]`. It is proved as a part of its callers.
 - The value that `for`, `except` or `case` gives a name ends with the block. The name can be used again after an assignment.
 - Stars can stand in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. Like `xs.copy()` they require immutable elements.
   There are none in calls, parameters and targets.

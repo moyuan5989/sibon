@@ -26,8 +26,8 @@ from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import Found, SourceFile, Span
 from sibon.tool.stages import advise, check, deep_recursion, effects, imported, invariants, prove, prove_lines, run_contracts
 from sibon.tool.suggest import Advice
+from sibon.tool.surface.blocks import is_private
 from sibon.tool.surface import fixes
-from sibon.tool.types.helpers import is_private
 from sibon.tool.vc.module import MODULE
 from sibon.tool.vc.solver import SolverMissing, remembering
 from sibon.tool.vc.verify import ACCEPTED, Open, Report, View

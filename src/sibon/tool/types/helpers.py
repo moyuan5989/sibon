@@ -8,15 +8,10 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
-from sibon.tool.surface.blocks import contract_block
+from sibon.tool.surface.blocks import contract_block, is_private
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.symbols import Function
 from sibon.tool.types.ty import Fn, Record
-
-
-def is_private(function: str) -> bool:
-    name = function.rpartition(".")[2]
-    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
 @dataclass(frozen=True, slots=True)

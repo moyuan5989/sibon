@@ -274,7 +274,8 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     `ran`: the functions that a run has proved. `wanted`: the goals that matter. `parts`: the helpers that are parts of functions.
     """
     context = Context(src, typed, parts=parts)
-    found = obligations(context, {MODULE, *context.functions}.difference(ran) if only is None else only)
+    chosen = {MODULE, *context.functions}.difference(ran) if only is None else {*only}
+    found = obligations(context, chosen.difference(typed.replaced))
     if wanted is not None:
         found = [replace(item, goals=tuple(g for g in item.goals if wanted(g))) for item in found]
     goals = [(g, item.axioms) for item in found
@@ -282,10 +283,21 @@ def verify(src: SourceFile, typed: TypedModule, only: Collection[str] | None = N
     answers = iter(decide(context, goals))
     reports = [_report(item, [next(answers) for _ in item.goals], next(answers) if item.consistent is not None else None)
                for item in found]
-    if ran:
-        by_name = {r.function: r for r in reports} | {n: Report(n, src.header(context.functions[n].node), "proved", ran=True) for n in ran}
+    within = {n: callers for n, callers in typed.replaced.items() if n in chosen}
+    if ran or within:
+        by_name = {r.function: r for r in reports}
+        by_name |= {n: Report(n, src.header(context.functions[n].node), "proved", ran=True) for n in ran}
+        by_name |= {n: Report(n, src.header(context.functions[n].node), "proved", part_of=callers) for n, callers in within.items()}
         reports = [by_name[n] for n in (MODULE, *context.functions) if n in by_name]
+        reports = [replace(r, parts=tuple(sorted({*r.parts, *_replaced(r.function, typed.replaced)}))) for r in reports]
     return related(context, reports)
+
+
+def _replaced(function: str, replaced: Mapping[str, Sequence[str]]) -> Iterator[str]:
+    """The functions whose calls are replaced in a function."""
+    for name in (n for n, callers in replaced.items() if function in callers):
+        yield name
+        yield from _replaced(name, replaced)
 
 
 def related(context: Context, reports: Sequence[Report]) -> list[Report]:
