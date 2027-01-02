@@ -29,6 +29,7 @@ type Answer = Literal["proved", "unproved", "unknown"]
 
 RESOURCES = 4_000_000                       # the same on every machine, unlike a time limit
 SECONDS = 60                                # only against a solver that does not count its resources
+LONGER = 8                                  # times as much, for the last attempt
 _PREAMBLE = f"""(set-option :auto_config false)
 (set-option :smt.mbqi false)
 (set-option :rlimit {RESOURCES})
@@ -81,6 +82,11 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
             + "(check-sat)\n(get-unsat-core)\n"
     return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, printer) \
         + ("" if multiply else f"(declare-fun {PRODUCT} (Int Int) Int)\n") + "".join(f"(assert {printer.text(t)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
+
+
+def patient(text: str) -> str:
+    """The same query with more resources."""
+    return text.replace(f":rlimit {RESOURCES})", f":rlimit {LONGER * RESOURCES})", 1)
 
 
 def _unfolded_too(theory: Theory, fact: Term) -> Term:

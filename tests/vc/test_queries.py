@@ -11,7 +11,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.stages import deep_recursion
 from sibon.tool.types.check import check_types
 from sibon.tool.vc.module import Context
-from sibon.tool.vc.solver import MULTIPLES, query
+from sibon.tool.vc.solver import LONGER, MULTIPLES, RESOURCES, patient, query
 from sibon.tool.vc.terms import BOOL, INT, Printer, Term, app, eq, not_, smt, subterms, symbol, value_of, var
 from sibon.tool.vc.theory import Axiom, Theory
 from sibon.tool.vc.verify import obligations
@@ -88,3 +88,10 @@ def test_products_as_names() -> None:
         for a, b in product(range(-4, 5), repeat=2):
             if b:
                 assert rule.bound == (q, d) and (a * b // b if divided.op == "floordiv" else a * b % b) == (a if value == q else 0)
+
+
+def test_the_last_attempt_has_more_resources() -> None:
+    src = SourceFile("empty.py", "# sibon: 2027\n")
+    first = query(Context(src, check_types(src)).theory, [], eq(x, x), [])
+    assert first.count(f"(set-option :rlimit {RESOURCES})") == 1
+    assert patient(first) == first.replace(str(RESOURCES), str(LONGER * RESOURCES))

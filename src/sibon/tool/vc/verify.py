@@ -17,7 +17,7 @@ from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.rounds import loops, steps
-from sibon.tool.vc.solver import PRODUCT, Answer, query, solve_all, used_marks
+from sibon.tool.vc.solver import PRODUCT, Answer, patient, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom
@@ -27,6 +27,7 @@ from sibon.tool.vc.values import Binding, Val
 # goal is not proved. unknown: only because the solver ran out of resources.
 type Verdict = Literal["proved", "trusted", "refuted", "unproved", "unknown", "contradictory", "unsupported"]
 ACCEPTED: frozenset[Verdict] = frozenset({"proved", "trusted"})
+HARD = 6                                # goals of a file that the solver gets more resources for
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,12 +359,22 @@ def look_inside(src: SourceFile, typed: TypedModule, reports: Sequence[Report], 
             goals = dict(zip(goal_names(item.goals), item.goals, strict=True))
             same |= {(report.function, o.name): (goal, item.axioms) for o in report.open
                      if (goal := goals.get(o.name)) is not None and (goal.span, goal.text) == (o.goal.span, o.goal.text)}
-    proved = {key for key, answer in zip(same, decide(context, [*same.values()]), strict=True) if answer == "proved"}
+    answers = _patiently(context, [*same.values()], decide(context, [*same.values()]))
+    proved = {key for key, answer in zip(same, answers, strict=True) if answer == "proved"}
     result: list[Report] = []
     for report in reports:
         left = tuple(o for o in report.open if (report.function, o.name) not in proved)
         result.append(replace(report, open=left, verdict=report.verdict if left else "proved"))
     return result
+
+
+def _patiently(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]], answers: Sequence[Answer]) -> list[Answer]:
+    """Give the solver more resources for some of the goals that exhausted it, also without the general facts about later values."""
+    hard = [i for i, answer in enumerate(answers) if answer == "unknown"][:HARD]
+    asked = [(i, patient(query(context.theory, facts, goals[i][0].claim, goals[i][1]))) for i in hard
+             for facts in dict.fromkeys((goals[i][0].facts, context.theory.before_changes(goals[i][0].facts, goals[i][0].claim)))]
+    proved = {i for (i, _), answer in zip(asked, solve_all([text for _, text in asked]), strict=True) if answer == "proved"}
+    return ["proved" if i in proved else answer for i, answer in enumerate(answers)]
 
 
 def decide(context: Context, goals: Sequence[tuple[Goal, Sequence[Axiom]]]) -> list[Answer]:
