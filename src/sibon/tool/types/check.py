@@ -12,7 +12,7 @@ from sibon.tool.source import SourceFile
 from sibon.tool.surface.agree import complete
 from sibon.tool.surface.inherit import is_family
 from sibon.tool.surface.blocks import (
-    FunctionNode, LoopNode, body_after_docstring, bound_names, contract_block, is_rule, is_spec_block, loop_block, parse_program,
+    FunctionNode, LoopNode, Position, body_after_docstring, bound_names, contract_block, is_rule, is_spec_block, loop_block, parse_program, position,
 )
 from sibon.tool.surface.plain import is_made
 from sibon.tool.surface.names import CHANGING, RAISABLE, SPECIAL_OPERATORS
@@ -104,6 +104,7 @@ class TypedModule:
     calls: Mapping[str, set[str]]                                   # call graph, with mentions as a value
     diagnostics: tuple[Diagnostic, ...]
     replaced: Mapping[str, tuple[str, ...]]                         # functions whose calls are replaced, and their callers, see `accessors.py`
+    passed: frozenset[Position]                                     # function values that can fail, which are lambdas now
 
 
 @dataclass
@@ -130,6 +131,7 @@ def check_types(src: SourceFile) -> TypedModule:
     mentioned = {name for called in checker.calls.values() for name in called}
     for call, name, message in checker.misfits if not diagnostics else ():
         reporter.report("S410", call, f"`{name}` does not work for these types: {message}")
+    passed = frozenset(position(node) for node, made in checker.meant.items() if isinstance(made, ast.Lambda))
     if (checker.meant or checker.tests) and not diagnostics:
         calls = _Calls(dict(checker.meant), dict(checker.tests))
         for node in (tree, *(fn.node for fn in module.everything.values()), *(r.node for r in module.records.values())):
@@ -138,7 +140,7 @@ def check_types(src: SourceFile) -> TypedModule:
         reporter.later(arg, "an argument that the checker did not look at")
     ordered = sorted(dict.fromkeys(diagnostics), key=lambda d: (d.span.line, d.span.col, d.code))
     typed = TypedModule(tree, module, checker.expr_types, checker.capture_types, checker.local_types, checker.calls,
-                        tuple(ordered), {n: callers for n, callers in replaced.items() if n not in mentioned})
+                        tuple(ordered), {n: callers for n, callers in replaced.items() if n not in mentioned}, passed)
     return _erase(typed) if module.newtypes or not {"defaultdict", "deque"}.isdisjoint(module.vocabulary.values()) else typed
 
 
@@ -239,6 +241,9 @@ class Checker(Expressions):
         for name, node, code, message in self.quiet:
             if everything[name].raises:
                 self.report(code, node, message)
+        for value, (name, call) in self.failing.items():
+            if everything[name].raises:
+                self.meant[value] = call
 
     def _check_instances(self) -> None:
         """An instance is as correct as the generic function, unless the types that it is for do not fit there."""

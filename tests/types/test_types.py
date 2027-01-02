@@ -314,8 +314,6 @@ PAIRS: list[tuple[str, str, str]] = [
     ("S416", "def f(b: Mut[Box]) -> None:\n    b.items[0] += b.items.pop()", "def f(b: Mut[Box]) -> None:\n    b.best = b.items.pop() + 1"),
     ("S417", "def f(xs: list[int]) -> int:\n    g = xs.count\n    return g(1)", "def f(xs: list[int]) -> int:\n    n = xs.count(1)\n    return n"),
     ("S417", "LIMIT = 3\ndef f() -> int:\n    return LIMIT()", "LIMIT = 3\ndef f() -> int:\n    return LIMIT"),
-    ("S417", "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(checked)",
-     "def f(g: Callable[[int], int]) -> int:\n    return 0\ndef h() -> int:\n    return f(abs)"),
     ("S418", "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
              "def even(n: int) -> int:\n    return odd(n)\ndef odd(n: int) -> int:\n    return app(even, n)",
      "def app(g: Callable[[int], int], n: int) -> int:\n    return g(n)\n"
@@ -446,21 +444,6 @@ PAIRS: list[tuple[str, str, str]] = [
      "def f(d: dict[str, int], s: set[str]) -> int:\n    return len(s | d.keys())"),
     ("S411", "def f(d: Mapping[str, int], e: str | list[int]) -> bool:\n    return e in d.keys()",
      "def f(d: Mapping[str, int], e: str | None) -> bool:\n    return e in d.keys()"),
-    ("S417", "def app(g: Callable[[int], int]) -> int:\n    return g(0)\ndef inv(x: Annotated[int, Ge(1)]) -> int:\n    return 10 // x\n"
-             "def f() -> int:\n    return app(inv)",
-     "def app(g: Callable[[int], int]) -> int:\n    return g(0)\ndef inv(x: Annotated[int, Ge(1)]) -> int:\n    return 10 // x\n"
-     "def f() -> int:\n    return app(lambda x: inv(abs(x) + 1))"),
-    ("S417", "type Pos = Annotated[int, Ge(1)]\ndef inv(x: Pos) -> int:\n    return 10 // x\n"
-             "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=inv)",
-     "type Num = int\ndef inv(x: Num) -> int:\n    return 10 - x\ndef f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=inv)"),
-    ("S417", "def half(x: int) -> int:\n    if SPEC:\n        requires(x % 2 == 0)\n    return x // 2\n"
-             "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=half)",
-     "def half(x: int) -> int:\n    if SPEC:\n        ensures(lambda r: r <= abs(x))\n    return x // 2\n"
-     "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=half)"),
-    ("S417", "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=int)",
-     "def f(xs: list[str]) -> list[str]:\n    return sorted(xs, key=lambda s: int(s))"),
-    ("S417", "def f(xs: list[str], order: list[str]) -> list[str]:\n    return sorted(xs, key=order.index)",
-     "def f(xs: list[str], order: list[str]) -> list[str]:\n    return sorted(xs, key=order.count)"),
     ("S419", "def f(xs: Mut[list[int]]) -> None:\n    xs *= 2", "def f(xs: Mut[list[int]]) -> None:\n    xs += xs.copy()"),
     ("S425", "def f(d: dict[str, list[int]], k: str) -> int:\n    return len(d.get(k, [1]))",
      "def f(d: dict[str, list[int]], k: str) -> int:\n    row = d.get(k)\n    return len(d.get(k, [])) if row is None else len(row)"),
@@ -697,6 +680,8 @@ ASYNC: list[tuple[str, str, str]] = [
     ("S411", "def f(c: Clock, d: Clock) -> bool:\n    return c == d", "def f(c: Clock, d: Clock) -> bool:\n    t = c.now()\n    return t == 1"),
     ("S414", "def f(c: Clock) -> int:\n    return c.later()", "def f(c: Clock) -> int:\n    return c.now()"),
     ("S416", "def f(c: Clock) -> int:\n    return c.now() - c.now()", "def f(c: Clock) -> int:\n    return 1 + c.now()"),
+    ("S417", "def f(xs: list[int], rows: dict[int, list[int]]) -> list[int]:\n    return sorted(xs, key=rows[0].index)",
+     "def f(xs: list[int], rows: dict[int, list[int]]) -> list[int]:\n    return sorted(xs, key=lambda x: rows[0].index(x))"),
     ("S417", "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=one)", "def f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=abs)"),
     ("S424", "def f(c: Clock) -> int:\n    if SPEC:\n        ensures(lambda r: r == c.now())\n    return c.now()",
      "def f(c: Clock) -> int:\n    if SPEC:\n        ensures(lambda r: r == r)\n    return c.now()"),

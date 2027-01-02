@@ -225,3 +225,25 @@ def first_longest(names: list[str]) -> str:
         requires(len(names) > 0)
         ensures(lambda r: r == sorted(names, key=lambda n: len(n), reverse=True)[0])
     return max(names, key=lambda n: len(n))
+
+
+def positive(x: int) -> int:
+    if SPEC:
+        raises(ValueError, x <= 0)
+    if x <= 0:
+        raise ValueError(x)
+    return x
+
+
+def even(x: int) -> int:
+    if SPEC:
+        requires(x % 2 == 0)
+    return x // 2
+
+
+def by_functions_that_can_fail(xs: list[int], order: list[int]) -> tuple[list[int], list[int], list[int]]:
+    """Each of them works for the values that it gets here."""
+    if SPEC:
+        requires(all(x > 0 and x % 2 == 0 and x in order for x in xs))
+        ensures(lambda r: len(r[0]) == len(r[1]) == len(r[2]) == len(xs))
+    return sorted(xs, key=positive), sorted(xs, key=even), sorted(xs, key=order.index)

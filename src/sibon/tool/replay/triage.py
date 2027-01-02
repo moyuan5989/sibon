@@ -143,7 +143,7 @@ def _requests(src: SourceFile, typed: TypedModule, tasks: Sequence[Task]) -> lis
     constants = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in said]
     shared = {"program": packed(src), "numbers": sorted({c for c in constants if type(c) is int and c.bit_length() <= MOST_BITS}),
               "texts": sorted({c for c in constants if isinstance(c, str)}), "helpers": sorted(helpers(typed)),
-              "escapes": {n: fn.escapes for n, fn in typed.module.written.items() if fn.escapes}}
+              "passed": sorted(typed.passed), "escapes": {n: fn.escapes for n, fn in typed.module.written.items() if fn.escapes}}
     return [json.dumps(shared | asdict(task)) for task in tasks]
 
 

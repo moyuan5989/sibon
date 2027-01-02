@@ -2,12 +2,12 @@
 # id: R6
 # title: a function value loses the precondition of its function
 # cause: outside-model
-# stage: types
-# expect: S417
-# fix: a named function value is total
+# stage: verify
+# expect: unproved
+# fix: a named function value must not fail for any value that it can get
 # run: main()
 # cpython: 'app raised ZeroDivisionError'
-# model: a violated precondition
+# model: a violated obligation
 from collections.abc import Callable
 from typing import Annotated
 

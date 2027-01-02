@@ -330,7 +330,8 @@ def lower_bound(xs: tuple[int, ...], target: int) -> int:
   `grid.pop()`, `grid[i] = []` or `del d[k]`: assign the name again. A name assigned on two paths, or by `zip`, is read-only: write
   `grid[i].append(x)`. A loop can change its elements, but not add or remove any. A part cannot be returned or stored: `clone(row)`.
   Only a private lookup can return one, `def _shelf(self, n): return self.shelves[n]`, for calls `self._shelf(n)` with plain arguments.
-- A function passed by name must work for every value of its parameter type. Otherwise pass a lambda.
+- `sorted(names, key=self.weight)`: a function can be passed by name. If it can raise or has a precondition, it has to be proved that it
+  does not fail for the values that it gets here.
 
 ## Operations
 
@@ -429,7 +430,7 @@ Generated from the checker's rule table (`sibon rules --markdown`); do not edit 
 | S414 | S | operation not in the subset | use an operation that the type has, or name a value before its parts are read |  |
 | S415 | S | arguments do not fit the parameters | pass each parameter once; pass a variable to a Mut parameter |  |
 | S416 | S | a call that changes something, after another part of the statement | give the call a statement of its own, such as `y = xs.pop()`, or let it come first: `xs.pop() + len(ys)` |  |
-| S417 | S | function used as a value | pass it directly as an argument; if it can fail, call it in a lambda |  |
+| S417 | S | function used as a value | call it, or pass it directly as an argument |  |
 | S418 | S | recursion through a function value | call the function directly and give it a `decreases` measure |  |
 | S419 | S | operator not defined on these types | convert first; `int(flag)` turns a bool into 0 or 1 | yes |
 | S420 | S | `match` does not cover every case | add the missing case |  |

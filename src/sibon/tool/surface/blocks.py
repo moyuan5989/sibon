@@ -12,6 +12,7 @@ from sibon.tool.surface.names import CONTRACT_CLAUSES, LOOP_CLAUSES
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 type LoopNode = ast.For | ast.While
+type Position = tuple[int, int, int, int]
 
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -295,6 +296,12 @@ def is_clause(stmt: ast.stmt, names: frozenset[str]) -> bool:
 
 def is_spec_block(stmt: ast.stmt) -> TypeGuard[ast.If]:
     return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "SPEC"
+
+
+def position(expr: ast.AST) -> Position:
+    """The place of an expression, by which one finds it in another tree of the same text."""
+    assert isinstance(expr, ast.expr)
+    return expr.lineno, expr.col_offset, expr.end_lineno or expr.lineno, expr.end_col_offset or expr.col_offset
 
 
 def is_private(function: str) -> bool:

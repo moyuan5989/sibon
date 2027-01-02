@@ -91,6 +91,7 @@ class Expressions:
         self.calls: dict[str, set[str]] = {}                        # call graph, including mentions as a value
         self.exits: dict[str, Exits] = {}
         self.quiet: list[tuple[str, ast.expr, str, str]] = []       # functions that must not raise, and what to report if they do
+        self.failing: dict[ast.expr, tuple[str, ast.Lambda]] = {}   # functions as values, and lambdas to take for those that can raise
         self.first: dict[ast.Call, bool] = {}                       # calls that can change an object, see `_evaluated_first`
         self.lent = frozenset[str]()                                # the parameters that the function can only read
         self.filled: set[ast.expr] = set()                          # `d[k]` of a `defaultdict`, after a statement that adds the key
@@ -1773,16 +1774,43 @@ class Expressions:
                               want: Ty | None) -> Ty:
         if not fn.supported:
             return UNKNOWN
-        if fn.effect or any(p.mode != "ro" for p in own) or fn.partial or fn.lemma or (fn.ghost or fn.invariant) and not self.ghost:
+        if fn.effect or any(p.mode != "ro" for p in own) or fn.lemma or (fn.ghost or fn.invariant) and not self.ghost:
             reason = "has an effect" if fn.effect else "is a lemma" if fn.lemma else "is part of a specification" if (fn.ghost or fn.invariant) and not self.ghost \
-                else "has a precondition" if fn.partial else "changes or takes over its argument"
+                else "changes or takes over its argument"
             self.report("S417", expr, f"`{fn.name}` {reason}, so it cannot be passed as a function value")
             return fn.result
         if any(p.keyword_only for p in own):
             self.report("S417", expr, f"`{fn.name}` has keyword-only parameters, and a function value is called by position; use a lambda")
             return fn.result
-        self.quiet.append((fn.name, expr, "S417", f"`{fn.name}` raises an exception, so it cannot be passed as a function value"))
+        if not self._is_found_at_once(expr):
+            self.quiet.append((fn.name, expr, "S417", f"`{fn.name}` raises an exception, and Python finds the object before the first call; call it in a lambda"))
+        call = self._as_lambda(expr, len(params))
+        if fn.partial:
+            if not self._is_found_at_once(expr):
+                self.report("S417", expr, f"`{fn.name}` has a precondition, and Python finds the object before the first call; call it in a lambda")
+            self.meant[expr] = call
+            return self.function_value(call, params, want)
+        with self.reporter.captured() as found:
+            self.function_value(call, params, want)
+        if not found:
+            self.failing[expr] = fn.name, call
         return self._function_types(expr, [p.ty for p in own], fn.result, params, want)
+
+    def _is_found_at_once(self, expr: ast.expr) -> bool:
+        """Whether a function, or the object of a method, is found without anything that can fail."""
+        found = expr.value if isinstance(expr, ast.Attribute) else expr
+        while isinstance(found, ast.Attribute) and found not in self.meant:
+            found = found.value
+        return isinstance(found, ast.Name)
+
+    def _as_lambda(self, expr: ast.expr, count: int) -> ast.Lambda:
+        """`lambda x: f(x)` for `f`. That a function value does not fail is proved for the calls in a lambda."""
+        names = [f"x{i}" if count > 1 else "x" for i in range(count)]
+        names = [n if all(not isinstance(part, ast.Name) or part.id != n for part in ast.walk(expr)) else f"{n}_" for n in names]
+        call = ast.Call(copy.deepcopy(expr), [ast.Name(n, ast.Load()) for n in names], [])
+        made = ast.Lambda(ast.arguments([], [ast.arg(n) for n in names], None, [], [], None, []), call)
+        placed(made, expr)
+        return made
 
     def _function_types(self, expr: ast.expr, own: Sequence[Ty], result: Ty, params: Sequence[Ty],
                         want: Ty | None) -> Ty:
@@ -1797,9 +1825,8 @@ class Expressions:
         ok = {"len": sized, "abs": param == INT, "int": param in (INT, BOOL), "str": param in (BOOL, STR)}[name]
         result = STR if name == "str" else INT
         if (name, param) in (("int", STR), ("str", INT)):
-            self.report("S417", expr, f"`{name}` can fail on `{show(param)}`, so it cannot be passed as a function "
-                                      f"value; call it in a lambda")
-            return result
+            self.meant[expr] = call = self._as_lambda(expr, 1)
+            return self.function_value(call, [param], want)
         if not ok and param != UNKNOWN or (want is not None and not is_subtype(result, want)):
             self.report("S410", expr, f"`{name}` cannot be applied to `{show(param)}` here")
         return result
@@ -1831,9 +1858,10 @@ class Expressions:
             self.report("S417", expr, f"`{expr.attr}` cannot be passed as a function value")
             return method.result
         if method.partial:
-            self.report("S417", expr, f"`{expr.attr}` can fail, so it cannot be passed as a function value; call it in "
-                                      f"a lambda")
-            return method.result
+            if not self._is_found_at_once(expr):
+                self.report("S417", expr, f"`{expr.attr}` can fail, and Python finds the object before the first call; call it in a lambda")
+            self.meant[expr] = call = self._as_lambda(expr, len(params))
+            return self.function_value(call, params, want)
         if method.copies:
             self.require_copyable(expr, base)
         own = [p.ty for p in method.params if not p.optional]

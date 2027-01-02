@@ -4,16 +4,16 @@ from __future__ import annotations
 import ast
 import copy
 import typing
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.surface.blocks import FunctionNode, contract_block, is_spec_block, loop_block
+from sibon.tool.surface.blocks import FunctionNode, Position, contract_block, is_spec_block, loop_block, position
 from sibon.tool.types.symbols import loop_counter
 
 FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 BEFORE, MEASURE, MARK, MONITOR, ITEM = "_sibon_before", "_sibon_measure", "_sibon_mark", "_sibon", "_sibon_item"
-QUANTIFIER = "_sibon_quantifier"
+QUANTIFIER, ARGUMENTS = "_sibon_quantifier", "_sibon_arguments"
 
 
 def functions(tree: ast.Module) -> dict[str, FunctionNode]:
@@ -134,6 +134,27 @@ def reading(tree: ast.Module) -> ast.Module:
     """The module with reads of a `defaultdict` as specifications mean them."""
     if any(isinstance(s, ast.ImportFrom) and s.module == "collections" for s in tree.body):
         _Reads().visit(tree)
+    return tree
+
+
+class _Passed(ast.NodeTransformer):
+    """Functions that can fail are passed as lambdas, as in the proof, so that their calls belong to the function that passes them."""
+
+    def __init__(self, passed: Collection[Position]) -> None:
+        self.passed = passed
+
+    def visit(self, node: ast.AST) -> ast.AST:
+        self.generic_visit(node)
+        if not isinstance(node, (ast.Name, ast.Attribute)) or position(node) not in self.passed:
+            return node
+        args = ast.arguments([], [], ast.arg(ARGUMENTS), [], [], None, [])
+        call = ast.Call(node, [ast.Starred(ast.Name(ARGUMENTS, ast.Load()), ast.Load())], [])
+        return ast.copy_location(ast.Lambda(args, ast.copy_location(call, node)), node)
+
+
+def passing(tree: ast.Module, passed: Collection[Position]) -> ast.Module:
+    if passed:
+        _Passed(passed).visit(tree)
     return tree
 
 

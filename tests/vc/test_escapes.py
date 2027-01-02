@@ -144,12 +144,9 @@ async def neither(d: dict[str, int]) -> int:
     assert [found[n][:2] for n in ("one", "both", "neither")] == [("proved", ("NotFound",))] * 2 + [("proved", ())]
 
 
-@pytest.mark.parametrize(("text", "code"), [
-    ("def one(n: int) -> int:\n    if n < 0:\n        raise AppError()\n    return n\n\n\ndef f(xs: list[int]) -> list[int]:\n    return sorted(xs, key=one)\n", "S417"),
-    ("def f(d: dict[str, int]) -> int:\n    n = 0\n    try:\n        n = 1\n    finally:\n        n = find(d, 'a')\n    return n\n", "S423"),
-])
-def test_where_nothing_can_be_raised(text: str, code: str) -> None:
-    assert [d.code for d in check(SourceFile("m.py", START + text))] == [code]
+def test_finally_raises_nothing() -> None:
+    text = "def f(d: dict[str, int]) -> int:\n    n = 0\n    try:\n        n = 1\n    finally:\n        n = find(d, 'a')\n    return n\n"
+    assert [d.code for d in check(SourceFile("m.py", START + text))] == ["S423"]
 
 
 @pytest.mark.parametrize("text", [

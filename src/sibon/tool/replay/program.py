@@ -22,11 +22,11 @@ from typing import Any, NoReturn
 from sibon import Call, aio, calls
 from sibon.tool.replay.contract import Arguments, Clause, Contract, Raises, shorten, shown
 from sibon.tool.replay.failure import Claim, Failure, contains
-from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, reading
+from sibon.tool.replay.instrument import BEFORE, ITEM, MEASURE, MONITOR, QUANTIFIER, Instrument, functions, passing, reading
 from sibon.tool.replay.trusted import Lines, StandIns
 from sibon.tool.replay.values import Quantifiers, Undecided, Values, broken, capability_of, conforms, data_class, difference, field_hints, item, meaning, separate, weight
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.surface.blocks import is_rule, parse
+from sibon.tool.surface.blocks import Position, is_rule, parse
 from sibon.tool.surface.names import ERRORS
 from sibon.tool.surface.plain import NEW
 
@@ -431,7 +431,7 @@ class Program:
 
     def __init__(self, src: SourceFile, name: str, recursive: Collection[str] = (), values: Values | None = None,
                  run_trusted: bool = False, escapes: Mapping[str, Sequence[str]] | None = None, helpers: Collection[str] = (),
-                 parts: Collection[str] = ()) -> None:
+                 parts: Collection[str] = (), passed: Collection[Position] = ()) -> None:
         self.src = src
         self.helpers = helpers                                  # their own object can be in the middle of a change
         self.name = name
@@ -443,8 +443,8 @@ class Program:
         self.error: Exception | None = None
         self.returned = False                                   # whether the last run returned normally
         self.stand_ins = StandIns(values or Values())
-        tree = reading(parse(src))
-        self.nodes = functions(reading(parse(src)))
+        tree = passing(reading(parse(src)), passed)
+        self.nodes = functions(passing(reading(parse(src)), passed))
         instrument = Instrument(src, functions(tree)[name], run_trusted)
         instrument.visit(tree)
         self.clauses = instrument.clauses

@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from functools import partial
 from itertools import chain, islice, zip_longest
 from types import CodeType
-from typing import Any
+from typing import Any, cast
 
 from sibon.tool.replay.failure import Claim, Failure
 from sibon.tool.replay.history import Histories
@@ -28,6 +28,7 @@ from sibon.tool.replay.loose import Loose
 from sibon.tool.replay.program import RUN_STEPS, OutOfSteps, Program, Skipped
 from sibon.tool.replay.values import NoValues, Values
 from sibon.tool.source import Span
+from sibon.tool.surface.blocks import Position
 from sibon.tool.surface.link import unpacked
 
 STEPS = 2_000_000                               # of all runs together
@@ -309,7 +310,7 @@ def main() -> None:
     src = unpacked(request["program"])
     values = Values(request["numbers"], request["texts"])
     program = Program(src, request["function"], request["recursive"], values, request["run_trusted"], request["escapes"],
-                      request["helpers"], request["parts"])
+                      request["helpers"], request["parts"], {cast(Position, tuple(at)) for at in request["passed"]})
     if request["screened"]:
         json.dump(Histories(program, values, SEED).screened(request["screened"]), sys.stdout)
         return

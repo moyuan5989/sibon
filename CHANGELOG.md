@@ -21,6 +21,8 @@
   `for row in grid: row.append(1)`, `grid[i] == old(grid)[i] + [1]`. What a loop does not change in a container is known to stay.
 - A private function can return a part of its argument: `def _shelf(self, n): return self.shelves.get(n, [])`. A call stands for the
   expression, so `books = self._shelf(n)` is a view. This was error S506.
+- `sorted(names, key=self.weight)` also if `weight` can raise or has a precondition. That it does not fail here is proved, as it was for
+  `key=lambda n: self.weight(n)`. This was error S417.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.
