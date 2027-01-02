@@ -951,7 +951,8 @@ The model is an ordinary class, a data class for example, and can be in another 
   raise the same, and has to be excluded otherwise;
 - have no `raises` or `requires`, and no `try`. A method can call others, as long as those refuse nothing after a change. A call that refuses something
   runs each time its statement does, so it is not behind `and` or in a `case ... if`;
-- need no loops: a proof cannot follow the loop of a model, and `sibon test` can. Use comprehensions, slices, `sum` and the like.
+- can have loops that only look for a reason to refuse: `for row in rows: if ...: raise ...`. A proof cannot follow other loops of a model, and
+  `sibon test` can. Use comprehensions, slices, `sum` and the like for them.
 
 `sibon contracts` shows for each method which exceptions it can raise. Both classes have the same public methods, with the same parameters, defaults and results,
 and the same special methods. What is compared:

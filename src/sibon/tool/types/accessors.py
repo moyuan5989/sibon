@@ -107,8 +107,8 @@ def _mentions(fn: Function, caller: Function) -> Iterator[ast.expr]:
 def _class_of(receiver: ast.expr, caller: Function) -> str | None:
     """The class of a parameter such as `self`, or of `old(self)`. For other objects it is not known here."""
     match receiver:
-        case ast.Name(name) | ast.Call(ast.Name("old"), [ast.Name(name)]) if name not in _bound(*caller.node.body):
-            return next((p.ty.name for p in caller.params if p.name == name and isinstance(p.ty, (Record, Choice))), None)
+        case ast.Name(name) | ast.Call(ast.Name("old"), [ast.Name(name)]) if (own := name.removesuffix("%")) not in _bound(*caller.node.body):
+            return next((p.ty.name for p in caller.params if p.name == own and isinstance(p.ty, (Record, Choice))), None)   # `self%` is its copy
         case _:
             return None
 

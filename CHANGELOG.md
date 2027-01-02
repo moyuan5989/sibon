@@ -23,6 +23,8 @@
   expression, so `books = self._shelf(n)` is a view. This was error S506.
 - `sorted(names, key=self.weight)` also if `weight` can raise or has a precondition. That it does not fail here is proved, as it was for
   `key=lambda n: self.weight(n)`. This was error S417.
+- A model can refuse in a loop: `for row in rows: if row.end > start: raise ...` is understood as `any(...)`, also with `continue`, loops in
+  the loop, and calls of methods that refuse.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.

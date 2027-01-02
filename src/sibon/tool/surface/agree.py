@@ -37,6 +37,7 @@ COMPLETE = "_sibon_complete"                             # an attribute of funct
 _GENERATED = re.compile(r"(\w+)%(\w+)%[\w%]+")
 _FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
 _LOOPS = ast.For, ast.AsyncFor, ast.While
+MOST_SEARCHED = 12                                       # statements of a loop that becomes one condition
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "add", "discard", "update", "setdefault",
                        "popitem", "__delitem__", "__setitem__", "difference_update", "intersection_update", "symmetric_difference_update"})
 _OLD, _SAME, _CLONE = "%old", "%same", "%clone"          # words of `sibon`, also where a program uses their names for something else
@@ -175,6 +176,7 @@ class _Model:
         self.classes = classes
         self.problems: list[Problem] = []
         self.raised: dict[str, tuple[str, ...]] = {}        # the exceptions of each method, without the ones that its calls must exclude
+        self.searched: dict[str, bool] = {}                 # whether a loop is left in what says when a method raises
         for name in cls.methods:
             self._exceptions(name, ())
 
@@ -303,6 +305,10 @@ class _Model:
                 asked = _call(self.refused(_method(call)), _name(itself), *copy.deepcopy(call.args))
                 asked.keywords = copy.deepcopy(call.keywords)
                 found = ast.Compare(_name(why), [ast.NotEq()], [ast.Constant("")])
+                if self.wanted is None and len(only := self.raised[_method(call)]) == 1:
+                    found.left = asked                          # so that a loop around it is a search
+                    made.append(_at(ast.If(found, [ast.Return(ast.Constant(only[0]))], []), stmt))
+                    continue
                 end = _name(why) if self.wanted is None else self._nothing()
                 if self.wanted is not None and self.wanted[0] in self.raised[_method(call)]:
                     end = copy.deepcopy(asked)
@@ -324,7 +330,7 @@ class _Model:
                 return [*made, stmt]
             case ast.For() | ast.While() if later or inside:
                 stmt.body = self._refusals(stmt.body, itself, changed or self.cls.modifies(stmt, itself), True)
-                return [*made, stmt]
+                return [*made, _search(stmt) or stmt]
             case _:
                 pass
         if not later:
@@ -370,6 +376,18 @@ class _Model:
         return any(isinstance(n, _LOOPS) for n in ast.walk(node)) or any(
             self.loops(m, (*active, method)) for m in called & self.cls.methods.keys() if m not in active and m != method)
 
+    def searches(self, method: str) -> bool:
+        """Whether a proof does not know when a method raises, because it is a loop that finds out, and not only as `_search` can say it."""
+        if method not in self.searched:
+            self.searched[method] = True                        # a method that calls itself
+            made = self.refusals(method) if self.raised.get(method) else []
+            called = {m for m in self.cls.methods for f in made for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == self.refused(m)}
+            queries = {n.func.attr for f in made for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                       and n.func.attr in self.cls.methods and _root(n.func) == _receiver(self.cls.methods[method])}
+            self.searched[method] = any(isinstance(n, _LOOPS) for f in made for n in ast.walk(f)) or any(map(self.searches, called)) \
+                or any(map(self.loops, queries))
+        return self.searched[method]
+
     # --- contracts ---------------------------------------------------------------------------------------------
 
     def raises(self, method: str, given: Sequence[ast.expr], now: ast.expr | None) -> list[ast.expr]:
@@ -378,15 +396,16 @@ class _Model:
         before = given if now is None else [_call(_OLD, now), *given[1:]]
         for exception in self.raised[method]:
             test = ast.Compare(_call(self.refused(method), *copy.deepcopy(given)), [ast.Eq()], [ast.Constant(exception)])
-            setattr(test, "said", f"{self.of(method)} raises it")
+            of = self.of(method) if self.searches(method) else self.name(method)
+            setattr(test, "said", f"{of} raises it")
             clause = _call("raises", _name(exception), test)
             then = [_same(ast.Attribute(_name("%error"), n, ast.Load()), _call(self.field(method, exception, n), *copy.deepcopy(before)),
-                          f"`{exception}.{n}` is that of {self.of(method)}") for n in self.fields(exception)]
+                          f"`{exception}.{n}` is that of {of}") for n in self.fields(exception)]
             if then and now is not None:
                 then.insert(0, _same(copy.deepcopy(now), _call(_OLD, copy.deepcopy(now)), f"a call that raises `{exception}` changes nothing"))
             if then:
                 every = ast.BoolOp(ast.And(), [*then]) if len(then) > 1 else then[0]
-                setattr(every, "said", f"`{exception}` has the fields that {self.of(method)} gives it{', and nothing changes' if now is not None else ''}")
+                setattr(every, "said", f"`{exception}` has the fields that {of} gives it{', and nothing changes' if now is not None else ''}")
                 clause.keywords = [ast.keyword("then", _lambda(every, "%error"))]
             found.append(clause)
         return found
@@ -478,6 +497,58 @@ def _evaluated(expr: ast.AST) -> Iterator[ast.Call]:
                 yield from _evaluated(part)
             if isinstance(expr, ast.Call):
                 yield expr
+
+
+def _search(loop: ast.For | ast.While) -> ast.If | None:
+    """`if any(C for x in xs): return E` for `for x in xs: if C: return E`, which a proof can follow."""
+    ends = [s for s in _statements(loop.body) if isinstance(s, ast.Return)]
+    given = {n.id for n in ast.walk(loop) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    if not isinstance(loop, ast.For) or not ends or len({ast.dump(s) for s in ends}) != 1 or given & {n.id for n in ast.walk(ends[0]) if isinstance(n, ast.Name)}:
+        return None
+    found = _found(loop)
+    return None if found is None else _at(ast.If(found, [ends[0]], []), loop)
+
+
+def _found(loop: ast.For) -> ast.expr | None:
+    """Whether a loop comes to a `return`, if it does nothing else than to look for it."""
+    def ends(stmts: Sequence[ast.stmt]) -> ast.expr | None:
+        """Whether these statements do, or None if that cannot be said as one condition."""
+        match stmts:
+            case []:
+                return ast.Constant(False)
+            case [ast.Return(), *_]:
+                return ast.Constant(True)
+            case [ast.Continue(), *_]:
+                return ast.Constant(False)
+            case [stmt, *rest] if isinstance(stmt, ast.Pass) or is_spec_block(stmt):
+                return ends(rest)
+            case [ast.For() as inner, *rest]:
+                one, other = _found(inner), ends(rest)
+                return None if one is None or other is None else _either(one, other)
+            case [ast.If(test, body, orelse), *rest]:
+                one, other = ends([*body, *copy.deepcopy(rest)]), ends([*orelse, *rest])
+                if one is None or other is None:
+                    return None
+                match one, other:
+                    case ast.Constant(True), _:
+                        return _either(test, other)
+                    case ast.Constant(False), ast.Constant(False):
+                        return other
+                    case ast.Constant(False), _:
+                        return ast.BoolOp(ast.And(), [ast.UnaryOp(ast.Not(), test), other])
+                    case _, ast.Constant(False):
+                        return ast.BoolOp(ast.And(), [test, one])
+                    case _:
+                        return ast.IfExp(test, one, other)
+            case _:
+                return None
+
+    found = None if loop.orelse or len(_statements(loop.body)) > MOST_SEARCHED else ends(loop.body)
+    return None if found is None else _call("any", ast.GeneratorExp(found, [ast.comprehension(loop.target, loop.iter, [], 0)]))
+
+
+def _either(one: ast.expr, other: ast.expr) -> ast.expr:
+    return one if isinstance(other, ast.Constant) and other.value is False else ast.BoolOp(ast.Or(), [one, other])
 
 
 def _root(expr: ast.expr) -> str:
@@ -804,7 +875,9 @@ def _functions(model: _Model) -> list[ast.stmt]:
         given: list[ast.expr] = [_name(p.arg) for p in _parameters(node)]
         clauses = model.raises(name, given if name == "__init__" else [itself, *given], itself if model.cls.changes(name) else None)
         if name != "__init__" and model.loops(name):
-            continue                                            # true, but nothing that a proof can show
+            if not model.searches(name):
+                contracts.append((node, clauses))
+            continue                                            # the rest is true, but nothing that a proof can show
         if name != "__init__" and model.cls.changes(name):
             clauses += model.agreement(name, itself, given, _is_none(node))
         contracts.append((node, clauses))
