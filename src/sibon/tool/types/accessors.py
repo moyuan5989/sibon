@@ -5,7 +5,8 @@
 
 A list in `self.shelves` has one owner, so a function cannot return it. But a private one is only seen in its module, and there a call
 can stand for what the function returns: `books = self._shelf(n)` is `books = self.shelves.get(n, [])`, which is a view. The
-function then needs no proof of its own. This works if every use is a call on `self`, or of a function, with names and constants.
+function then needs no proof of its own. This works if every use is a call on a parameter such as `self`, or of a function, with names and
+constants.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from collections.abc import Iterator, Mapping
 
 from sibon.tool.surface.blocks import body_after_docstring, is_private
 from sibon.tool.types.symbols import Function, Module, decorator_names
-from sibon.tool.types.ty import is_value
+from sibon.tool.types.ty import Choice, Record, is_value
 
 
 def expand(module: Module) -> dict[str, tuple[str, ...]]:
@@ -98,21 +99,18 @@ def _mentions(fn: Function, caller: Function) -> Iterator[ast.expr]:
     called = {id(n.func): n for n in ast.walk(caller.node) if isinstance(n, ast.Call)}
     for node in ast.walk(caller.node):
         if isinstance(node, ast.Attribute if owner else ast.Name) and (node.attr if isinstance(node, ast.Attribute) else node.id) == name:
-            same_class = caller.name.rpartition(".")[0] == owner
-            if owner and not same_class and _is_own(node, caller):
+            if isinstance(node, ast.Attribute) and _class_of(node.value, caller) not in (owner, None):
                 continue                                            # the method of another class with this name
             yield called.get(id(node), node) if not fn.attribute else node
 
 
-def _is_own(node: ast.expr, caller: Function) -> bool:
-    """Whether the name is an attribute of the object that the caller is a method of, `self` or `old(self)`."""
-    if not isinstance(node, ast.Attribute) or "." not in caller.name or caller.static or not caller.params:
-        return False
-    match node.value:
-        case ast.Name(name) | ast.Call(ast.Name("old"), [ast.Name(name)]):
-            return name == caller.params[0].name
+def _class_of(receiver: ast.expr, caller: Function) -> str | None:
+    """The class of a parameter such as `self`, or of `old(self)`. For other objects it is not known here."""
+    match receiver:
+        case ast.Name(name) | ast.Call(ast.Name("old"), [ast.Name(name)]) if name not in _bound(*caller.node.body):
+            return next((p.ty.name for p in caller.params if p.name == name and isinstance(p.ty, (Record, Choice))), None)
         case _:
-            return False
+            return None
 
 
 def _arguments(fn: Function, caller: Function, use: ast.expr) -> dict[str, ast.expr] | None:
@@ -123,7 +121,7 @@ def _arguments(fn: Function, caller: Function, use: ast.expr) -> dict[str, ast.e
         return None                                                 # a name means something else in the caller
     given: list[ast.expr] = []
     if "." in fn.name:
-        if not _is_own(function, caller) or not isinstance(function, ast.Attribute):
+        if not isinstance(function, ast.Attribute) or _class_of(function.value, caller) != fn.name.rpartition(".")[0]:
             return None
         given.append(function.value)
     elif not isinstance(function, ast.Name):
@@ -140,9 +138,9 @@ def _arguments(fn: Function, caller: Function, use: ast.expr) -> dict[str, ast.e
     return found if len(given) + len(named) == len(names) and found.keys() == {*names} and all(map(_is_simple, found.values())) else None
 
 
-def _bound(caller: ast.AST) -> set[str]:
-    """Every name that a function gives a value, in whichever scope."""
-    nodes = [*ast.walk(caller)]
+def _bound(*parts: ast.AST) -> set[str]:
+    """Every name that gets a value there, in whichever scope."""
+    nodes = [n for part in parts for n in ast.walk(part)]
     return {n.id for n in nodes if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)} | {n.arg for n in nodes if isinstance(n, ast.arg)} \
         | {n.name for n in nodes if isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name is not None}
 

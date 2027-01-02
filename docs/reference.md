@@ -354,7 +354,7 @@ expressions, comprehensions, comparison chains in one direction or of `==`, f-st
   proved, or `ValueError` handled.
 - `d.setdefault(k, []).append(x)` and `row = d.setdefault(k, [])` refer to the list in the dictionary.
 - A function cannot return a part of an object, except a private one that only looks it up: `def _shelf(self, n): return self.shelves[n]`.
-  A call of it on `self`, with names and constants as arguments, means `self.shelves[n]`. It is proved as a part of its callers.
+  A call of it on `self` or another parameter, with names and constants as arguments, means `self.shelves[n]`. It is proved as a part of its callers.
 - A function can be passed by name, as in `sorted(names, key=self.weight)`. If it can raise or has a precondition, it has to be proved that
   it does not fail for the values that it gets there.
 - The value that `for`, `except` or `case` gives a name ends with the block. The name can be used again after an assignment.

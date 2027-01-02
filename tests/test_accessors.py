@@ -58,12 +58,37 @@ def test_a_call_stands_for_what_the_function_returns() -> None:
 
 @pytest.mark.parametrize("use", [
     "    def row(self, n: int) -> list[int]:\n        return self._row(n)\n",
-    "    def other(self, shelf: Shelf) -> int:\n        return len(shelf._row(0))\n",
+    "    def other(self, shelves: list[Shelf]) -> int:\n        return len(shelves[0]._row(0))\n",
     "    def most(self) -> int:\n        return max(self.rows, key=self._row)\n",
     "    def first(self, ns: list[int]) -> int:\n        return len(self._row(ns[0]))\n",
 ])
 def test_a_part_does_not_leave_its_object(use: str) -> None:
     assert check(SourceFile("program.py", SHELF + use)) != []
+
+
+def test_the_class_of_a_parameter_tells_which_lookup_it_is() -> None:
+    other = """
+    def same(self, shelf: Shelf, box: Box, n: int) -> bool:
+        return n in self.rows and n in shelf.rows and self._row(n) == shelf._row(n) and box.longest(n) == 3
+
+
+class Box:
+    def __init__(self, n: int) -> None:
+        self.pages = [[n], [n, n]]
+
+    def _row(self, n: int) -> list[int]:
+        return self.pages[n]
+
+    def longest(self, n: int) -> int:
+        return len(self._row(0)) + len(self._row(1))
+
+
+def both(shelf: Shelf, box: Box, n: int) -> int:
+    return len(shelf._some(n)) + box.longest(n)
+"""
+    found = reports(SHELF + other.lstrip("\n"))
+    assert found["Shelf.same"].verdict == "proved" and "Shelf.same" in found["Shelf._row"].part_of
+    assert found["Box._row"].part_of == ("Box.longest",) and found["Shelf._some"].part_of == ("both", "Shelf.add")
 
 
 def test_a_part_can_be_read_in_a_lambda() -> None:
