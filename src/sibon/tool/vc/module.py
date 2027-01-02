@@ -578,6 +578,9 @@ class Context:
         rule("origin", [s, i], implies(within(i, whole), quantify("exists", [j], origin, [(at(s, j),)])), at(whole, i))
         rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
              (whole, at(s, j)))
+        both = and_((within(i, s), within(j, s), of(condition, at(s, i)), of(condition, at(s, j))))
+        theory.axiom(f"single {name}", [s, i, j, *captured], implies(both, or_((eq(i, j), num(2) <= size(whole)))),
+                     (size(whole), at(s, i), at(s, j)), late=True)
 
     def _change_axioms(self, name: str, source: str, function: Image, image: Callable[[Term], Term]) -> None:
         """What becomes of the list if one element of the source changes or goes. With a condition, only the sum and the length are described."""

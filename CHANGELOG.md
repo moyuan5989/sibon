@@ -13,6 +13,8 @@
   for values such as `[0] * size`, `list(xs)` or `(name, 1)`.
 - `d.keys()` as a set, such as `wanted - d.keys()`; `raise AssertionError(...)`, which means `assert False`; `reversed(text)`.
 - A class can have methods with the names `keys`, `values` and `items`. Their calls were taken for views of a dictionary, which was error S414 or S115.
+- If a list chosen by a condition has one element, only one place of the source satisfies the condition. So a group with a count can be dropped when its
+  count comes to zero.
 - An `@invariant` can rely on the ones above it. One that divides by `self.width` needs no `self.width > 0 and ...` if another one says so before it.
 - `raise ValueError(name, 3)`: builtin exceptions take any number of immutable arguments.
 - What a comprehension chooses from a sorted list is known to be what it chooses from the list, sorted. Two lists of tuples with the same elements are known
