@@ -57,6 +57,9 @@ def declare_map(theory: Theory, sort: str, key: str, value: str) -> None:
     rule("in_keys", [d, k], eq(theory.contains(keys(d), k), has(d, k)), theory.contains(keys(d), k))
     rule("count_keys", [d, k], eq(theory.on("count", keys(d), k), ite(has(d, k), one, zero)), theory.on("count", keys(d), k))
     rule("no_keys", [d], implies(eq(size(keys(d)), zero), eq(d, empty)), keys(d))
+    # What holds for every key holds for the first one, if the length says that there is one.
+    first = has(d, at(keys(d), zero))
+    theory.axiom(f"first_key.{sort}", [d], implies(zero < size(keys(d)), first), size(keys(d)), late=True)
     rule("len_values", [d], eq(size(values(d)), size(keys(d))), values(d))
     rule("value_at", [d, i], implies(inside, eq(at(values(d), i), get(d, listed))), at(values(d), i))
     rule("value_of", [d, k], implies(has(d, k), eq(at(values(d), place), get(d, k))), (get(d, k), values(d)))
