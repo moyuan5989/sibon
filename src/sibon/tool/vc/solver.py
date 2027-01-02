@@ -13,7 +13,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from sibon.tool.vc.cache import Cache, opened
+from sibon.tool.vc.cache import Cache, empty, opened
 from sibon.tool.vc.examples import instances, rows
 from sibon.tool.vc.terms import (
     INT, Printer, Term, app, conjuncts, eq, implies, is_product, not_, num, numbered, offset, quantify, rewrite, substitute, subterms, symbol,
@@ -305,6 +305,20 @@ def remembering() -> Generator[None]:
     """Use the answers of earlier runs, and keep the new ones."""
     version = subprocess.run([find_solver(), "--version"], capture_output=True, text=True, check=False).stdout
     with opened(version) as cache:
+        token = _cache.set(cache)
+        try:
+            yield
+        finally:
+            _cache.reset(token)
+
+
+@contextmanager
+def asking_once() -> Generator[None]:
+    """Remember answers until the end of a run, if nobody remembers them for longer."""
+    if _cache.get() is not None:
+        yield
+        return
+    with empty() as cache:
         token = _cache.set(cache)
         try:
             yield

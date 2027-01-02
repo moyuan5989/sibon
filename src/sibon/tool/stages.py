@@ -31,6 +31,7 @@ from sibon.tool.vc.contracts import clauses
 from sibon.tool.vc.execute import Goal
 from sibon.tool.vc.explain import explain
 from sibon.tool.vc.module import MODULE, Context
+from sibon.tool.vc.solver import asking_once
 from sibon.tool.vc.terms import Unsupported
 from sibon.tool.vc.parts import verify_all
 from sibon.tool.vc.verify import ACCEPTED, Report, View, evidence, look_inside, unproved, verify
@@ -127,7 +128,7 @@ def prove(src: SourceFile, only: Collection[str] | None = None, short: bool = Fa
     `short`: take the time to leave out what a proof does not need of the clauses that were found for it.
     `explained`: say what is known where a goal is open.
     """
-    with deep_recursion():
+    with deep_recursion(), asking_once():
         src = replace(src, found=invariants(src))
         linked = load_imports(src)[0]
         return _prove(src, linked, check_types(linked), only, short, explained)
@@ -389,7 +390,7 @@ def _waiting(report: Report) -> bool:
 
 def prove_lines(src: SourceFile, lines: Collection[int], constants: bool) -> list[Report]:
     """Verify only the functions that are defined at these lines of a file, and perhaps its constants and defaults."""
-    with deep_recursion():
+    with deep_recursion(), asking_once():
         src = replace(src, found=invariants(src))
         linked = load_imports(src)[0]
         typed = check_types(linked)

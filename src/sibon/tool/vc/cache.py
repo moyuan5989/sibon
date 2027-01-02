@@ -1,8 +1,8 @@
-"""Answers of the solver from earlier runs.
+"""Answers of the solver, from this run and from earlier ones.
 
 The key is a hash of the solver's version and the whole query, so an answer is used only for the same question. Whoever
 can write to the file can make a goal look proved. So it is not in the project, where a repository could bring its own, and
-`--no-cache` asks the solver again.
+`--no-cache` asks the solver again. The same question is asked only once in a run.
 """
 from __future__ import annotations
 
@@ -58,6 +58,14 @@ class Cache:
                                             [(self.key(text), answer, self.today) for text, answer in answers.items()])
         except sqlite3.Error:
             pass
+
+
+@contextmanager
+def empty() -> Generator[Cache]:
+    """A table that lasts only as long as this run."""
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute(_LAYOUT)
+        yield Cache(connection, "")
 
 
 @contextmanager
