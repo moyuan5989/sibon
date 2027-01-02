@@ -436,15 +436,17 @@ def test_a_model_can_change_something_and_leave_before_it_refuses() -> None:
         ("S141", "`Plain` is a model, and a model raises before it changes anything; move the test up")]
 
 
-def test_only_runs_follow_a_loop_of_a_model() -> None:
+def test_only_runs_follow_a_while_loop_of_a_model() -> None:
     model = '''\
     def __init__(self) -> None:
         self.lines: list[str] = []
 
     @mutating
     def add(self, new: list[str]) -> None:
-        for line in new:
-            self.lines.append(line)
+        n = 0
+        while n < len(new):
+            self.lines.append(new[n])
+            n += 1
 '''
     body = '''\
     def __init__(self) -> None:
@@ -460,7 +462,7 @@ def test_only_runs_follow_a_loop_of_a_model() -> None:
         self.lines.extend(new)
 '''
     [(name, [goal])] = open_goals(program(model, body)).items()
-    assert name == "Quick.add" and "it has a loop" in goal
+    assert name == "Quick.add" and "it has a `while` loop" in goal
     outcomes = run_contracts(SourceFile("program.py", program(model, changed(body, "extend(new)", "extend(new[::-1])"))))
     assert outcomes["Quick.add"].failures
 

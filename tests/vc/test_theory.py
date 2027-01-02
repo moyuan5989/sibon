@@ -180,6 +180,60 @@ def chosen(xs: list[int], pairs: list[tuple[int, str]], d: dict[str, int], s: st
     return len(a) + len(b) + rows + bisect_left(e, x) + bisect_right(xs, x) + len(f) + sum(v * 2 for v in xs)
 '''
 
+# What loops compute.
+LOOPS = '''\
+# sibon: 2027
+from __future__ import annotations
+
+
+def widest(xs: list[int], k: int) -> int:
+    best, last = 0, 0
+    for x in xs:
+        if last < k and x - last > best:
+            best = x - last
+        last = x
+    return best
+
+
+def joined(rows: list[tuple[int, int]], low: int) -> list[tuple[int, int]]:
+    found: list[tuple[int, int]] = []
+    for start, end in rows:
+        if start < low:
+            continue
+        if found and found[-1][1] == start:
+            found[-1] = found[-1][0], end
+        else:
+            found.append((start, end))
+    return found
+
+
+def first(d: dict[int, int], rows: list[list[int]], k: int) -> int | None:
+    total = k
+    for row in rows:
+        for x in row:
+            if x in d:
+                return d[x] + total
+            if x == k:
+                break
+            total += x
+        if total < 0:
+            break
+    return None
+
+
+def counted(d: dict[int, int], s: str) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for c in s:
+        found[c] = found.get(c, 0) + 1
+    for v in d.values():
+        found = {c: n + v for c, n in found.items()}
+    return found
+
+
+def uses(d: dict[int, int], xs: list[int], rows: list[tuple[int, int]], s: str) -> int:
+    return widest(xs, 2) + len(joined(rows, 1)) + (first(d, [xs], 3) or 0) + len(counted(d, s))
+'''
+
 
 def axioms(program: str) -> tuple[Context, list[Axiom]]:
     src = SourceFile("program.py", program)
@@ -194,6 +248,7 @@ def axioms(program: str) -> tuple[Context, list[Axiom]]:
 
 CONTEXT, AXIOMS = axioms(PROGRAM)
 CHOSEN, MORE = axioms(CHOICES)
+SUMMED, STEPS = axioms(LOOPS)
 
 
 def cases(context: Context, found: list[Axiom], most: int) -> list[tuple[Context, Axiom]]:
@@ -208,7 +263,7 @@ def cases(context: Context, found: list[Axiom], most: int) -> list[tuple[Context
     return kept
 
 
-CASES = cases(CONTEXT, AXIOMS, 45) + cases(CHOSEN, MORE, 25)
+CASES = cases(CONTEXT, AXIOMS, 45) + cases(CHOSEN, MORE, 25) + [(SUMMED, a) for a in STEPS if " fold." in a.label]
 
 
 def test_the_program_uses_every_kind_of_axiom() -> None:
@@ -258,6 +313,12 @@ def outside(n: int) -> bool:
     context = Context(src, check_types(src))
     assert context.axioms_for("even", None) == []
     assert {a.label for a in context.axioms_for("outside", None)} >= {"definition even", "folding even", "definition odd", "folding odd"}
+
+
+def test_loops_are_functions_of_what_they_use() -> None:
+    """The variables that decide about each other come together, and each of the others has a function of its own."""
+    sizes = sorted((len(f.state), len(f.captured)) for f in SUMMED.folds.made.values())
+    assert sizes == [(1, 0), (1, 0), (1, 0), (1, 1), (1, 2), (2, 1), (2, 2), (2, 2), (2, 2), (3, 2), (3, 2)], sizes
 
 
 @pytest.mark.parametrize("down", [False, True])

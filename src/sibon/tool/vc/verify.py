@@ -9,7 +9,7 @@ from typing import Literal
 
 from sibon.tool.replay.failure import Counterexample
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.surface.agree import complete
+from sibon.tool.surface.agree import complete, is_opaque
 from sibon.tool.types.check import TypedModule
 from sibon.tool.types.symbols import Function, defaults_of, field_defaults
 from sibon.tool.types.ty import NONE, Cap, Exc, Record
@@ -99,7 +99,7 @@ class Report:
 def obligations(context: Context, only: Collection[str] | None = None) -> list[Obligations]:
     found = [_module_obligations(context)] if only is None or MODULE in only else []
     for name, fn in context.functions.items():
-        if fn.origin is None and (context.src.owns(fn.node) or complete(fn.node) is not None) and (only is None or name in only):
+        if fn.origin is None and not is_opaque(fn.node) and (context.src.owns(fn.node) or complete(fn.node) is not None) and (only is None or name in only):
             found.append(_function_obligations(context, fn))
     return found
 

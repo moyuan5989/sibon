@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from itertools import count
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import count, islice
 from typing import Literal
 
+LARGE = 1_000                   # parts of a term that is not worth simplifying
 MOST_BITS = 13_000              # Python writes integers of up to 4300 digits as text
 
 type Kind = Literal["app", "var", "forall", "exists"]
@@ -274,6 +275,24 @@ def unknowns(terms: Iterable[Term]) -> tuple[Term, ...]:
     return tuple(found)
 
 
+def length(term: Term) -> int:
+    """The number of operations in the text of a term. Parts that it shares count each time."""
+    known: dict[Term, int] = {}
+
+    def visit(t: Term) -> int:
+        if t not in known:
+            known[t] = 1 + sum(map(visit, t.args))
+        return known[t]
+
+    return visit(term)
+
+
+def number_of(term: Term) -> int | None:
+    """The number of a constant that `Context.fresh` made."""
+    _, mark, number = term.op.rpartition("!")
+    return int(number) if mark and not term.args and term.kind == "app" and number.isdigit() else None
+
+
 def captures(terms: Sequence[Term], params: Iterable[Term]) -> tuple[Term, ...]:
     """What terms use besides their parameters: the largest subterms without a parameter, in the order of their first use.
 
@@ -355,6 +374,51 @@ def _unused(v: Term, taken: frozenset[Term]) -> Term:
     return next(new for i in count(1) if (new := var(f"{v.op}.{i}", v.sort)) not in taken)
 
 
+def settled(term: Term) -> Term:
+    """Without the tests that the ones around them decide: `ite(p, a, ite(p, b, c))` is `ite(p, a, c)`."""
+    if sum(1 for _ in islice(subterms((term,)), LARGE)) == LARGE:
+        return term
+    done: dict[tuple[Term, frozenset[tuple[Term, bool]]], Term] = {}
+
+    def visit(t: Term, known: Mapping[Term, bool]) -> Term:
+        if t in known:
+            return truth(known[t])
+        if t.kind != "app" or not t.args:
+            return t
+        key = t, frozenset(known.items())
+        if key not in done:
+            done[key] = simpler(t, known)
+        return done[key]
+
+    def simpler(t: Term, known: Mapping[Term, bool]) -> Term:
+        if t.op == "ite":
+            test = visit(t.args[0], known)
+            return ite(test, *(visit(t.args[1 + n], {**known, **_decided(test, n == 0)}) if test != truth(n == 1) else t.args[1 + n] for n in range(2)))
+        if t.op in ("and", "or"):
+            parts: list[Term] = []
+            for part in t.args:
+                parts.append(visit(part, known))
+                known = {**known, **_decided(parts[-1], t.op == "and")}
+            return and_(parts) if t.op == "and" else or_(parts)
+        if t.op == "not":
+            return not_(visit(t.args[0], known))
+        args = tuple(visit(a, known) for a in t.args)
+        return t if args == t.args else Term(t.op, args, t.sort)
+
+    return visit(term, {})
+
+
+def _decided(test: Term, holds: bool) -> dict[Term, bool]:
+    """The tests that are decided if this one is."""
+    if test.op == "not":
+        return _decided(test.args[0], not holds)
+    found = {test: holds}
+    if test.op == ("and" if holds else "or"):
+        for part in test.args:
+            found |= _decided(part, holds)
+    return found
+
+
 def rewrite(term: Term, rule: Callable[[Term], Term | None]) -> Term:
     """Replace subterms from the outside inwards. The rule says by what, or None to look further inside."""
     done: dict[Term, Term] = {}
@@ -397,7 +461,7 @@ def symbol(name: str) -> str:
 
 def numbered(name: str) -> bool:
     """Whether a query numbers a name by its first use."""
-    return "!" in name or name.partition(".")[0] in ("image", "function", "text") or ".image." in name
+    return "!" in name or name.partition(".")[0] in ("image", "fold", "function", "text") or ".image." in name
 
 
 class Printer:

@@ -25,6 +25,9 @@
   `key=lambda n: self.weight(n)`. This was error S417.
 - A model can refuse in a loop: `for row in rows: if row.end > start: raise ...` is understood as `any(...)`, also with `continue`, loops in
   the loop, and calls of methods that refuse.
+- `for` loops in models and in functions that a contract calls: `ensures(lambda r: r == slow(xs))` can be proved from the body of `slow`. A loop that adds
+  up, filters, or sets a key for each element is the same as the `sum` or comprehension. Until now a proof knew nothing about such a function without a
+  contract of its own.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.
 - Stars in displays: `[*xs, x]`, `(name, *pair)`, `{*a, *b}`, `{**d, key: value}`. This was error D308.
 - `row[1:]` for a tuple of fixed length: of a `tuple[str, int, int]` it is a `tuple[int, int]`. This was error S419.

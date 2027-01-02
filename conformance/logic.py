@@ -149,6 +149,10 @@ class Model:
             return self._function(op.partition(".")[0], op, sort, args)
         if op in self.context.images:
             return self._image(op, args)
+        if op in self.context.folds.made:
+            return self._fold(op, args)
+        if op.startswith("unset."):
+            return self.arbitrary(sort, op)
         if op.startswith("from."):              # the place of an element that a condition chooses
             *given, i = args
             places = [place for place, chosen in enumerate(self._rounds(op.removeprefix("from."), given)) if chosen is not None]
@@ -201,6 +205,15 @@ class Model:
         image = self.context.images[op]
         built = [tuple(self.run(p, e) for p in image.parts) for e in self._rounds(op, args) if e is not None]
         return tuple(parts[0] for parts in built) if len(image.parts) == 1 else tuple({k: v for k, v in built}.items())
+
+    def _fold(self, op: str, args: list[Value]) -> Value:
+        fold = self.context.folds.made[op]
+        source, *given = args
+        assert isinstance(source, tuple)
+        env = dict(zip((*fold.captured, *fold.state), given, strict=True))
+        for x in source:
+            env |= dict(zip(fold.state, [self.run(t, {**env, fold.x: x}) for t in fold.after], strict=True))
+        return env[fold.state[0]]
 
     def _text_method(self, method: str, sort: str, op: str, args: list[Value]) -> Value:
         def python(x: Value) -> Any:

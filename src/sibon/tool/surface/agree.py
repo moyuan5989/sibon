@@ -36,7 +36,6 @@ IMPLEMENTS = "implements"
 COMPLETE = "_sibon_complete"                             # an attribute of functions whose contracts name all exceptions
 _GENERATED = re.compile(r"(\w+)%(\w+)%[\w%]+")
 _FUNCTIONS = ast.FunctionDef, ast.AsyncFunctionDef
-_LOOPS = ast.For, ast.AsyncFor, ast.While
 MOST_SEARCHED = 12                                       # statements of a loop that becomes one condition
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "add", "discard", "update", "setdefault",
                        "popitem", "__delitem__", "__setitem__", "difference_update", "intersection_update", "symmetric_difference_update"})
@@ -47,6 +46,11 @@ def complete(node: FunctionNode) -> str | None:
     """The method of a model that raises the same exceptions as this function."""
     found: str | None = getattr(node, COMPLETE, None)
     return found
+
+
+def is_opaque(node: FunctionNode) -> bool:
+    """Whether a function that a model turned into has a loop that proofs cannot follow. They know nothing about it, so it is not verified."""
+    return shown(node.name) != node.name and any(isinstance(n, ast.While) for n in ast.walk(node))
 
 
 def model_exceptions(node: FunctionNode) -> list[str]:
@@ -368,23 +372,23 @@ class _Model:
         return _at(made, node)
 
     def loops(self, method: str, active: tuple[str, ...] = ()) -> bool:
-        """Whether a method, or one that it calls, has a loop. A proof does not know what the function of such a method returns."""
+        """Whether a method, or one that it calls, has a `while` loop. A proof does not know what the function of such a method returns."""
         node = self.cls.methods.get(method)
         if node is None:                                        # the constructor of a data class
             return False
         called = {n.func.attr for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and _root(n.func) == _receiver(node)}
-        return any(isinstance(n, _LOOPS) for n in ast.walk(node)) or any(
+        return any(isinstance(n, ast.While) for n in ast.walk(node)) or any(
             self.loops(m, (*active, method)) for m in called & self.cls.methods.keys() if m not in active and m != method)
 
     def searches(self, method: str) -> bool:
-        """Whether a proof does not know when a method raises, because it is a loop that finds out, and not only as `_search` can say it."""
+        """Whether a proof does not know when a method raises, because it is a `while` loop that finds out."""
         if method not in self.searched:
             self.searched[method] = True                        # a method that calls itself
             made = self.refusals(method) if self.raised.get(method) else []
             called = {m for m in self.cls.methods for f in made for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == self.refused(m)}
             queries = {n.func.attr for f in made for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                        and n.func.attr in self.cls.methods and _root(n.func) == _receiver(self.cls.methods[method])}
-            self.searched[method] = any(isinstance(n, _LOOPS) for f in made for n in ast.walk(f)) or any(map(self.searches, called)) \
+            self.searched[method] = any(isinstance(n, ast.While) for f in made for n in ast.walk(f)) or any(map(self.searches, called)) \
                 or any(map(self.loops, queries))
         return self.searched[method]
 
@@ -414,7 +418,7 @@ class _Model:
         return f"`{self.cls.name}{'(...)' if method == '__init__' else f'.{method}'}`"
 
     def of(self, method: str) -> str:
-        advice = " (it has a loop, which only `sibon test` can follow; a proof needs a comprehension or a slice)"
+        advice = " (it has a `while` loop, which only `sibon test` can follow; a proof needs a `for` loop or a comprehension)"
         return f"{self.name(method)}{advice if self.loops(method) else ''}"
 
     def agreement(self, method: str, now: ast.expr, given: Sequence[ast.expr], silent: bool) -> list[ast.expr]:

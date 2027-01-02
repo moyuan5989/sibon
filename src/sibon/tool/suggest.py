@@ -16,6 +16,7 @@ from sibon.tool.guess import Facts, Loop, bounds, clauses, for_function, for_loo
 from sibon.tool.replay.failure import Claim
 from sibon.tool.replay.triage import Outcome
 from sibon.tool.source import SourceFile
+from sibon.tool.surface.agree import shown
 from sibon.tool.surface.blocks import FunctionNode, body_after_docstring, is_spec_block, parse
 from sibon.tool.surface.fixes import apply_edits, ensure_import, parses
 from sibon.tool.types.check import TypedModule
@@ -289,7 +290,7 @@ def _guesses(written_as: SourceFile, src: SourceFile, typed: TypedModule, report
     nodes = _nodes(parse(src))
     fields = {n: {f.name: f.ty for f in r.fields} for n, r in typed.module.records.items()}
     written = typed.module.written
-    if report.function not in nodes:
+    if report.function not in nodes or shown(report.function) != report.function:        # nobody can write a clause in the function of a model
         return []
     fn = nodes[report.function]
     found: list[_Guess] = []

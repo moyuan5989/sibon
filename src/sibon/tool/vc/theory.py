@@ -274,6 +274,12 @@ class Theory:
     def on(self, op: str, s: Term, *rest: Term) -> Term:
         return self.call(f"{op}.{s.sort}", s, *rest)
 
+    def unset(self, sort: str) -> Term:
+        """Some value, of which nothing is known."""
+        if f"unset.{sort}" not in self.functions:
+            self.declare(f"unset.{sort}", (), sort)
+        return self.call(f"unset.{sort}")
+
     def nil(self, sort: str) -> Term:
         return self.call(f"nil.{sort}")
 

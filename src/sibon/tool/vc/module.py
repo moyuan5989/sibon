@@ -10,12 +10,13 @@ from sibon.tool.bir.lower import Lowerer, conjunction
 from sibon.tool.source import SourceFile, Span
 from sibon.tool.surface.blocks import body_after_docstring
 from sibon.tool.types.check import TypedModule, components
-from sibon.tool.types.symbols import Function
+from sibon.tool.types.symbols import Function, has_loop
 from sibon.tool.types.ty import INT as INTEGER
 from sibon.tool.types.ty import ListOf, Record, Ty, begins, element
 from sibon.tool.vc.choices import Choices, Image, Search
 from sibon.tool.vc.contracts import RESULT, Contract, Raises, Refinements, contract_of
 from sibon.tool.vc.execute import Executor
+from sibon.tool.vc.folds import Folds
 from sibon.tool.vc.history import History, histories
 from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
@@ -68,6 +69,7 @@ class Context:
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
         self.choices = Choices(self.arrows, self.images, self.image)
+        self.folds = Folds(self.theory, self.image)
 
     def restart(self) -> None:
         """Number the constants of the next function from 1, so that its queries do not depend on the ones before it.
@@ -291,6 +293,11 @@ class Context:
                 if function != name and function not in needed:
                     found |= {name, *needed}
         return found & self.functions.keys()
+
+    def compares_loops(self, function: str) -> bool:
+        """Whether something that `function` can call is defined by a loop, so that it helps to know what its own loops compute."""
+        called = (self.functions[n] for n in self.reached(function))
+        return any(has_loop(f) and not f.procedure and not f.lemma and f.supported for f in called)
 
     def _called(self, callers: Sequence[str]) -> set[str]:
         found: set[str] = set()

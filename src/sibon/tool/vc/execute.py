@@ -25,11 +25,12 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.bits import bit_and, power_of_two
 from sibon.tool.vc.contracts import RESULT, Raises, clauses
 from sibon.tool.vc.elements import Elements
+from sibon.tool.vc.folds import BREAK, RETURN, End, Summary, summary, whole
 from sibon.tool.vc.history import History, handed_on, mentions
 from sibon.tool.vc.state import Exit, Known, Order, State, Write, assigned, common_place, path_condition, repeating, writes
 from sibon.tool.vc.terms import BOOL as BOOL_SORT
 from sibon.tool.vc.terms import (
-    FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, offset, or_, quantify, rewrite, substitute,
+    FALSE, TRUE, Term, Unsupported, and_, apart, compare, conjuncts, eq, implies, ite, mul, not_, num, number_of, offset, or_, quantify, rewrite, substitute,
     subterms, value_of, var, variables,
 )
 from sibon.tool.vc.texts import text_method
@@ -59,12 +60,6 @@ class Goal:
     facts: tuple[Term, ...]
     claim: Term
     parts: tuple[tuple[str, Term], ...] = ()        # of a conjunction, only if somebody asks for an explanation
-
-
-def number_of(term: Term) -> int | None:
-    """The number of a constant that `Context.fresh` made."""
-    _, mark, number = term.op.rpartition("!")
-    return int(number) if mark and not term.args and term.kind == "app" and number.isdigit() else None
 
 
 def usual(term: Term) -> Term | None:
@@ -2243,16 +2238,38 @@ class Executor:
             [lower(a, names) for n, c in found if n == "decreases" for a in c.args], \
             (replace(ghost, statements=rest),) if rest else ()
 
+    def defined_loop(self, stmt: ir.For) -> None:
+        """A loop in a definition."""
+        before = self.now
+        end = self.context.folds.end(summary(self, stmt, self.view(stmt.source)))
+        if end.returned is not None:
+            self.state = before.branch(eq(end.stop, RETURN))
+            if self.state is not None:
+                self.leave("return", end.returned)
+            self.state = before.branch(not_(eq(end.stop, RETURN)))
+        if self.state is not None:
+            self.state = self.state.without(assigned((stmt,)) - end.variables.keys())
+            for name, local in end.variables.items():
+                self.state = self.now.bind(name, whole(self.values, local))
+
+    def as_defined(self, state: State, end: End, stop: Term | None) -> State:
+        """The state where a loop ends, or after some rounds, with what its definition says about the variables. `stop`: how it ends, if it is known."""
+        how = or_(eq(end.stop, n) for n in (num(0), BREAK)) if stop is None else eq(end.stop, stop)
+        values = [(state.env.get(name), local) for name, local in end.variables.items()]
+        return state.knowing(how, *(eq(self.values.coerce(v, local.ty).term, whole(self.values, local).term) for v, local in values if isinstance(v, Val)))
+
     def loop(self, stmt: ir.While | ir.For, invariants: Sequence[ir.Formula], round_: Callable[[], State | None],
-             at: Callable[[State, str], State], completed: Callable[[Sequence[State]], tuple[Term, Term]] | None = None) -> None:
+             at: Callable[[State, str], State], completed: Callable[[Sequence[State]], tuple[Term, Term]] | None = None,
+             over: Callable[[Exit], State] = lambda e: e.state) -> None:
         """Prove the invariants on entry, execute one arbitrary round, and continue from its exits.
 
         `round_` runs the test and the body from the head and returns the state after the last round. `at` gives the
         environment of the invariants at a point: "entry", "head" or "end". `completed` gives what is known, from the
-        states in which a round ends, about all rounds before this one, and about all rounds.
+        states in which a round ends, about all rounds before this one, and about all rounds. `over` adds to the state in
+        which the loop is left what its definition says; the exit after the last round has the kind "end".
         """
         if self.pure:
-            raise Unsupported("a loop in a definition")
+            raise Unsupported("a `while` loop in a definition")
         entry, span = self.now, self.where
         rounds, passed = repeating(stmt), handed_on(stmt)
         changed = assigned((rounds,))
@@ -2280,9 +2297,9 @@ class Executor:
             if exit_.kind == "continue":
                 ends.append(exit_.state)
         earlier, every = completed(ends) if completed is not None else (TRUE, TRUE)
-        leaving = [after.knowing(every)] if after is not None else []
-        leaving += [e.state.knowing(earlier) for e in exits if e.kind == "break"]
-        self.sinks[-1].extend(replace(e, state=e.state.knowing(earlier)) for e in exits if e.kind in ("return", "raise"))
+        leaving = [over(Exit("end", after)).knowing(every)] if after is not None else []
+        leaving += [over(e).knowing(earlier) for e in exits if e.kind == "break"]
+        self.sinks[-1].extend(replace(e, state=over(e).knowing(earlier)) for e in exits if e.kind in ("return", "raise"))
         for end in ends:
             self.state = at(end.knowing(earlier) if isinstance(stmt, ir.For) and stmt.element is not None else end, "end")
             if changes_owner:
@@ -2336,9 +2353,16 @@ class Executor:
         self.loop(stmt, invariants, round_, at)
 
     def for_loop(self, stmt: ir.For) -> None:
+        if self.pure:
+            self.defined_loop(stmt)
+            return
         invariants, _, proof = self.loop_formulas(stmt.ghost)
         self.check_iterator(stmt.source, stmt.span)
         view = self.view(stmt.source)
+        defined: Summary | None = None
+        if self.context.compares_loops(self.function):
+            with suppress(Unsupported):
+                defined = summary(self, stmt, view)
         k = self.context.fresh("k", "Int")
         raw = view.whole()
         x = var("x", self.theory.elements[raw.sort])
@@ -2377,6 +2401,8 @@ class Executor:
                 if stmt.element is not None and collection is not None:
                     own = self.elements(collection, self.load(stmt.element.of), k)
                     head = state = state.knowing(*own.untouched())
+                if defined is not None:
+                    state = self.as_defined(state, self.context.folds.end(defined, k), num(0))
                 return consumed(state.knowing(num(0) <= k, k <= view.count), k)
             if own is not None:
                 state = state.knowing(*own.ended(sequence(head), sequence(state)))
@@ -2415,7 +2441,20 @@ class Executor:
             said = own.rounds(learned)
             return self.for_rounds(k, k, said), and_((self.for_rounds(k, view.count, said), *own.by_key(learned)))
 
-        self.loop(stmt, invariants, round_, at, completed)
+        def over(end: Exit) -> State:
+            if defined is None or end.kind == "raise":
+                return end.state
+            final = self.context.folds.end(defined)
+            if end.kind != "return":
+                return self.as_defined(end.state, final, BREAK if end.kind == "break" else num(0))
+            state = end.state.knowing(eq(final.stop, RETURN))
+            if final.returned is None or end.value is None:
+                return state
+            return state.knowing(eq(self.values.coerce(end.value, final.returned.ty).term, final.returned.term))
+
+        self.loop(stmt, invariants, round_, at, completed, over)
+        if self.state is not None and defined is not None:
+            self.state = self.as_defined(self.state, self.context.folds.end(defined), None)     # however it ended
         if self.state is not None:
             self.state = self.state.without((stmt.done,)) if outer is None else self.state.bind(stmt.done, outer)
 
