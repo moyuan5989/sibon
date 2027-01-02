@@ -140,3 +140,18 @@ def without(text: str, unwanted: str) -> str:
         if c not in unwanted:
             kept += c
     return kept
+
+
+def typed(letters: list[str], more: str) -> str:
+    if SPEC:
+        requires(all(len(c) == 1 for c in letters))
+        ensures(lambda r: len(r) == len(letters) + len(more) and r.endswith(more))
+        ensures(lambda r: all(r[i] == letters[i] for i in range(len(letters))))
+    return "".join(letters) + "".join(list(more))
+
+
+def rest_of(words: list[str], n: int) -> str:
+    if SPEC:
+        requires(0 <= n <= len(words))
+        ensures(lambda r: "".join(words[:n]) + r == "".join(words))
+    return "".join(words[n:])

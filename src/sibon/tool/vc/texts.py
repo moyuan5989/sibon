@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sibon.tool.types.table import STR_METHODS
-from sibon.tool.vc.terms import Term, and_, eq, implies, ite, not_, num, or_, var
+from sibon.tool.vc.terms import BOOL, INT, Term, and_, eq, implies, ite, not_, num, or_, quantify, var
 from sibon.tool.vc.theory import DIGITS, TEXT, Theory
 
 _STRIP = frozenset({"strip", "lstrip", "rstrip"})
@@ -95,3 +95,21 @@ def _describe(theory: Theory, name: str, function: str, params: Sequence[Term]) 
         theory.axiom("join_nothing", [text], eq(theory.call(function, text, nothing), theory.nil(TEXT)), theory.call(function, text, nothing))
         joined = ite(eq(size(parts), zero), x, theory.concat(theory.concat(result, text), x))
         theory.axiom("join_append", [text, parts, x], eq(theory.call(function, text, longer), joined), theory.call(function, text, longer))
+        _without_separator(theory, function, parts.sort)
+
+
+def _without_separator(theory: Theory, function: str, sort: str) -> None:
+    """`"".join(parts)`, above all for a list of single characters, which has the same places as the text."""
+    parts, more, i, zero = var("s", sort), var("t", sort), var("i", INT), num(0)
+    size, part = theory.length, theory.at(parts, i)
+
+    def whole(s: Term) -> Term:
+        return theory.call(function, theory.nil(TEXT), s)
+
+    theory.declare(f"characters.{sort}", (sort,), BOOL)
+    characters, inside = theory.call(f"characters.{sort}", parts), and_((zero <= i, i < size(parts)))
+    other = quantify("exists", [i], and_((inside, not_(eq(size(part), num(1))))), [(part,)])
+    text = whole(parts)
+    theory.axiom("join_characters", [parts], or_((and_((characters, eq(size(text), size(parts)))), other)), text)
+    theory.axiom("join_character", [parts, i], implies(and_((characters, inside)), eq(theory.at(text, i), theory.at(part, zero))), theory.at(text, i))
+    theory.axiom("join_concat", [parts, more], eq(whole(theory.concat(parts, more)), theory.concat(text, whole(more))), whole(theory.concat(parts, more)))
