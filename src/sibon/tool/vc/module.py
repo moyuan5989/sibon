@@ -464,6 +464,8 @@ class Context:
                 every = var("s", sort)
                 whole = theory.call(name, every, *captured.values())
                 theory.axiom(f"distinct {name}", [every, *captured.values()], implies(theory.distinct(every), theory.distinct(whole)), theory.distinct(whole))
+            if len(parts) == 1 and condition == TRUE:
+                self.arrows.column(name, source.sort, element, parts[0], tuple(captured.values()))
         if len(parts) == 1:
             self.choices.comprehension(name)
         return theory.call(name, source, *captured)

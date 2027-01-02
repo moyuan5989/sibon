@@ -9,6 +9,8 @@ from sibon.tool.vc.verify import Report
 
 SHELF = """\
 # sibon: 2027
+from __future__ import annotations
+
 from sibon import SPEC, invariant, mutating
 
 

@@ -193,3 +193,21 @@ def largest(a: tuple[int, str], b: tuple[int, str]) -> tuple[int, str]:
     if SPEC:
         ensures(lambda r: r[0] >= a[0] and r[0] >= b[0])
     return max(a, b)
+
+
+def longest_first(names: list[str]) -> list[str]:
+    if SPEC:
+        ensures(lambda r: r == [n for _, n in sorted((-len(n), n) for n in names)])
+    return sorted(names, key=lambda n: (-len(n), n))
+
+
+def cheapest_first(prices: dict[str, int]) -> list[str]:
+    if SPEC:
+        ensures(lambda r: r == [n for _, n in sorted((price, n) for n, price in prices.items())])
+    return sorted(prices, key=lambda n: (prices[n], n))
+
+
+def last_places(ages: list[int]) -> list[int]:
+    if SPEC:
+        ensures(lambda r: r == [i for _, i in sorted(((age, i) for i, age in enumerate(ages)), reverse=True)])
+    return sorted(range(len(ages)), key=lambda i: (ages[i], i), reverse=True)

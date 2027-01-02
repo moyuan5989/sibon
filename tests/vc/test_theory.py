@@ -1,5 +1,6 @@
 """Every axiom holds for Python values, whatever the operations return outside their domain."""
 import random
+from itertools import product
 from collections import Counter
 
 import pytest
@@ -145,6 +146,10 @@ def unique(d: dict[int, str], s: frozenset[int], k: int) -> bool:
     return sorted(d) == sorted(s) and sorted([x for x in d if x > k]) == sorted({x for x in s if x > k})
 
 
+def decorated(names: list[str], k: int) -> bool:
+    return [n for _, n in sorted((len(n) * k, n) for n in names)] == sorted(names, key=lambda n: (len(n) * k, n))
+
+
 def everyday(rows: tuple[tuple[int, ...], ...], s: str, words: list[str], a: int, b: int) -> int:
     if SPEC:
         requires(0 <= b < 9 and s != "")
@@ -211,7 +216,7 @@ def test_the_program_uses_every_kind_of_axiom() -> None:
             "bits_same", "power_positive", "find_exists", "find_start", "count_natural", "strip_part", "split_missing", "replace_missing",
             "find_end", "rfind_start", "rfind_end", "count_missing", "rsplit_some", "rsplit_missing", "split_count", "partition_whole", "rpartition_whole",
             "ljust_length", "rjust_length", "center_length", "zfill_length", "isascii_empty", "isdecimal_empty", "isnumeric_empty", "isidentifier_empty",
-            "join_append", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
+            "join_append", "sorted_items", "distinct_sorted", "distinct_keys", "distinct_listed", "isdigit_empty", "none", "single", "update", "sum_update", "there_first", "before_first", "append_first", "marks", "origin_update", "origin_values", "origin_image", "alike_chosen", "whole_chosen", "rest_chosen", "order_marked", "rest_marked", "order_total", "positive_total", "total", "before", "behind", "between", "number", "number_of", "parts_cut", "count_cut", "contains_cut", "sum_cut", "append_zip<Seq<Int>,Seq<Int>>"} <= labels
 
 
 @pytest.mark.parametrize(("context", "axiom"), CASES, ids=[a.label for _, a in CASES])
@@ -248,3 +253,13 @@ def outside(n: int) -> bool:
     context = Context(src, check_types(src))
     assert context.axioms_for("even", None) == []
     assert {a.label for a in context.axioms_for("outside", None)} >= {"definition even", "folding even", "definition odd", "folding odd"}
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_the_items_of_a_sorted_list(down: bool) -> None:
+    """Keys from which a random list comes are rare among random functions, so `sorted_items` is tested with the right ones too."""
+    for length in range(5):
+        for rows in product(product(range(3), range(3)), repeat=length):
+            keys = {item: (rank, item) for rank, item in rows}
+            if all(keys[item] == (rank, item) for rank, item in rows):
+                assert [item for _, item in sorted(rows, reverse=down)] == sorted((item for _, item in rows), key=keys.__getitem__, reverse=down)

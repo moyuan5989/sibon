@@ -30,6 +30,10 @@ class Functions:
         self.made: dict[str, Function] = {}
         self._names: dict[tuple[str, tuple[Term, ...], Term], str] = {}
         self._total: set[tuple[str, str]] = set()                   # what sorts by the elements themselves
+        self._plain: dict[tuple[str, bool], tuple[str, Term]] = {}  # the same, with the function that returns its argument
+        self._keyed: dict[str, tuple[Val, bool]] = {}               # what sorts by a key
+        self._columns: dict[str, tuple[str, Term, Term, tuple[Term, ...]]] = {}     # comprehensions without a condition
+        self._related: set[tuple[str, str]] = set()
 
     def apply(self, function: Val, args: Sequence[Val]) -> Val:
         assert isinstance(function.ty, Fn)
@@ -78,6 +82,8 @@ class Functions:
             theory.axiom(f"in_order_{name}", [f, t], or_((eq(whole, t), quantify("exists", [i], and_((num(0) <= i, i + 1 < theory.length(t), falls)),
                                                                               [(here, following)]))), whole)
             theory.commute(name, (f,), s.sort, sorts=True)
+            self._keyed[name] = by, descending
+            self._relate()
         if (name, s.sort) not in self._total and key.term == self.identity(key.ty.params[0]).term:
             self._total.add((name, s.sort))
             elem = key.ty.params[0]
@@ -86,7 +92,37 @@ class Functions:
                 return self.values.less(Val(b if descending else a, elem), Val(a if descending else b, elem), True)
 
             theory.same_elements(name, [key.term], s.sort, less)
+            self._plain[s.sort, descending] = name, key.term
+            self._relate()
         return theory.call(name, key.term, s)
+
+    def column(self, name: str, source: str, x: Term, item: Term, captured: tuple[Term, ...]) -> None:
+        """A comprehension `[item for x in s]`, the function `name` of `s` and what it captures."""
+        self._columns[name] = source, x, item, captured
+        self._relate()
+
+    def _relate(self) -> None:
+        """`[n for _, n in sorted((f(n), n) for n in s)]` is `sorted(s, key=lambda n: (f(n), n))`.
+
+        More general: the items of a sorted list are the sorted items, if the key of an item is the element that it comes from.
+        """
+        theory = self.theory
+        for name, (source, x, item, captured) in self._columns.items():
+            for by, (key, descending) in self._keyed.items():
+                plain = self._plain.get((source, descending))
+                assert isinstance(key.ty, Fn)
+                if plain is None or (name, by) in self._related or [x.sort, item.sort] != [theory.sort(t) for t in (key.ty.result, key.ty.params[0])]:
+                    continue
+                self._related.add((name, by))
+                arrange, itself = plain
+                items = theory.functions[name][1]
+                s, t, i = var("s", source), var("t", items), var("i", INT)
+                here = theory.at(s, i)
+                back = self.apply(key, [Val(substitute(item, {x: here}), key.ty.params[0])]).term
+                other = quantify("exists", [i], and_((num(0) <= i, i < theory.length(s), not_(eq(back, here)))), [(here,)])
+                first, last = theory.call(name, theory.call(arrange, itself, s), *captured), theory.call(by, key.term, t)
+                same = theory.equal(t, theory.call(name, s, *captured))
+                theory.axiom(f"sorted_items {name} {by}", [s, *captured, key.term, t], or_((eq(first, last), not_(same), other)), (first, last), late=True)
 
     def arranged(self, s: Term, elem: Ty) -> Term:
         """`sorted(s)`."""
