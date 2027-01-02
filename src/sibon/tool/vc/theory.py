@@ -936,13 +936,13 @@ class Theory:
                 return tuple(kept)
             kept = left
 
-    def focus(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
-        """The facts, without those about derived functions that the claim does not mention."""
+    def focus(self, claim: Term) -> Callable[[Term], bool]:
+        """Whether a fact is about no derived function that the claim does not mention."""
         def derived(name: str) -> bool:
             return bool(self.functions.get(name, ((), ""))[0]) and name.split(".")[0] not in _BASIC
 
         known = symbols_of([claim])
-        return tuple(f for f in facts if not any(derived(n) for n in symbols_of([f]) - known))
+        return lambda fact: not any(derived(n) for n in symbols_of([fact]) - known)
 
 
 def _general(fact: Term) -> bool:
