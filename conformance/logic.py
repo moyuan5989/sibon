@@ -149,6 +149,10 @@ class Model:
             return self._function(op.partition(".")[0], op, sort, args)
         if op in self.context.images:
             return self._image(op, args)
+        if op.startswith("from."):              # the place of an element that a condition chooses
+            *given, i = args
+            places = [place for place, chosen in enumerate(self._rounds(op.removeprefix("from."), given)) if chosen is not None]
+            return places[i] if isinstance(i, int) and 0 <= i < len(places) else 0
         if op.startswith("only."):              # the first place that a condition chooses
             return next((i for i, chosen in enumerate(self._rounds(op.removeprefix("only."), args)) if chosen is not None), 0)
         for cases in self.theory.datatypes.values():

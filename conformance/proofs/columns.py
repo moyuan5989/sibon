@@ -75,3 +75,17 @@ def long_names(names: list[str]) -> list[str]:
     if SPEC:
         ensures(lambda r: [n for n in r if len(n) == 5] == [n for n in names if len(n) == 5])
     return [n for n in names if len(n) > 3]
+
+
+def rising_values(d: dict[int, int], least: int) -> list[int]:
+    if SPEC:
+        requires(all(list(d.values())[i] < list(d.values())[j] for j in range(len(d)) for i in range(j)))
+        ensures(lambda r: all(r[i] < r[j] for j in range(len(r)) for i in range(j)))
+    return [v for v in d.values() if v > least]
+
+
+def rising_stock(d: dict[int, int], least: int) -> dict[int, int]:
+    if SPEC:
+        requires(all(list(d.values())[i] < list(d.values())[j] for j in range(len(d)) for i in range(j)))
+        ensures(lambda r: all(list(r.values())[i] < list(r.values())[j] for j in range(len(r)) for i in range(j)))
+    return {x: v for x, v in d.items() if x > least}

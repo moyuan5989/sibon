@@ -588,8 +588,11 @@ class Context:
             rule("size", [s], eq(size(whole), other), size(whole))
         chosen = quantify("exists", [j], and_((within(j, s), of(condition, at(s, j)))), [(at(s, j),)])
         rule("none", [s], or_((eq(whole, theory.nil(sort)), chosen)), whole)
-        origin = and_((within(j, s), of(condition, at(s, j)), eq(at(whole, i), of(item, at(s, j)))))
-        rule("origin", [s, i], implies(within(i, whole), quantify("exists", [j], origin, [(at(s, j),)])), at(whole, i))
+        # The places that the elements come from, in the same order.
+        theory.declare(f"from.{name}", (source, *(c.sort for c in captured), INT), INT)
+        here, there = (theory.call(f"from.{name}", s, *captured, k) for k in (i, j))
+        rule("origin", [s, i], implies(within(i, whole), and_((within(here, s), of(condition, at(s, here)), eq(at(whole, i), of(item, at(s, here)))))), at(whole, i))
+        theory.axiom(f"places {name}", [s, i, j, *captured], implies(and_((num(0) <= i, i < j, j < size(whole))), here < there), (here, there), late=True)
         rule("kept", [s, j], implies(and_((within(j, s), of(condition, at(s, j)))), theory.contains(whole, of(item, at(s, j)))),
              (whole, at(s, j)))
         # If the condition holds for one element only, this is its place.
