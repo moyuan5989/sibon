@@ -20,7 +20,7 @@ from sibon.tool.vc.rounds import loops, steps
 from sibon.tool.vc.solver import PRODUCT, Answer, patient, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
-from sibon.tool.vc.theory import Axiom
+from sibon.tool.vc.theory import Axiom, symbols_of
 from sibon.tool.vc.values import Binding, Val
 
 # trusted: assumed, and at least its contract makes sense. refuted: a call in CPython breaks some goal. unproved: some
@@ -451,7 +451,7 @@ def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seq
     """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
     out of resources, it also gets some with fewer facts: those that are related to the claim, also without the contracts of
     other functions, and those about the values that the function started with. Another one is without the definitions of
-    recursive functions, whose unfolding can grow exponentially, and one takes the product of two unknowns for a function that
+    recursive functions, whose unfolding can grow exponentially, some are with those of functions in the claim only, and one takes the product of two unknowns for a function that
     it knows nothing about: `t // w * w` is often only the name of a group. A lemma can also do with the hypothesis for
     `n - 1` and the parts of a tree, instead of for all smaller arguments.
     """
@@ -471,6 +471,8 @@ def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seq
                 again.append((i, query(theory, near, claim, own)))
             if exhausted and any(a.unfolds for a in axioms):
                 again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
+            if exhausted and len(outer := _outermost(axioms, claim)) < len(axioms):
+                again += [(i, query(theory, facts, claim, outer)), (i, query(theory, facts, claim, outer, answers[i]))]
             if exhausted and PRODUCT in (simpler := query(theory, facts, claim, axioms, answers[i], multiply=False)):
                 again.append((i, simpler))
             if exhausted and any(a.extra for a in axioms):
@@ -479,6 +481,15 @@ def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Seq
         if answer == "proved":
             answers[i] = answer
     return answers
+
+
+def _outermost(axioms: Sequence[Axiom], claim: Term) -> list[Axiom]:
+    """The axioms without the definitions of functions that the claim does not mention itself. About those only the contracts are known,
+    and when a model refuses a call, because that guards what the contracts say.
+    """
+    mentioned = symbols_of([claim])
+    return [a for a in axioms if not a.label.startswith(("definition ", "parts "))
+            or any(name in mentioned or name.endswith("%refused") for needs in a.needs for name in needs if name.startswith("fn."))]
 
 
 def goal_names(goals: Sequence[Goal]) -> list[str]:

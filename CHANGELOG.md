@@ -32,6 +32,7 @@
   same in each round, whatever their variables are called. This also proves methods with a loop against their model.
 - What a helper returns is known where a contract or a model calls it inside of `any(...)` or a comprehension: `any(x > n for x in self._rows(day))`.
 - A goal that exhausts the solver gets eight times the resources in the end, at most six goals in a file.
+- A method that only looks something up, such as `return self.weights[name]`, is the same as the expression in comprehensions and keys.
 - A public method without a contract can also be called while an invariant of `self` is broken, and an exception of a private one can be one that its
   caller declares, also through several calls.
 - `d.get(k, [])` where the values of `d` can change: the result is a view of the dictionary, like `d[k]`. This was error S425.

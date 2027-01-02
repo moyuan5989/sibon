@@ -8,7 +8,8 @@ from typing import Literal
 from sibon.tool.bir import ir
 from sibon.tool.bir.lower import Lowerer, conjunction
 from sibon.tool.source import SourceFile, Span
-from sibon.tool.surface.blocks import body_after_docstring
+from sibon.tool.surface.agree import has_contract
+from sibon.tool.surface.blocks import body_after_docstring, contract_block
 from sibon.tool.types.check import TypedModule, components
 from sibon.tool.types.helpers import helpers
 from sibon.tool.types.symbols import Function, has_loop
@@ -23,14 +24,16 @@ from sibon.tool.vc.orders import Functions
 from sibon.tool.vc.sizes import size, varies
 from sibon.tool.vc.state import Known, State, writes
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, value_of,
-    var, variables,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, captures, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, subterms,
+    value_of, var, variables,
 )
 from sibon.tool.vc.theory import TEXT, UNFOLDINGS, Axiom, Theory, fits, lexicographic
 from sibon.tool.vc.values import Val, Values
 
 MODULE = "<module>"
 PATTERNS = 4                                    # for the induction hypothesis of a lemma
+ARITHMETIC = frozenset({"+", "-", "*"})
+SHORT = 12                                      # the subterms of a function that is the same as what it looks up
 
 
 def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
@@ -39,6 +42,11 @@ def _cycles(calls: Mapping[str, set[str]]) -> dict[str, set[str]]:
     for name, number in components(calls).items():
         groups.setdefault(number, set()).add(name)
     return {n: group for group in groups.values() for n in group if len(group) > 1 or n in calls.get(n, ())}
+
+
+def _refuses(stmt: ast.stmt) -> bool:
+    """Whether a statement is `if p: raise E(...)`."""
+    return isinstance(stmt, ast.If) and not stmt.orelse and [*map(type, stmt.body)] == [ast.Raise]
 
 
 class Context:
@@ -69,6 +77,7 @@ class Context:
         self._ordered: set[tuple[str, str]] = set()
         self._images: dict[tuple[str, Term, tuple[Term, ...]], str] = {}
         self._axioms: dict[str, tuple[Axiom, ...]] = {}
+        self._shorts: dict[str, tuple[tuple[Term, ...], Term] | None] = {}
         self.choices = Choices(self.arrows, self.images, self.image)
         self.folds = Folds(self.theory, self.image)
 
@@ -276,11 +285,39 @@ class Context:
 
     def apply(self, name: str, args: Sequence[Term], depth: int = UNFOLDINGS) -> Term:
         """The result of a function without effects. `depth`: how many times its definition can be unfolded from here."""
+        short = self._short(name) if depth == UNFOLDINGS else None
+        if short is not None:
+            return substitute(short[1], dict(zip(short[0], args, strict=True)))
         symbol = f"fn.{name}" if depth == UNFOLDINGS else f"fn.{name}.{depth}"
         if symbol not in self.theory.functions:
             fn = self.functions[name]
             self.theory.declare(symbol, [self.theory.sort(p.ty) for p in fn.params], self.theory.sort(fn.result))
         return self.theory.call(symbol, *args)
+
+    def _short(self, name: str) -> tuple[tuple[Term, ...], Term] | None:
+        """The parameters and the result of a function that only looks something up, as in `return self.scores[player]`.
+
+        It can refuse some arguments before. What it returns for those is never used, so this holds for all. Such a call is what it looks up, so a comprehension that has it is the same as one with the subscript.
+        """
+        if name not in self._shorts:
+            self._shorts[name] = None                           # also while its own body is read
+            fn, counter = self.functions[name], self.counter
+            *checks, last = body_after_docstring(fn.node.body)[contract_block(fn.node) is not None:] or [ast.Pass()]
+            plain = isinstance(last, ast.Return) and all(map(_refuses, checks)) and not (
+                has_contract(fn.node) or self.contract(name).ensures or fn.procedure or fn.lemma or fn.trusted or fn.invariant or not fn.supported or fn.declared or self.recursive(name, name))
+            if plain:
+                bound = {p.name: Val(var(f"p.{p.name}", self.theory.sort(p.ty)), p.ty) for p in fn.params}
+                made = self._definition(fn, bound, TRUE, UNFOLDINGS)
+                if made is not None and self.counter == counter and self._is_short(fn, made):
+                    self._shorts[name] = tuple(v.term for v in bound.values()), made
+            self.counter = counter
+        return self._shorts[name]
+
+    def _is_short(self, fn: Function, body: Term) -> bool:
+        fields = {name for cases in self.theory.datatypes.values() for case in cases for name, _ in case.fields}
+        parts = [*subterms([body])]
+        looks = all(not t.args or t.op in fields or t.op in ARITHMETIC or t.op.startswith(("get.", "at.")) for t in parts)
+        return looks and len(parts) <= SHORT and self.result_condition(fn, Val(var("result", body.sort), fn.result)) == TRUE
 
     def reached(self, function: str) -> set[str]:
         """The functions that `function` can call, itself included if it is recursive. Constants can call some too.
@@ -387,6 +424,8 @@ class Context:
         try:
             bound = {p.name: Val(var(f"p.{p.name}", self.theory.sort(p.ty)), p.ty) for p in fn.params}
             args = [v.term for v in bound.values()]
+            if self._short(name) is not None:
+                return []                                               # there are no calls of it
             applied = Val(self.apply(name, args), fn.result)
             executor = Executor(self, name, pure=True)
             executor.entry = bound
