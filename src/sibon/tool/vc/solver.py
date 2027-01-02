@@ -36,6 +36,7 @@ _PREAMBLE = f"""(set-option :auto_config false)
 """
 # Of the methods for products of unknowns, this one takes the most, and most goals do without it.
 _CHEAPER = "(set-option :smt.arith.nl.grobner false)\n"
+_CAUTIOUS = "(set-option :smt.qi.eager_threshold 4)\n"     # instances of instances wait longer
 PRODUCT = "times.Int"                         # a product of two unknowns, for a solver that is not to multiply them
 
 
@@ -52,13 +53,14 @@ def find_solver() -> str:
 
 
 def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Axiom], before: Answer | None = None,
-          *, unfold: bool = True, multiply: bool = True, marks: Mapping[Term, str] | None = None) -> str:
+          *, unfold: bool = True, multiply: bool = True, pairs: bool = True, cautious: bool = False, marks: Mapping[Term, str] | None = None) -> str:
     """A script that is unsatisfiable exactly if the facts imply the claim.
 
     `before`: what a first attempt gave. After "unknown" the solver does without its most expensive method, after
     "unproved" facts also apply to the calls that come from unfolding a definition. `unfold`: whether the solver can use
     the definitions of recursive functions; without them it depends on lemmas. `multiply`: whether it knows what the product
-    of two unknowns is. `marks`: names for some of the facts. The solver then says which of them its proof uses.
+    of two unknowns is. `pairs`: whether it knows that every two elements of a sorted list are in order. `cautious`: another
+    order of the search, which finds other proofs. `marks`: names for some of the facts. The solver then says which of them its proof uses.
     """
     named = {i: f"{marks[fact]}!{i}" for i, fact in enumerate(facts) if fact in marks} if marks is not None else {}
     assertions = [*facts, *_opposite(claim)]
@@ -69,6 +71,7 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
     assertions += rows(theory, assertions)
     assertions += [theory.mention(t) for t in dict.fromkeys((*_hidden(theory, assertions), *_at_the_ends(claim)))]
     axioms, _ = theory.relevant(assertions, extra, unfold=unfold, late=before is not None)
+    axioms = [a for a in axioms if pairs or not a.pairs]
     terms = [*(a.formula for a in axioms), *assertions]
     printer = _Printer()
     if not multiply:
@@ -80,7 +83,7 @@ def query(theory: Theory, facts: Sequence[Term], claim: Term, extra: Sequence[Ax
         return "(set-option :produce-unsat-cores true)\n" + _PREAMBLE + _declarations(theory, terms, printer) \
             + "".join(f"(assert (! {printer.text(t)} :named {names[i]}))\n" if i in names else f"(assert {printer.text(t)})\n" for i, t in enumerate(terms)) \
             + "(check-sat)\n(get-unsat-core)\n"
-    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + _declarations(theory, terms, printer) \
+    return _PREAMBLE + (_CHEAPER if before == "unknown" else "") + (_CAUTIOUS if cautious else "") + _declarations(theory, terms, printer) \
         + ("" if multiply else f"(declare-fun {PRODUCT} (Int Int) Int)\n") + "".join(f"(assert {printer.text(t)})\n" for t in terms) + "(check-sat)\n(get-info :reason-unknown)\n"
 
 

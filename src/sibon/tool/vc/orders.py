@@ -78,7 +78,7 @@ class Functions:
             low, high = theory.at(whole, i), theory.at(whole, j)
             first, second = (low, high) if descending else (high, low)
             theory.axiom(f"order_{name}", [f, t, i, j], implies(and_((num(0) <= i, i <= j, j < theory.length(t))),
-                                                                not_(self._less(by, first, second, key.ty.params[0]))), (low, high))
+                                                                not_(self._less(by, first, second, key.ty.params[0]))), (low, high), pairs=True)
             one, other = (theory.at(t, i), theory.at(t, j)) if descending else (theory.at(t, j), theory.at(t, i))
             theory.unchanged(name, [f, t], i, j, not_(self._less(by, one, other, key.ty.params[0])))
             here, following = theory.at(t, i), theory.at(t, i + 1)
@@ -91,7 +91,7 @@ class Functions:
             theory.axiom(f"was_{name}", [f, t, i], implies(and_((num(0) <= i, i < theory.length(t))),
                                                             and_((num(0) <= earlier, earlier < theory.length(t), eq(theory.at(t, earlier), low)))), earlier, late=True)
             theory.axiom(f"stable_{name}", [f, t, i, j], implies(and_((num(0) <= i, i < j, j < theory.length(t))),
-                                                                or_((self._less(by, second, first, element), earlier < later))), (low, high), late=True)
+                                                                or_((self._less(by, second, first, element), earlier < later))), (low, high), late=True, pairs=True)
             self._one_more_or_less(name, by, descending)
             self._first(name, [f, t], theory.at(whole, num(0)), t, lambda a, b: self._less(by, *((b, a) if descending else (a, b)), element))
             theory.commute(name, (f,), s.sort, sorts=True)

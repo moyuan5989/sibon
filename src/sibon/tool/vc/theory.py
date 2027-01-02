@@ -6,7 +6,7 @@ cannot depend on it. `tests/vc/test_theory.py` evaluates every axiom on Python v
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass
 from functools import partial
 from itertools import product
@@ -18,7 +18,7 @@ from sibon.tool.types.ty import (
 from sibon.tool.vc.maps import declare_map
 from sibon.tool.vc.sets import declare_set
 from sibon.tool.vc.terms import (
-    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, substitute, unknowns, uses, value_of,
+    BOOL, INT, TRUE, Term, Unsupported, and_, app, compare, eq, implies, ite, mul, not_, num, or_, quantify, rewrite, substitute, unknowns, uses, value_of,
     var, variables,
 )
 
@@ -46,6 +46,7 @@ class Axiom:
     unfolds: bool = False                       # the definition of a recursive function
     late: bool = False                          # costly, so only for a goal that has no proof without it
     extra: bool = False                         # left out in one more attempt if the solver runs out of resources
+    pairs: bool = False                         # for every two elements of a list, so for a long proof it is most of the work
 
 
 @dataclass(slots=True)
@@ -116,14 +117,14 @@ class Theory:
         return app(name, args, self.functions[name][1])
 
     def axiom(self, label: str, bound: Sequence[Term], body: Term, *patterns: Term | tuple[Term, ...], late: bool = False,
-              beside: Sequence[Term] = ()) -> None:
+              pairs: bool = False, beside: Sequence[Term] = ()) -> None:
         """Without a pattern, the axiom is about constants and matters when all its symbols occur.
 
         `beside`: what has to occur somewhere in the proof in addition to a pattern.
         """
         triggers = [p if isinstance(p, tuple) else (p,) for p in patterns]
         needs = tuple(self.declared(symbols_of([*p, *beside])) for p in triggers) or (self.declared(symbols_of([body])),)
-        self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs, late=late))
+        self.axioms.append(Axiom(label, quantify("forall", bound, body, triggers), needs, late=late, pairs=pairs))
 
     def declared(self, names: Iterable[str]) -> frozenset[str]:
         return frozenset(n for n in names if n in self.functions)
@@ -741,7 +742,7 @@ class Theory:
             self.permuted(name, [], t, whole, x)
             if element == INT:
                 self.axiom(f"sum_{name}", [t], eq(self.on("sum", whole), self.on("sum", t)), self.on("sum", whole))
-            self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high))
+            self.axiom(f"order_{name}", [t, i, j], implies(and_((num(0) <= i, i <= j, j < self.length(t))), ordered), (low, high), pairs=True)
             first, second = self.at(t, i), self.at(t, j)
             self.unchanged(name, [t], i, j, first <= second if element == INT else not_(self.on("lt", second, first)))
             self.same_elements(name, [], s.sort, partial(compare, "<") if element == INT else partial(self.on, "lt"))
@@ -835,7 +836,7 @@ class Theory:
             row = self.sorted(self.on("listed", t))
             low, high = self.at(row, i), self.at(row, j)
             below = low < high if self.sets[s.sort] == INT else self.on("lt", low, high)
-            self.axiom(name, [t, i, j], implies(and_((num(0) <= i, i < j, j < self.length(row))), below), (low, high))
+            self.axiom(name, [t, i, j], implies(and_((num(0) <= i, i < j, j < self.length(row))), below), (low, high), pairs=True)
         return whole
 
     def extremum(self, which: str, s: Term) -> Term:
@@ -931,14 +932,30 @@ class Theory:
             found = self.facts[id(fact)] = About(fact)
         return found
 
-    def about_fields(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
-        """The facts, without general ones about fields that the claim does not mention.
+    def _classes(self) -> dict[str, Constructor]:
+        return {case.name: case for cases in self.datatypes.values() for case in cases if case.name.startswith("class.")}
 
-        An object brings its invariants along at each point of a function. Most are about other fields than the claim.
+    def only_fields(self, facts: Sequence[Term], axioms: Sequence[Axiom], known: Set[str]) -> tuple[list[Term], list[Axiom]]:
+        """Facts and axioms without the fields that are not among the symbols `known`. Their values are unknown then.
+
+        Numbers stay: they cost little, and a limit for the elements of another field can be one. A value that depends on a bound variable
+        stays too, since no constant stands for all that it can be.
         """
-        fields = {name for cases in self.datatypes.values() for case in cases for name, _ in case.fields if name.startswith("class.")}
-        known = symbols_of([claim])
-        return tuple(f for f in facts if not _general(f) or not (symbols_of([f]) & fields) - known)
+        classes = self._classes()
+        other = {name for case in classes.values() for name, sort in case.fields if case.name not in known and sort not in (INT, BOOL)} - known
+        hidden: dict[Term, Term] = {}
+
+        def hide(term: Term) -> Term | None:
+            case = classes.get(term.op)
+            if case is None:
+                return None
+            constants = {*hidden.values()}
+            args = [hidden.setdefault(a, app(f"{name}!{len(hidden)}", (), sort)) if name in other and a not in constants and not variables(a) else a
+                    for a, (name, sort) in zip(term.args, case.fields, strict=True)]
+            return None if args == [*term.args] else app(term.op, args, term.sort)
+
+        left = [f for f in (rewrite(f, hide) for f in facts) if other.isdisjoint(symbols_of([f]))]
+        return left, [a for a in axioms if other.isdisjoint(symbols_of([a.formula]))]
 
     def before_changes(self, facts: Sequence[Term], claim: Term) -> tuple[Term, ...]:
         """The facts, without general ones about the values that a function computed, and without computations that nothing uses.

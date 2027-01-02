@@ -17,7 +17,7 @@ from sibon.tool.vc.contracts import RESULT
 from sibon.tool.vc.execute import Executor, Goal
 from sibon.tool.vc.module import MODULE, Context
 from sibon.tool.vc.rounds import loops, steps
-from sibon.tool.vc.solver import PRODUCT, Answer, patient, query, solve_all, used_marks
+from sibon.tool.vc.solver import Answer, patient, query, solve_all, used_marks
 from sibon.tool.vc.state import Exit, State
 from sibon.tool.vc.terms import FALSE, TRUE, Term, Unsupported, and_, conjuncts, eq, implies, not_, or_
 from sibon.tool.vc.theory import Axiom, symbols_of
@@ -447,40 +447,88 @@ def _compare_loops(context: Context, claims: Sequence[tuple[Sequence[Term], Term
             answers[i] = answer
 
 
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """A way to ask for a goal that exhausted the solver: with fewer facts or axioms, or with another order of the search.
+
+    `facts`: all; `near`, those without functions that the claim does not mention; `settled`, those without general ones about values that
+    the function computed; `fields`, those without the fields that the claim does not depend on. `axioms`: all; `own`, those without
+    functions that the claim does not mention; `outer`, without the definitions of those functions; `plain`, without the induction
+    hypothesis for all smaller arguments. For the others see `query`.
+    """
+    facts: Literal["all", "near", "settled", "fields"]
+    axioms: Literal["all", "own", "outer", "plain"] = "all"
+    late: bool = True
+    pairs: bool = True
+    cautious: bool = False
+    multiply: bool = True
+    unfold: bool = True
+
+
+# No single one proves more than half of the goals of the corpus that need one. Together these prove all that some attempt proves, most of them
+# in two ways. The first ones are short.
+ROUNDS = (
+    (Attempt("near", "own"), Attempt("near", "own", cautious=True), Attempt("fields", pairs=False), Attempt("settled", multiply=False),
+     Attempt("all", late=False, pairs=False, cautious=True, multiply=False)),
+    (Attempt("all"), Attempt("settled"), Attempt("settled", late=False, cautious=True), Attempt("settled", "outer", late=False, pairs=False, cautious=True),
+     Attempt("all", "outer", pairs=False), Attempt("all", "plain", late=False, cautious=True), Attempt("all", unfold=False)),
+)
+
+
 def _attempts(context: Context, claims: Sequence[tuple[Sequence[Term], Term, Sequence[Axiom]]]) -> list[Answer]:
-    """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`. If the solver ran
-    out of resources, it also gets some with fewer facts: those that are related to the claim, also without the contracts of
-    other functions, and those about the values that the function started with. Another one is without the definitions of
-    recursive functions, whose unfolding can grow exponentially, some are with those of functions in the claim only, and one takes the product of two unknowns for a function that
-    it knows nothing about: `t // w * w` is often only the name of a group. A lemma can also do with the hypothesis for
-    `n - 1` and the parts of a tree, instead of for all smaller arguments.
+    """Whether the facts imply each claim. A goal without a proof gets a second attempt, see `query`, and if the solver runs out of resources
+    several others.
     """
     theory = context.theory
     answers = solve_all([query(theory, facts, claim, axioms) for facts, claim, axioms in claims])
-    again: list[tuple[int, str]] = []
-    for i, (facts, claim, axioms) in enumerate(claims):
-        if answers[i] != "proved":
-            exhausted = answers[i] == "unknown"
-            related = theory.focus(claim)
-            near = tuple(filter(related, facts))
-            fewer = (near, theory.about_fields(facts, claim)) if exhausted else ()
-            again += [(i, query(theory, f, claim, axioms, answers[i])) for f in dict.fromkeys((*fewer, tuple(facts)))]
-            if exhausted and len(settled := theory.before_changes(facts, claim)) < len(facts):
-                again += [(i, query(theory, settled, claim, axioms)), (i, query(theory, settled, claim, axioms, answers[i], multiply=False))]
-            if exhausted and len(own := [a for a in axioms if related(a.formula)]) < len(axioms):
-                again.append((i, query(theory, near, claim, own)))
-            if exhausted and any(a.unfolds for a in axioms):
-                again.append((i, query(theory, facts, claim, axioms, answers[i], unfold=False)))
-            if exhausted and len(outer := _outermost(axioms, claim)) < len(axioms):
-                again += [(i, query(theory, facts, claim, outer)), (i, query(theory, facts, claim, outer, answers[i]))]
-            if exhausted and PRODUCT in (simpler := query(theory, facts, claim, axioms, answers[i], multiply=False)):
-                again.append((i, simpler))
-            if exhausted and any(a.extra for a in axioms):
-                again.append((i, query(theory, facts, claim, [a for a in axioms if not a.extra], answers[i])))
-    for (i, _), answer in zip(again, solve_all([text for _, text in again]), strict=True):
-        if answer == "proved":
-            answers[i] = answer
+    weak = [i for i, answer in enumerate(answers) if answer == "unproved"]
+    for i, answer in zip(weak, solve_all([query(theory, *claims[i], "unproved") for i in weak]), strict=True):
+        answers[i] = answer
+    for attempts in ROUNDS:
+        asked = [(i, text) for i, answer in enumerate(answers) if answer == "unknown" for text in _asked(context, attempts, *claims[i])]
+        for (i, _), answer in zip(asked, solve_all([text for _, text in asked]), strict=True):
+            if answer == "proved":
+                answers[i] = answer
     return answers
+
+
+def _asked(context: Context, attempts: Sequence[Attempt], facts: Sequence[Term], claim: Term, axioms: Sequence[Axiom]) -> list[str]:
+    theory = context.theory
+    related = theory.focus(claim)
+    found: dict[str, None] = {}
+    for a in attempts:
+        some, rules = facts, axioms
+        match a.facts:
+            case "near":
+                some = [f for f in facts if related(f)]
+            case "settled":
+                some = theory.before_changes(facts, claim)
+            case "fields":
+                some, rules = theory.only_fields(facts, axioms, _used(axioms, claim))
+            case "all":
+                pass
+        match a.axioms:
+            case "own":
+                rules = [r for r in rules if related(r.formula)]
+            case "outer":
+                rules = _outermost(rules, claim)
+            case "plain":
+                rules = [r for r in rules if not r.extra]
+            case "all":
+                pass
+        found[query(theory, some, claim, rules, "unknown" if a.late else None, unfold=a.unfold, multiply=a.multiply, pairs=a.pairs,
+                    cautious=a.cautious)] = None
+    return [*found]
+
+
+def _used(axioms: Sequence[Axiom], claim: Term) -> set[str]:
+    """The symbols of a claim and of the definitions of the functions that it calls, also through others."""
+    known = {*symbols_of([claim])}
+    left = [a for a in axioms if a.label.startswith("definition ")]
+    while found := [a for a in left if any(needs <= known for needs in a.needs)]:
+        known.update(*(symbols_of([a.formula]) for a in found))
+        left = [a for a in left if a not in found]
+    return known
 
 
 def _outermost(axioms: Sequence[Axiom], claim: Term) -> list[Axiom]:

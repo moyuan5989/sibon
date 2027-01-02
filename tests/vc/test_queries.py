@@ -12,7 +12,7 @@ from sibon.tool.stages import deep_recursion
 from sibon.tool.types.check import check_types
 from sibon.tool.vc.module import Context
 from sibon.tool.vc.solver import LONGER, MULTIPLES, RESOURCES, patient, query
-from sibon.tool.vc.terms import BOOL, INT, Printer, Term, app, eq, not_, smt, subterms, symbol, value_of, var
+from sibon.tool.vc.terms import BOOL, INT, Printer, Term, app, eq, not_, quantify, smt, subterms, symbol, value_of, var
 from sibon.tool.vc.theory import Axiom, Theory
 from sibon.tool.vc.verify import obligations
 
@@ -95,3 +95,30 @@ def test_the_last_attempt_has_more_resources() -> None:
     first = query(Context(src, check_types(src)).theory, [], eq(x, x), [])
     assert first.count(f"(set-option :rlimit {RESOURCES})") == 1
     assert patient(first) == first.replace(str(RESOURCES), str(LONGER * RESOURCES))
+
+
+def test_a_hidden_field_says_nothing_new() -> None:
+    """One constant for each `[i]` in `forall i: weight(Box([i])) == i` would say that one box has every weight."""
+    src = SourceFile("program.py", """\
+# sibon: 2027
+class Box:
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+
+
+def same(box: Box) -> bool:
+    return box.items == [1]
+""")
+    context = Context(src, check_types(src))
+    obligations(context)
+    theory = context.theory
+    i, items = var("i", INT), theory.sequence_of(INT)
+
+    def box(part: Term) -> Term:
+        return theory.new("class.Box", [part])
+
+    every = quantify("forall", [i], eq(app("weight", (box(theory.append(theory.nil(items), i)),), INT), i))
+    theory.declare("weight", ("class.Box",), INT)
+    one = eq(app("box!1", (), "class.Box"), box(app("items!2", (), items)))
+    left, _ = theory.only_fields([every, one], [], frozenset())
+    assert left[0] == every and left[1] != one
